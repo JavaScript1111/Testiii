@@ -1,8 +1,26 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
 set -eu
+
+if [ "${1:-}" = --wifi ]; then
+	# Match one USB adapter by VID:PID, never a user-supplied QEMU option.
+	case "${2:-}" in
+		*[![:xdigit:]:]*|*:*:*|0000:*|*:0000) id= ;;
+		????:????) id=$2 ;;
+		*) id= ;;
+	esac
+	if [ -z "$id" ]; then
+		echo 'Укажите VID:PID из lsusb, например: ./run --wifi 0cf3:9271' >&2
+		exit 2
+	fi
+	shift 2
+	# Disable NAT: a Wi-Fi failure must not silently use the host's Internet.
+	set -- -nic none -device qemu-xhci,id=xhci \
+		-device "usb-host,bus=xhci.0,vendorid=0x${id%:*},productid=0x${id#*:}" "$@"
+else
+	set -- -nic user,model=virtio-net-pci,ipv6=off "$@"
+fi
 exec qemu-system-x86_64 -name 'Mini Linux' -nodefaults -machine pc -m 64M \
 	-kernel "$(dirname "$0")/bzImage" -append 'quiet console=ttyS0,115200 vga=0x343' \
-	-device VGA -device virtio-tablet-pci \
-	-nic user,model=virtio-net-pci,ipv6=off \
+	-device VGA -device virtio-tablet-pci -device virtio-rng-pci \
 	-chardev stdio,id=term,signal=off -serial chardev:term "$@"

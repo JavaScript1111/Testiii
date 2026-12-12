@@ -14,7 +14,7 @@ if [[ $(uname -sm) != 'Linux x86_64' ]]; then
 	echo 'Для сборки нужен Linux x86-64.' >&2
 	exit 1
 fi
-for tool in gcc make bc flex bison xz curl musl-gcc python3; do
+for tool in gcc ar make bc flex bison xz curl musl-gcc python3; do
 	command -v "$tool" >/dev/null || {
 		echo "Не найден $tool. Зависимости перечислены в README." >&2
 		exit 1
@@ -24,14 +24,19 @@ mkdir -p "$out" "$kernel"
 python3 mini/assets.py > "$work/assets.h"
 
 # Cache the exact source releases, not host executables or shared libraries.
-fetch() {
-	local name=$1 url=$2 hash=$3 archive=$work/$1.tar.gz
-	if [[ ! -f $archive ]] || ! echo "$hash  $archive" | sha256sum --status -c -; then
-		echo "Загрузка $name"
-		curl -fsSL --retry 2 "$url" -o "$archive.part"
-		echo "$hash  $archive.part" | sha256sum --quiet -c -
-		mv "$archive.part" "$archive"
+download() {
+	local file=$1 url=$2 hash=$3
+	if [[ ! -f $file ]] || ! echo "$hash  $file" | sha256sum --status -c -; then
+		echo "Загрузка ${file##*/}"
+		curl -fsSL --retry 2 -H 'Accept: application/vnd.github.raw+json' "$url" -o "$file.part"
+		echo "$hash  $file.part" | sha256sum --quiet -c -
+		mv "$file.part" "$file"
 	fi
+}
+
+fetch() {
+	local name=$1 archive=$work/$1.tar.gz
+	download "$archive" "$2" "$3"
 	if [[ ! -d $work/$name ]]; then
 		mkdir -p "$work/$name.tmp"
 		tar -xzf "$archive" -C "$work/$name.tmp" --strip-components=1
@@ -43,12 +48,19 @@ fetch busybox-1.38.0 https://codeload.github.com/sailfishos-mirror/busybox/tar.g
 	050ed331c3b6678f7aa3b7a5d04f640cdad9822bc2ef416e087c8faa7eca2fff
 fetch glfw-3.4 https://codeload.github.com/glfw/glfw/tar.gz/refs/tags/3.4 \
 	c038d34200234d071fae9345bc455e4a8f2f544ab60150765d7704e08f3dac01
+fetch hostap-2.12.2 https://codeload.github.com/sailfishos-mirror/hostap/tar.gz/refs/tags/hostap_2_12_2 \
+	3446594cb40a82efbe64aa34b30254fd140e68b4e48a51de08a062c4ec8f7064
+fetch libnl-tiny https://codeload.github.com/openwrt/libnl-tiny/tar.gz/40493a655d8caa2ccf5206dde1e733abe2920432 \
+	a3f0456006b72352f0ccc9a653eb2428a03bc3ff3c6987a858b0c060ac19b181
+nl=$work/libnl-tiny
+hostap=$work/hostap-2.12.2
+wpa=$hostap/wpa_supplicant
 bb=$work/busybox-1.38.0
 glfw=$work/glfw-3.4
 # musl-gcc needs the Linux UAPI headers, after its own libc headers.
 uapi=(-idirafter /usr/include -idirafter /usr/include/"$(gcc -print-multiarch)")
 
-echo '1/3  BusyBox'
+echo '1/4  BusyBox'
 if [[ ! -x $bb/busybox || $script -nt $bb/busybox ]]; then
 	make -s -C "$bb" allnoconfig >/dev/null
 	scripts/config --file "$bb/.config" \
@@ -70,9 +82,21 @@ if [[ ! -x $bb/busybox || $script -nt $bb/busybox ]]; then
 	make -s -C "$bb" -j"$jobs" CC=musl-gcc EXTRA_CFLAGS="${uapi[*]}" busybox
 fi
 
-echo '2/3  GLFW'
+echo '2/4  Wi-Fi (wpa_supplicant)'
+flags=(-Os -ffunction-sections -fdata-sections "${uapi[@]}" -I"$nl/include")
+if [[ ! -f $nl/libnl-tiny.a || $script -nt $nl/libnl-tiny.a ]]; then
+	(cd "$nl" && musl-gcc "${flags[@]}" -c ./*.c && ar rcs libnl-tiny.a ./*.o)
+fi
+if [[ ! -f $wpa/.config || $script -nt $wpa/.config ]] || ! cmp -s mini/wpa.config "$wpa/.config"; then
+	cp mini/wpa.config "$wpa/.config"
+fi
+CFLAGS="${flags[*]}" make -s -C "$wpa" -j"$jobs" CC=musl-gcc PKG_CONFIG=true \
+	LDFLAGS="-static -s -Wl,--gc-sections -L$nl" QUIET=1 wpa_supplicant libwpa_client.a
+
+echo '3/4  GLFW'
 musl-gcc -Os -static -s -DNDEBUG -ffunction-sections -fdata-sections -Wl,--gc-sections \
-	"${uapi[@]}" -I"$glfw/include" -I"$glfw/src" -I"$work" mini/panel.c mini/fb.c \
+	"${uapi[@]}" -I"$glfw/include" -I"$glfw/src" -I"$work" -I"$hostap/src" \
+	mini/panel.c mini/fb.c mini/wifi.c "$wpa/libwpa_client.a" \
 	"$glfw"/src/{context,init,input,monitor,platform,vulkan,window,egl_context,osmesa_context}.c \
 	"$glfw"/src/{null_init,null_monitor,null_window,null_joystick,posix_module,posix_thread,posix_time}.c \
 	-pthread -lm -ldl -o "$work/panel"
@@ -81,10 +105,15 @@ musl-gcc -Os -static -s -DNDEBUG -ffunction-sections -fdata-sections -Wl,--gc-se
 cat > "$kernel/rootfs.list" <<EOF
 dir /bin 0755 0 0
 dir /etc 0755 0 0
+dir /lib 0755 0 0
+dir /lib/firmware 0755 0 0
+dir /lib/firmware/ath9k_htc 0755 0 0
+dir /lib/firmware/rtlwifi 0755 0 0
 dir /dev 0755 0 0
 dir /proc 0755 0 0
 dir /sys 0755 0 0
 dir /run 0755 0 0
+dir /run/wpa 0700 0 0
 dir /tmp 1777 0 0
 dir /root 0700 0 0
 nod /dev/console 0600 0 0 c 5 1
@@ -94,10 +123,26 @@ file /etc/inittab $root/mini/inittab 0644 0 0
 file /etc/boot $root/mini/boot 0755 0 0
 file /etc/dhcp $root/mini/dhcp 0755 0 0
 file /bin/panel $work/panel 0755 0 0
+file /bin/wpa_supplicant $wpa/wpa_supplicant 0755 0 0
 EOF
 "$bb/busybox" --list | sed 's|^.*$|slink /bin/& busybox 0777 0 0|' >> "$kernel/rootfs.list"
 
-echo '3/3  Linux x86-64'
+# Include only the firmware used by the supported USB devices, plus its notices.
+firmware() {
+	local base=https://api.github.com/repos/wkennington/linux-firmware/contents
+	local file=$work/firmware/${1##*/}
+	download "$file" "$base/$1?ref=20190514" "$2"
+	echo "file /lib/firmware/$1 $file 0644 0 0" >> "$kernel/rootfs.list"
+}
+mkdir -p "$work/firmware"
+firmware ath9k_htc/htc_9271-1.4.0.fw 78f7d592a95b419a02fde7440f30c606fc31a871cf0ce150ced40d4857173eb0
+firmware LICENCE.open-ath9k-htc-firmware 0347b17d575c6e8b85672884faa028d4cd537463b455c020f61274d0526a724c
+firmware rtlwifi/rtl8188eufw.bin 1241ddbfc87f0495e0bf09d8b94c94680b60a3d8eeab89462b3c4d8d3e8a1ee0
+firmware LICENCE.rtlwifi_firmware.txt a61351665b4f264f6c631364f85b907d8f8f41f8b369533ef4021765f9f3b62e
+firmware mt7601u.bin 4511b1d840e22aea2bf5fdca419c91c0d94cbfb291b9ac4f8be6d9100d1a7046
+firmware LICENCE.ralink_a_mediatek_company_firmware 8568352b57f3574f9d5b2753cdb7c6e5eb2b79e82fbb9c9ba6566947467ef508
+
+echo '4/4  Linux x86-64'
 kmake=(make -s -j"$jobs" ARCH=x86_64 O="$kernel" LOCALVERSION=)
 "${kmake[@]}" KCONFIG_ALLCONFIG="$root/mini/kernel.config" allnoconfig
 # Catch options silently rejected by Kconfig before building an unusable image.

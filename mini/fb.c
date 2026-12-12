@@ -17,14 +17,57 @@
 
 static struct _GLFWwindow *screen;
 
-static void dispatch(const struct input_event *ev)
+/* The guest has no XKB. Translate the PS/2 keyboard as US English. */
+static void keyboard(unsigned int code, int value)
 {
 	static const int keys[] = {
 		[KEY_ENTER] = GLFW_KEY_ENTER,
+		[KEY_KPENTER] = GLFW_KEY_ENTER,
+		[KEY_ESC] = GLFW_KEY_ESCAPE,
+		[KEY_TAB] = GLFW_KEY_TAB,
+		[KEY_BACKSPACE] = GLFW_KEY_BACKSPACE,
+		[KEY_UP] = GLFW_KEY_UP,
+		[KEY_DOWN] = GLFW_KEY_DOWN,
+		[KEY_LEFT] = GLFW_KEY_LEFT,
+		[KEY_RIGHT] = GLFW_KEY_RIGHT,
+		[KEY_F2] = GLFW_KEY_F2,
+		[KEY_F3] = GLFW_KEY_F3,
+		[KEY_F4] = GLFW_KEY_F4,
 		[KEY_F5] = GLFW_KEY_F5,
 		[KEY_F6] = GLFW_KEY_F6,
 		[KEY_F10] = GLFW_KEY_F10,
 	};
+	static const char map[][2] = {
+		[KEY_1] = "1!", "2@", "3#", "4$", "5%", "6^", "7&", "8*", "9(", "0)", "-_", "=+",
+		[KEY_Q] = "qQ", "wW", "eE", "rR", "tT", "yY", "uU", "iI", "oO", "pP", "[{", "]}",
+		[KEY_A] = "aA", "sS", "dD", "fF", "gG", "hH", "jJ", "kK", "lL", ";:", "'\"", "`~",
+		[KEY_BACKSLASH] = "\\|",
+		[KEY_Z] = "zZ", "xX", "cC", "vV", "bB", "nN", "mM", ",<", ".>", "/?",
+		[KEY_SPACE] = "  ",
+		[KEY_KP7] = "77", "88", "99", "--", "44", "55", "66", "++", "11", "22", "33", "00", "..",
+	};
+	static int left_shift, right_shift, caps;
+	int shift;
+
+	if (code == KEY_LEFTSHIFT)
+		left_shift = value;
+	if (code == KEY_RIGHTSHIFT)
+		right_shift = value;
+	if (code == KEY_CAPSLOCK && value == 1)
+		caps = !caps;
+	shift = left_shift || right_shift;
+	if (code < ARRAY_SIZE(keys) && keys[code]) {
+		_glfwInputKey(screen, keys[code], (int)code, value ? GLFW_PRESS : GLFW_RELEASE,
+			      shift ? GLFW_MOD_SHIFT : 0);
+	} else if (value && code < ARRAY_SIZE(map) && map[code][0]) {
+		if (caps && map[code][0] >= 'a' && map[code][0] <= 'z')
+			shift = !shift;
+		_glfwInputChar(screen, (unsigned char)map[code][shift], 0, GLFW_TRUE);
+	}
+}
+
+static void dispatch(const struct input_event *ev)
+{
 	static int x, y;
 
 	if (ev->type == EV_ABS) {
@@ -35,13 +78,13 @@ static void dispatch(const struct input_event *ev)
 			y = ev->value * HEIGHT / 32768;
 		_glfwSetCursorPosNull(screen, x, y);
 		_glfwInputCursorPos(screen, x, y);
-	} else if (ev->type == EV_KEY && ev->value != 2) {
+	} else if (ev->type == EV_KEY) {
 		int action = ev->value ? GLFW_PRESS : GLFW_RELEASE;
 
 		if (ev->code == BTN_LEFT)
 			_glfwInputMouseClick(screen, GLFW_MOUSE_BUTTON_LEFT, action, 0);
-		else if (ev->code < ARRAY_SIZE(keys) && keys[ev->code])
-			_glfwInputKey(screen, keys[ev->code], ev->code, action, 0);
+		else
+			keyboard(ev->code, ev->value);
 	}
 }
 

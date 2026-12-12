@@ -51,6 +51,13 @@ icon('refresh', image)
 
 image = Image.new('L', (80, 80))
 draw = ImageDraw.Draw(image)
+for r in (23, 39, 55):
+    draw.arc((40-r, 66-r, 40+r, 66+r), 226, 314, 255, 8)
+draw.ellipse((34, 60, 46, 72), fill=255)
+icon('wifi_icon', image)
+
+image = Image.new('L', (80, 80))
+draw = ImageDraw.Draw(image)
 draw.ellipse((4, 4, 75, 75), outline=255, width=6)
 draw.line([(39, 18), (39, 41), (52, 50)], 255, 6)
 icon('clock_icon', image)
