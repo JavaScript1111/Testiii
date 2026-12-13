@@ -62,7 +62,18 @@ fi
 mkdir -p "$out" "$kernel"
 # Share content-addressed objects between clean trees, never the build tree.
 if [[ -n ${CCACHE_DIR:-} ]]; then export CCACHE_BASEDIR=$root; fi
-python3 mini/assets.py > "$work/assets.h"
+
+# An unchanged generated input must not force a relink of the entire kernel.
+update_input() {
+	local dest=$1
+	if cmp -s "$dest.new" "$dest"; then
+		rm -f "$dest.new"
+	else
+		mv "$dest.new" "$dest"
+	fi
+}
+python3 mini/assets.py > "$work/assets.h.new"
+update_input "$work/assets.h"
 
 # Cache the exact upstream archives and firmware.
 inputs=()
@@ -149,24 +160,21 @@ echo '2/4  Wi-Fi (wpa_supplicant)'
 if ! grep -Fq 'libnl-tiny: Copyright' "$wpa/wpa_supplicant.c"; then
 	patch --forward --fuzz=0 -d "$wpa" -p1 < mini/wpa-notice.diff
 fi
-flags=(-Os -ffunction-sections -fdata-sections "${uapi[@]}" -I"$nl/include")
-if [[ ! -f $nl/libnl-tiny.a || $script -nt $nl/libnl-tiny.a ]]; then
-	(cd "$nl" && musl-gcc "${flags[@]}" -c ./*.c && ar rcs libnl-tiny.a ./*.o)
-fi
+userspace=(make -s -j"$jobs" -f mini/userspace.mk WORK="$work" HOSTAP="$hostap"
+	GLFW="$glfw" NL="$nl" UAPI="${uapi[*]}")
+"${userspace[@]}" "$nl/libnl-tiny.a"
 if [[ ! -f $wpa/.config || $script -nt $wpa/.config ]] || ! cmp -s mini/wpa.config "$wpa/.config"; then
 	cp mini/wpa.config "$wpa/.config"
 fi
+# Upstream links with -lnl-tiny; make the local archive an explicit dependency
+# so editing the LGPL library also relinks an existing client.
+flags=(-Os -MMD -MP -ffunction-sections -fdata-sections "${uapi[@]}" -I"$nl/include")
 CFLAGS="${flags[*]}" make -s -C "$wpa" -j"$jobs" CC=musl-gcc PKG_CONFIG=true \
+	--eval="wpa_supplicant: $nl/libnl-tiny.a" \
 	LDFLAGS="-static -s -Wl,--gc-sections -L$nl" QUIET=1 wpa_supplicant libwpa_client.a
 
 echo '3/4  GLFW'
-musl-gcc -O2 -static -s -DNDEBUG -ffunction-sections -fdata-sections -Wl,--gc-sections \
-	"${uapi[@]}" -I"$glfw/include" -I"$glfw/src" -I"$work" -I"$hostap/src" \
-	mini/panel.c mini/desktop.c mini/draw.c mini/fb.c mini/network.c mini/wifi.c \
-	"$wpa/libwpa_client.a" \
-	"$glfw"/src/{context,init,input,monitor,platform,vulkan,window,egl_context,osmesa_context}.c \
-	"$glfw"/src/{null_init,null_monitor,null_window,null_joystick,posix_module,posix_thread,posix_time}.c \
-	-pthread -lm -ldl -o "$work/panel"
+"${userspace[@]}" "$work/panel"
 
 # Use only enabled Mozilla roots supplied by the distribution. Never import
 # the builder's local trust anchors, OpenSSL config or private key directory.
@@ -174,11 +182,13 @@ dpkg-query -L ca-certificates | sed -n 's|^/usr/share/ca-certificates/\(mozilla/
 	grep -Fx -f /etc/ca-certificates.conf | LC_ALL=C sort > "$work/mozilla.list"
 while read -r cert; do
 	cat "/usr/share/ca-certificates/$cert"
-done < "$work/mozilla.list" > "$work/cert.pem"
-openssl x509 -in "$work/cert.pem" -noout
+done < "$work/mozilla.list" > "$work/cert.pem.new"
+openssl x509 -in "$work/cert.pem.new" -noout
+update_input "$work/cert.pem"
 
 # Kbuild generates the initramfs (including /dev/console) without root or cpio.
-cat > "$kernel/rootfs.list" <<EOF
+list=$kernel/rootfs.list.new
+cat > "$list" <<EOF
 dir /bin 0755 0 0
 dir /etc 0755 0 0
 dir /home 0755 0 0
@@ -220,9 +230,9 @@ EOF
 # Whitelist its runtime instead of copying arbitrary ldd output.
 for lib in libc.so.6 libcrypto.so.3 libssl.so.3; do
 	path=/lib/x86_64-linux-gnu/$lib
-	echo "file $path $path 0755 0 0" >> "$kernel/rootfs.list"
+	echo "file $path $path 0755 0 0" >> "$list"
 done
-"$bb/busybox" --list | sed 's|^.*$|slink /bin/& busybox 0777 0 0|' >> "$kernel/rootfs.list"
+"$bb/busybox" --list | sed 's|^.*$|slink /bin/& busybox 0777 0 0|' >> "$list"
 
 # Include only the firmware used by the supported USB devices, plus its notices.
 firmware() {
@@ -232,7 +242,7 @@ firmware() {
 	download "$file" "$2" \
 		"https://api.github.com/repos/wkennington/linux-firmware/contents/$1?ref=20190514" \
 		"https://github.com/wkennington/linux-firmware/raw/20190514/$1"
-	echo "file /lib/firmware/$1 $file 0644 0 0" >> "$kernel/rootfs.list"
+	echo "file /lib/firmware/$1 $file 0644 0 0" >> "$list"
 }
 echo 'Inputs: Wi-Fi firmware'
 mkdir -p "$work/firmware"
@@ -243,6 +253,7 @@ firmware LICENCE.rtlwifi_firmware.txt a61351665b4f264f6c631364f85b907d8f8f41f8b3
 firmware mt7601u.bin 4511b1d840e22aea2bf5fdca419c91c0d94cbfb291b9ac4f8be6d9100d1a7046
 firmware LICENCE.ralink_a_mediatek_company_firmware 8568352b57f3574f9d5b2753cdb7c6e5eb2b79e82fbb9c9ba6566947467ef508
 
+update_input "$kernel/rootfs.list"
 echo '4/4  Linux x86-64'
 kmake=(make -s -j"$jobs" ARCH=x86_64 O="$kernel" LOCALVERSION=)
 "${kmake[@]}" KCONFIG_ALLCONFIG="$root/mini/kernel.config" allnoconfig
@@ -252,8 +263,8 @@ if missing=$(grep '^CONFIG_' mini/kernel.config | grep -Fvx -f "$kernel/.config"
 	exit 1
 fi
 "${kmake[@]}" bzImage
-install -m 0644 "$kernel/arch/x86/boot/bzImage" "$out/bzImage"
-install -m 0755 mini/run "$out/run"
+install -C -m 0644 "$kernel/arch/x86/boot/bzImage" "$out/bzImage"
+install -C -m 0755 mini/run "$out/run"
 
 du -h "$out/bzImage"
 if [[ $mode == --release ]]; then
