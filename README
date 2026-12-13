@@ -1,6 +1,29 @@
 Mini Linux для QEMU (x86-64)
 ============================
 
+Готовый образ из GitHub Actions
+-------------------------------
+
+https://github.com/JavaScript1111/Testiii/actions/workflows/build.yml
+
+После каждого push в master и для pull request в master GitHub собирает
+образ и проверяет Ethernet и WPA2 в QEMU. Для запуска вручную выберите
+Run workflow. Войдите в GitHub, откройте успешный запуск для нужного
+коммита и скачайте MiniLinux-WiFi-x86_64.tar.gz в разделе Artifacts.
+
+Для запуска на Debian/Ubuntu достаточно QEMU, пересобирать ядро не нужно:
+
+    sudo apt install qemu-system-x86 qemu-system-gui usbutils
+    tar -xzf MiniLinux-WiFi-x86_64.tar.gz
+    cd MiniLinux
+    sha256sum -c SHA256SUMS
+    ./run
+
+Для USB Wi-Fi в распакованной папке используйте ./run --wifi VID:PID.
+
+Локальная сборка
+----------------
+
 Сборка и запуск на Linux x86-64 из корня репозитория:
 
     ./build.sh
