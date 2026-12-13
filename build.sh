@@ -10,8 +10,9 @@ work=$root/.cache/mini
 kernel=$work/linux
 jobs=${JOBS:-$(nproc)}
 
-if (( $# > 1 )) || [[ $# == 1 && ${1:-} != --iso ]]; then
-	echo "Использование: $0 [--iso]" >&2
+mode=${1:-}
+if (( $# > 1 )) || [[ $# == 1 && $mode != --iso && $mode != --release ]]; then
+	echo "Использование: $0 [--iso | --release]" >&2
 	exit 2
 fi
 
@@ -19,9 +20,12 @@ if [[ $(uname -sm) != 'Linux x86_64' ]]; then
 	echo 'Для сборки нужен Linux x86-64.' >&2
 	exit 1
 fi
-tools=(gcc ar make bc flex bison lz4 curl musl-gcc python3)
-if [[ ${1:-} == --iso ]]; then
-	tools+=(grub-mkrescue grub-script-check xorriso mformat mcopy zip)
+tools=(gcc ar make bc flex bison lz4 curl musl-gcc python3 patch)
+if [[ -n $mode ]]; then
+	tools+=(grub-mkrescue grub-script-check xorriso mformat mcopy zip dpkg-query)
+fi
+if [[ $mode == --release ]]; then
+	tools+=(git apt-get)
 fi
 for tool in "${tools[@]}"; do
 	command -v "$tool" >/dev/null || {
@@ -29,13 +33,24 @@ for tool in "${tools[@]}"; do
 		exit 1
 	}
 done
+# Only publish a committed snapshot built from freshly unpacked sources.
+# Local incremental builds and edits for relinking remain possible with --iso.
+if [[ $mode == --release ]]; then
+	status=$(git status --porcelain)
+	if [[ ! -e .git || -n $status || -e $work ]]; then
+		echo '--release: нужен чистый Git без .cache/mini/.' >&2
+		exit 1
+	fi
+fi
 mkdir -p "$out" "$kernel"
 python3 mini/assets.py > "$work/assets.h"
 
 # Cache the exact source releases, not host executables or shared libraries.
+inputs=()
 download() {
 	local file=$1 hash=$2 url
 	shift 2
+	inputs+=("$hash  ${file#"$work"/}")
 	if [[ -f $file ]] && echo "$hash  $file" | sha256sum --status -c -; then
 		return 0
 	fi
@@ -102,6 +117,10 @@ if [[ ! -x $bb/busybox || $script -nt $bb/busybox ]]; then
 fi
 
 echo '2/4  Wi-Fi (wpa_supplicant)'
+# LGPL 2.1 §6: show the library's copyright alongside the program's own.
+if ! grep -Fq 'libnl-tiny: Copyright' "$wpa/wpa_supplicant.c"; then
+	patch --forward --fuzz=0 -d "$wpa" -p1 < mini/wpa-notice.diff
+fi
 flags=(-Os -ffunction-sections -fdata-sections "${uapi[@]}" -I"$nl/include")
 if [[ ! -f $nl/libnl-tiny.a || $script -nt $nl/libnl-tiny.a ]]; then
 	(cd "$nl" && musl-gcc "${flags[@]}" -c ./*.c && ar rcs libnl-tiny.a ./*.o)
@@ -139,6 +158,10 @@ dir /root 0700 0 0
 nod /dev/console 0600 0 0 c 5 1
 file /bin/busybox $bb/busybox 0755 0 0
 slink /init /bin/busybox 0777 0 0
+file /etc/NOTICE.txt $root/mini/NOTICE.txt 0644 0 0
+file /etc/GPL-2.0 $root/LICENSES/preferred/GPL-2.0 0644 0 0
+file /etc/Linux-syscall-note $root/LICENSES/exceptions/Linux-syscall-note 0644 0 0
+file /etc/LGPL-2.1 $root/LICENSES/preferred/LGPL-2.1 0644 0 0
 file /etc/inittab $root/mini/inittab 0644 0 0
 file /etc/boot $root/mini/boot 0755 0 0
 file /etc/dhcp $root/mini/dhcp 0755 0 0
@@ -178,7 +201,15 @@ install -m 0644 "$kernel/arch/x86/boot/bzImage" "$out/bzImage"
 install -m 0755 mini/run "$out/run"
 
 du -h "$out/bzImage"
-if [[ ${1:-} == --iso ]]; then
-	./mini/iso.sh
+if [[ $mode == --release ]]; then
+	# The eCos exception in LICENCE.open-ath9k-htc-firmware retains the
+	# source requirement for the covered files. Include the 1.4.0 tree.
+	download "$work/open-ath9k-htc-firmware-1.4.0.tar.gz" \
+		fcf700cdc4670285b427f6de76749ec6304c3b318209a54df8d2d7110f4e6a2a \
+		https://codeload.github.com/qca/open-ath9k-htc-firmware/tar.gz/146bff1075a9f62c5d64c984bf6db502f8cd2671
+fi
+if [[ -n $mode ]]; then
+	printf '%s\n' "${inputs[@]}" > "$work/inputs.sha256"
+	./mini/iso.sh "$mode" "$bb" "$hostap" "$glfw"
 fi
 echo 'Запуск: ./build/run'

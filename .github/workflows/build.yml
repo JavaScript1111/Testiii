@@ -23,24 +23,56 @@ jobs:
 
       - name: Install build, ISO and QEMU dependencies
         run: |
+          # Enable the source indices of the same Ubuntu archives and pockets.
+          if [[ -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
+            sudo sed -i -E 's/^Types: +deb *$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
+          else
+            sed -n 's/^deb /deb-src /p' /etc/apt/sources.list | sudo tee /etc/apt/sources.list.d/mini-src.list
+          fi
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential flex bison bc libelf-dev libssl-dev pkg-config \
+            build-essential patch flex bison bc libelf-dev libssl-dev pkg-config \
             lz4 curl ca-certificates musl-tools python3-pil fonts-dejavu-core \
             grub-common grub-pc-bin grub-efi-amd64-bin xorriso mtools zip unzip \
             qemu-system-x86 seabios ovmf ipxe-qemu
           echo /usr/bin >> "$GITHUB_PATH"
 
-      - name: Build Mini Linux, hybrid ISO and ZIP
-        run: ./build.sh --iso
+      - name: Build Mini Linux, hybrid ISO, ZIP and matching source kit
+        run: ./build.sh --release
 
-      - name: Verify the archived ISO contains the production kernel
+      - name: Verify the packaged kernel, notices and source checksum
         run: |
-          unzip build/MiniLinux-WiFi-x86_64.zip -d "$RUNNER_TEMP/package"
-          (cd "$RUNNER_TEMP/package" && sha256sum -c SHA256SUMS)
-          xorriso -osirrox on -indev "$RUNNER_TEMP/package/MiniLinux.iso" \
-            -extract /boot/linux "$RUNNER_TEMP/linux"
+          package="$RUNNER_TEMP/package"
+          unzip build/MiniLinux-WiFi-x86_64.zip -d "$package"
+          (cd "$package" && sha256sum -c SHA256SUMS)
+          (cd build && sha256sum -c "$package/SOURCES.sha256")
+          xorriso -osirrox on -indev "$package/MiniLinux.iso" \
+            -extract /boot/linux "$RUNNER_TEMP/linux" \
+            -extract /NOTICE.txt "$RUNNER_TEMP/NOTICE.txt" \
+            -extract /LICENSES.txt "$RUNNER_TEMP/LICENSES.txt" \
+            -extract /BUILD.txt "$RUNNER_TEMP/BUILD.txt" \
+            -extract /SOURCES.sha256 "$RUNNER_TEMP/SOURCES.sha256"
           cmp build/bzImage "$RUNNER_TEMP/linux"
+          cmp mini/NOTICE.txt "$package/NOTICE.txt"
+          for doc in NOTICE.txt LICENSES.txt BUILD.txt SOURCES.sha256; do
+            cmp "$package/$doc" "$RUNNER_TEMP/$doc"
+          done
+          supplicant=(.cache/mini/hostap-*/wpa_supplicant/wpa_supplicant)
+          "${supplicant[0]}" -v | grep -F 'libnl-tiny: Copyright'
+
+      - name: Rebuild from the source kit with a separately unpacked libnl-tiny
+        run: |
+          tar -xzf build/MiniLinux-Sources.tar.gz -C "$RUNNER_TEMP"
+          kit="$RUNNER_TEMP/MiniLinux-Sources"
+          cmp "$kit/configs/linux.config" .cache/mini/linux/.config
+          cmp "$kit/configs/busybox.config" .cache/mini/busybox-*/.config
+          cmp "$kit/configs/wpa.config" mini/wpa.config
+          cmp "$kit/BUILD.txt" "$RUNNER_TEMP/package/BUILD.txt"
+          cd "$kit/linux"
+          (cd .cache/mini && sha256sum -c inputs.sha256)
+          mkdir .cache/mini/libnl-tiny
+          tar -xzf .cache/mini/libnl-tiny.tar.gz --strip-components=1 -C .cache/mini/libnl-tiny
+          ./build.sh --iso
 
       - name: Boot optical disc in QEMU (BIOS, packaged launcher)
         run: python3 mini/smoke.py --package "$RUNNER_TEMP/package"
@@ -62,6 +94,13 @@ jobs:
 
       - name: Test WPA2, physical keyboard and adapter switching with virtual radios
         run: ./mini/smoke-wifi.sh
+
+      - name: Upload the matching sources before publishing any binaries
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: build/MiniLinux-Sources.tar.gz
+          archive: false
+          if-no-files-found: error
 
       - name: Upload the tested ZIP without another wrapper
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
