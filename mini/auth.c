@@ -5,7 +5,6 @@
 #define _GNU_SOURCE
 #include "auth.h"
 #include "draw.h"
-#include <crypt.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -95,22 +94,24 @@ static bool new_salt(char salt[30])
  */
 static void calculate(int fd)
 {
-	struct crypt_data data = { 0 };
 	char salt[30], *hash;
+	ssize_t n;
 
 	if (dup2(fd, STDOUT_FILENO) < 0 || syscall(SYS_close_range, 2, ~0U, 0))
 		_exit(1);
 	close(STDIN_FILENO);
 	if (!verifier[0] && !new_salt(salt))
 		_exit(1);
-	hash = crypt_r(typed, verifier[0] ? verifier : salt, &data);
+	/* Each worker calls crypt() once, so musl's static result is private.
+	 * Use its unistd.h declaration, not the build host's libcrypt headers.
+	 */
+	hash = crypt(typed, verifier[0] ? verifier : salt);
 	clear_input();
 	if (!hash || strlen(hash) != HASH_LENGTH || strncmp(hash, "$2b$10$", 7))
 		_exit(1);
-	if (write(STDOUT_FILENO, hash, HASH_LENGTH) != HASH_LENGTH)
-		_exit(1);
-	explicit_bzero(&data, sizeof(data));
-	_exit(0);
+	n = write(STDOUT_FILENO, hash, HASH_LENGTH);
+	explicit_bzero(hash, HASH_LENGTH);
+	_exit(n != HASH_LENGTH);
 }
 
 static bool start_worker(void)
