@@ -20,7 +20,7 @@ if [[ $(uname -sm) != 'Linux x86_64' ]]; then
 	echo 'Для сборки нужен Linux x86-64.' >&2
 	exit 1
 fi
-tools=(gcc ar make bc flex bison lz4 curl musl-gcc python3 patch)
+tools=(gcc ar make bc flex bison lz4 curl musl-gcc python3 patch timeout)
 if [[ -n $mode ]]; then
 	tools+=(grub-mkrescue grub-script-check xorriso mformat mcopy zip dpkg-query)
 fi
@@ -56,7 +56,8 @@ download() {
 	fi
 	for url in "$@"; do
 		echo "Загрузка ${file##*/} с $url"
-		if curl -fsSL --connect-timeout 10 --max-time 90 --retry 2 \
+		# Bound the entire attempt including any server-requested retry delay.
+		if timeout -k 5s 100s curl -fsSL --connect-timeout 10 --max-time 90 --retry 2 \
 			-H 'Accept: application/vnd.github.raw+json' "$url" -o "$file.part" &&
 			echo "$hash  $file.part" | sha256sum --quiet -c -; then
 			mv "$file.part" "$file"
@@ -180,6 +181,7 @@ firmware() {
 		"https://github.com/wkennington/linux-firmware/raw/20190514/$1"
 	echo "file /lib/firmware/$1 $file 0644 0 0" >> "$kernel/rootfs.list"
 }
+echo 'Inputs: Wi-Fi firmware'
 mkdir -p "$work/firmware"
 firmware ath9k_htc/htc_9271-1.4.0.fw 78f7d592a95b419a02fde7440f30c606fc31a871cf0ce150ced40d4857173eb0
 firmware LICENCE.open-ath9k-htc-firmware 0347b17d575c6e8b85672884faa028d4cd537463b455c020f61274d0526a724c
@@ -202,6 +204,7 @@ install -m 0755 mini/run "$out/run"
 
 du -h "$out/bzImage"
 if [[ $mode == --release ]]; then
+	echo 'Sources: open-ath9k-htc-firmware'
 	# The eCos exception in LICENCE.open-ath9k-htc-firmware retains the
 	# source requirement for the covered files. Include the 1.4.0 tree.
 	download "$work/open-ath9k-htc-firmware-1.4.0.tar.gz" \

@@ -38,7 +38,14 @@ jobs:
           echo /usr/bin >> "$GITHUB_PATH"
 
       - name: Build Mini Linux, hybrid ISO, ZIP and matching source kit
-        run: ./build.sh --release
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/release.log"
+          if ! timeout -k 20s 14m ./build.sh --release | tee "$log"; then
+            phase=$(grep -E '^([1-4]/4  |Sources: |Inputs: |Package: )' "$log" | tail -1 || true)
+            echo "::error::Release failed during: ${phase:-source downloads}"
+            exit 1
+          fi
 
       - name: Verify the packaged kernel, notices and source checksum
         run: |

@@ -19,6 +19,7 @@ for platform in i386-pc x86_64-efi; do
 	fi
 done
 
+echo 'Package: notices and build information'
 work=$(mktemp -d "$PWD/build/.iso.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 cdroot=$work/cd
@@ -107,6 +108,7 @@ done
 
 # GRUB's rescue image includes El Torito entries, a hybrid MBR and an EFI
 # partition. Its startup config loads the partition maps from partmap.lst.
+echo 'Package: GRUB and ZIP'
 modules='normal linux boot all_video configfile echo test iso9660 fat search'
 parts=$(cat /usr/lib/grub/i386-pc/partmap.lst)
 grub-mkrescue -o "$pkg/MiniLinux.iso" --fonts='' --themes='' --locales='' \
