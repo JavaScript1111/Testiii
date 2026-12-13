@@ -11,13 +11,18 @@
 #include <linux/input.h>
 #include <poll.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
 static struct _GLFWwindow *screen;
+static uint32_t *display;
+static unsigned int stride;
+static int left, top;
+static bool swap_rb;
 
-/* The guest has no XKB. Translate the PS/2 keyboard as US English. */
+/* The guest has no XKB. Translate the keyboard as US English. */
 static void keyboard(unsigned int code, int value)
 {
 	static const int keys[] = {
@@ -68,32 +73,46 @@ static void keyboard(unsigned int code, int value)
 
 static void dispatch(const struct input_event *ev)
 {
-	static int x, y;
+	static int x = WIDTH / 2, y = HEIGHT / 2;
 
-	if (ev->type == EV_ABS) {
-		/* QEMU's virtio-tablet axes run from 0 through 32767. */
-		if (ev->code == ABS_X)
-			x = ev->value * WIDTH / 32768;
-		if (ev->code == ABS_Y)
-			y = ev->value * HEIGHT / 32768;
-		_glfwSetCursorPosNull(screen, x, y);
-		_glfwInputCursorPos(screen, x, y);
-	} else if (ev->type == EV_KEY) {
+	if (ev->type == EV_KEY) {
 		int action = ev->value ? GLFW_PRESS : GLFW_RELEASE;
 
 		if (ev->code == BTN_LEFT)
 			_glfwInputMouseClick(screen, GLFW_MOUSE_BUTTON_LEFT, action, 0);
 		else
 			keyboard(ev->code, ev->value);
+		return;
 	}
+	if (ev->type == EV_ABS) {
+		/* QEMU's virtio-tablet axes run from 0 through 32767. */
+		if (ev->code == ABS_X)
+			x = ev->value * (WIDTH + 2 * left) / 32768 - left;
+		else if (ev->code == ABS_Y)
+			y = ev->value * (HEIGHT + 2 * top) / 32768 - top;
+		else
+			return;
+	} else if (ev->type == EV_REL) {
+		if (ev->code == REL_X)
+			x += ev->value;
+		else if (ev->code == REL_Y)
+			y += ev->value;
+		else
+			return;
+	} else {
+		return;
+	}
+	x = x < 0 ? 0 : x >= WIDTH ? WIDTH - 1 : x;
+	y = y < 0 ? 0 : y >= HEIGHT ? HEIGHT - 1 : y;
+	_glfwSetCursorPosNull(screen, x, y);
+	_glfwInputCursorPos(screen, x, y);
 }
 
 static void wait_events(double timeout)
 {
-	/* The PS/2 keyboard can finish probing after init has started. */
+	/* PS/2, USB and VirtIO can appear in any order, even after init. */
 	static struct pollfd inputs[] = {
-		{ .fd = -1, .events = POLLIN },
-		{ .fd = -1, .events = POLLIN },
+		[0 ... 7] = { .fd = -1, .events = POLLIN },
 	};
 	struct input_event events[32];
 	size_t i, j;
@@ -124,39 +143,64 @@ static void wait_events(double timeout)
 	}
 }
 
-uint32_t *fb_attach(GLFWwindow *window)
+bool fb_attach(GLFWwindow *window)
 {
 	struct fb_var_screeninfo mode;
 	struct fb_fix_screeninfo info;
-	size_t size = WIDTH * HEIGHT * sizeof(uint32_t);
 	int fd = open("/dev/fb0", O_RDWR);
-	void *pixels;
+	uint32_t *pixels;
+	size_t size;
 
 	if (fd < 0) {
 		perror("/dev/fb0");
-		return NULL;
+		return false;
 	}
 	if (ioctl(fd, FBIOGET_VSCREENINFO, &mode) < 0 ||
 	    ioctl(fd, FBIOGET_FSCREENINFO, &info) < 0) {
 		perror("fb0 ioctl");
 		close(fd);
-		return NULL;
+		return false;
 	}
-	if (mode.xres != WIDTH || mode.yres != HEIGHT || mode.bits_per_pixel != 32 ||
-	    mode.red.offset != 16 || mode.green.offset != 8 || mode.blue.offset ||
-	    info.line_length != WIDTH * 4 || info.smem_len < size) {
-		fputs("Expected 800x600 XRGB8888 (vga=0x343)\n", stderr);
+	/* GOP may use a padded pitch, reversed channels, or a larger mode. */
+	size = (size_t)info.line_length * mode.yres;
+	stride = info.line_length / sizeof(*pixels);
+	swap_rb = mode.red.offset == 0 && mode.blue.offset == 16;
+	if (mode.xres < WIDTH || mode.yres < HEIGHT || mode.bits_per_pixel != 32 ||
+	    mode.red.length != 8 || mode.green.length != 8 || mode.blue.length != 8 ||
+	    mode.green.offset != 8 || (!swap_rb && (mode.red.offset != 16 || mode.blue.offset)) ||
+	    info.line_length % sizeof(*pixels) || stride < mode.xres || info.smem_len < size) {
+		fputs("Expected a 32-bit RGB or BGR framebuffer, at least 800x600\n", stderr);
 		close(fd);
-		return NULL;
+		return false;
 	}
 	pixels = mmap(NULL, size, PROT_WRITE, MAP_SHARED, fd, 0);
 	close(fd);
 	if (pixels == MAP_FAILED) {
 		perror("mmap fb0");
-		return NULL;
+		return false;
 	}
-
+	left = (mode.xres - WIDTH) / 2;
+	top = (mode.yres - HEIGHT) / 2;
+	memset(pixels, 0, size);
+	display = pixels + top * stride + left;
 	screen = (_GLFWwindow *)window;
 	_glfw.platform.waitEventsTimeout = wait_events;
-	return pixels;
+	return true;
+}
+
+void fb_present(const uint32_t frame[HEIGHT][WIDTH])
+{
+	for (int y = 0; y < HEIGHT; y++) {
+		uint32_t *row = display + y * stride;
+
+		if (!swap_rb) {
+			memcpy(row, frame[y], sizeof(frame[y]));
+			continue;
+		}
+		for (int x = 0; x < WIDTH; x++) {
+			uint32_t p = frame[y][x];
+
+			row[x] = ((p & 255) << 16) | (p & 0xff00) | ((p >> 16) & 255);
+		}
+	}
 }

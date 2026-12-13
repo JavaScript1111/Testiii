@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 from select import select
+from shutil import copyfile
 from socket import AF_UNIX, socket
 from subprocess import PIPE, STDOUT, Popen
 from tempfile import TemporaryDirectory
@@ -50,7 +51,9 @@ def wait_for_screen(stream, ppm, state, matches):
     while monotonic() < end:
         qmp(stream, 'screendump', filename=ppm)
         with Image.open(ppm) as image:
-            if image.size == (800, 600) and matches(image):
+            # Some GOP implementations expose only larger graphics modes.
+            x, y = (image.width - 800) // 2, (image.height - 600) // 2
+            if x >= 0 and y >= 0 and matches(image.crop((x, y, x + 800, y + 600))):
                 return
         sleep(0.2)
     raise TimeoutError(f'Panel did not show {state}')
@@ -87,12 +90,40 @@ def wifi_login(vm, stream, ppm, lab):
         raise RuntimeError('Unexpected password on the serial console')
 
 
-def smoke(tmp, wifi):
+def media_command(tmp, package, uefi, usb):
+    iso = package / 'MiniLinux.iso'
+    if not iso.is_file() or (package / 'bzImage').exists():
+        raise RuntimeError('Expected the extracted ZIP with a standalone MiniLinux.iso')
+    if not uefi and not usb:
+        # The shipped launcher must boot the optical disc without -kernel.
+        return [package / 'run']
+
+    cmd = ['qemu-system-x86_64', '-nodefaults', '-machine', 'q35', '-m', '256M',
+           '-device', 'VGA', '-nic', 'user,model=e1000,ipv6=off', '-serial', 'stdio']
+    if uefi:
+        firmware = Path('/usr/share/OVMF')
+        copyfile(firmware / 'OVMF_VARS_4M.fd', f'{tmp}/vars.fd')
+        cmd += ['-drive', f'if=pflash,format=raw,readonly=on,file={firmware}/OVMF_CODE_4M.fd',
+                '-drive', f'if=pflash,format=raw,file={tmp}/vars.fd']
+    if usb:
+        # Expose the exact same bytes as a USB disk, not a USB CD-ROM.
+        cmd += ['-device', 'qemu-xhci', '-drive', f'if=none,id=stick,format=raw,snapshot=on,file={iso}',
+                '-device', 'usb-storage,drive=stick,bootindex=1']
+    else:
+        cmd += ['-cdrom', iso, '-boot', 'order=d']
+    return cmd
+
+
+def smoke(tmp, args):
     root = Path(__file__).resolve().parents[1]
+    wifi = args.wifi
     folder = root / ('.cache/mini/wifi-test' if wifi else 'build')
+    cmd = [folder / 'run']
+    if args.package:
+        cmd = media_command(tmp, args.package, args.uefi, args.usb)
     monitor = f'{tmp}/qmp'
     ppm = f'{tmp}/screen.ppm'
-    vm = Popen([folder / 'run', '-display', 'none', '-qmp', f'unix:{monitor},server=on,wait=off'],
+    vm = Popen([*cmd, '-display', 'none', '-qmp', f'unix:{monitor},server=on,wait=off'],
                stdin=PIPE, stdout=PIPE, stderr=STDOUT)
     try:
         console(vm)
@@ -131,9 +162,15 @@ def smoke(tmp, wifi):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--wifi', action='store_true', help='use the image from smoke-wifi.sh')
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument('--wifi', action='store_true', help='use the image from smoke-wifi.sh')
+    source.add_argument('--package', type=Path, help='directory containing the extracted ZIP')
+    parser.add_argument('--usb', action='store_true', help='boot the ISO as a raw USB drive')
+    parser.add_argument('--uefi', action='store_true', help='boot with OVMF instead of SeaBIOS')
     args = parser.parse_args()
+    if (args.usb or args.uefi) and not args.package:
+        parser.error('--usb and --uefi require --package')
     with TemporaryDirectory() as directory:
-        smoke(directory, args.wifi)
+        smoke(directory, args)
     print('OK:', 'Wi-Fi (wrong password, WPA2, disconnect),' if args.wifi else 'Ethernet,',
           'DHCP, route, DNS configuration, gateway, GLFW, F10 power-off')

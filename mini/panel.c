@@ -680,7 +680,6 @@ static void draw(void)
 int main(void)
 {
 	GLFWwindow *window;
-	uint32_t *display;
 
 	setlocale(LC_CTYPE, "C.UTF-8");
 	glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_NULL);
@@ -688,8 +687,7 @@ int main(void)
 		return 1;
 	glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
 	window = glfwCreateWindow(WIDTH, HEIGHT, "Mini Linux", NULL, NULL);
-	display = window ? fb_attach(window) : NULL;
-	if (!display) {
+	if (!window || !fb_attach(window)) {
 		glfwTerminate();
 		return 1;
 	}
@@ -706,7 +704,7 @@ int main(void)
 			update_wifi();
 		update_network();
 		draw();
-		memcpy(display, frame, sizeof(frame));
+		fb_present(frame);
 		glfwWaitEventsTimeout(status == CHECKING || status == RENEWING || submitting ||
 				      wifi.scanning ? 0.2 : 1.0);
 	}

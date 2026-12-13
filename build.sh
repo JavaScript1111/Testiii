@@ -10,11 +10,20 @@ work=$root/.cache/mini
 kernel=$work/linux
 jobs=${JOBS:-$(nproc)}
 
+if (( $# > 1 )) || [[ $# == 1 && ${1:-} != --iso ]]; then
+	echo "Использование: $0 [--iso]" >&2
+	exit 2
+fi
+
 if [[ $(uname -sm) != 'Linux x86_64' ]]; then
 	echo 'Для сборки нужен Linux x86-64.' >&2
 	exit 1
 fi
-for tool in gcc ar make bc flex bison xz curl musl-gcc python3; do
+tools=(gcc ar make bc flex bison xz curl musl-gcc python3)
+if [[ ${1:-} == --iso ]]; then
+	tools+=(grub-mkrescue grub-script-check xorriso mformat mcopy zip)
+fi
+for tool in "${tools[@]}"; do
 	command -v "$tool" >/dev/null || {
 		echo "Не найден $tool. Зависимости перечислены в README." >&2
 		exit 1
@@ -155,4 +164,7 @@ install -m 0644 "$kernel/arch/x86/boot/bzImage" "$out/bzImage"
 install -m 0755 mini/run "$out/run"
 
 du -h "$out/bzImage"
+if [[ ${1:-} == --iso ]]; then
+	./mini/iso.sh
+fi
 echo 'Запуск: ./build/run'

@@ -20,7 +20,14 @@ if [ "${1:-}" = --wifi ]; then
 else
 	set -- -nic user,model=virtio-net-pci,ipv6=off "$@"
 fi
+dir=$(dirname "$0")
+if [ -f "$dir/bzImage" ]; then
+	# Local kernel builds and the isolated Wi-Fi test lab.
+	set -- -kernel "$dir/bzImage" -append 'quiet console=ttyS0,115200 vga=0x343' "$@"
+else
+	# The downloadable ZIP carries only the bootable ISO.
+	set -- -cdrom "$dir/MiniLinux.iso" -boot order=d "$@"
+fi
 exec qemu-system-x86_64 -name 'Mini Linux' -nodefaults -machine pc -m 64M \
-	-kernel "$(dirname "$0")/bzImage" -append 'quiet console=ttyS0,115200 vga=0x343' \
 	-device VGA -device virtio-tablet-pci -device virtio-rng-pci \
 	-chardev stdio,id=term,signal=off -serial chardev:term "$@"

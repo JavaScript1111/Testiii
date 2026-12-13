@@ -1,33 +1,37 @@
-Mini Linux для QEMU (x86-64)
-============================
+Mini Linux (x86-64) — загрузочный ISO
+======================================
 
 Готовый образ из GitHub Actions
 -------------------------------
 
 https://github.com/JavaScript1111/Testiii/actions/workflows/build.yml
 
-После каждого push в master и для pull request в master GitHub собирает
-образ и проверяет Ethernet и WPA2 в QEMU. Для запуска вручную выберите
-Run workflow. Войдите в GitHub, откройте успешный запуск для нужного
-коммита и скачайте MiniLinux-WiFi-x86_64.tar.gz в разделе Artifacts.
+Войдите в GitHub, откройте успешный запуск Mini Linux и скачайте
+MiniLinux-WiFi-x86_64.zip в разделе Artifacts. Распакуйте ZIP один раз:
+в корне лежит MiniLinux.iso. Программа run нужна только для запуска QEMU.
 
-Для запуска на Debian/Ubuntu достаточно QEMU, пересобирать ядро не нужно:
+* В виртуальной машине x86-64 подключите MiniLinux.iso как CD/DVD и
+  загрузитесь с него. Подойдут BIOS или UEFI x64 без Secure Boot, 256 МиБ
+  ОЗУ, видео с режимом 800×600×32 и сеть NAT с Intel PRO/1000 или VirtIO.
+* Для флешки используйте тот же ISO: это гибридный образ. Выберите в Rufus
+  запись в режиме DD, если программа предлагает выбор. Запись сотрёт
+  содержимое выбранной флешки. Отдельный IMG не нужен.
+* Это Live-система в оперативной памяти, а не установщик. Диск не нужен,
+  файлы и настройки не сохраняются после выключения. Набор драйверов
+  минимальный; совместимость со всеми физическими ПК не гарантируется.
 
-    sudo apt install qemu-system-x86 qemu-system-gui usbutils
-    tar -xzf MiniLinux-WiFi-x86_64.tar.gz
+Запуск распакованного образа на Debian/Ubuntu:
+
+    sudo apt install qemu-system-x86 qemu-system-gui usbutils unzip
+    unzip MiniLinux-WiFi-x86_64.zip -d MiniLinux
     cd MiniLinux
     sha256sum -c SHA256SUMS
     ./run
 
-Для USB Wi-Fi в распакованной папке используйте ./run --wifi VID:PID.
+Для USB Wi-Fi в этой же папке используйте ./run --wifi VID:PID.
 
 Локальная сборка
 ----------------
-
-Сборка и запуск на Linux x86-64 из корня репозитория:
-
-    ./build.sh
-    ./build/run
 
 Зависимости для Debian 12 и новее:
 
@@ -35,10 +39,19 @@ Run workflow. Войдите в GitHub, откройте успешный зап
         pkg-config xz-utils curl ca-certificates musl-tools python3-pil \
         fonts-dejavu-core qemu-system-x86 qemu-system-gui usbutils
 
-В build/ только два файла: bzImage (ядро со встроенным initramfs) и run.
-Для готового образа установите QEMU, положите оба файла в один каталог
-и выполните ./run. ВМ использует 64 МиБ оперативной памяти. Диск не нужен,
-изменения файлов после выключения не сохраняются.
+Для создания ISO и ZIP дополнительно установите:
+
+    sudo apt install grub-common grub-pc-bin grub-efi-amd64-bin xorriso mtools zip unzip
+
+Сборка из корня репозитория на Linux x86-64:
+
+    ./build.sh --iso
+
+Результат: build/MiniLinux.iso и build/MiniLinux-WiFi-x86_64.zip.
+Для запуска через QEMU без создания ISO по-прежнему достаточно ./build.sh
+и ./build/run. Этот вариант загружает build/bzImage напрямую с 64 МиБ ОЗУ.
+В ZIP нет отдельного bzImage: GRUB загружает его с ISO вместе со встроенным
+initramfs. Скрипт run рядом с ISO использует виртуальный CD-ROM.
 
 Подключение к интернету
 -----------------------
@@ -102,8 +115,19 @@ wpa_supplicant 2.12.2, libnl-tiny и файлы linux-firmware с лицензи
 SHA-256 зафиксированы в build.sh. Кэш находится в .cache/mini/. Ограничить
 параллелизм: JOBS=2 ./build.sh. Обычная сборка через make не изменена.
 
-После ./build.sh запустите проверки по очереди. Они не требуют KVM,
-физического Wi-Fi-адаптера или доступа к внешним сайтам:
+GitHub Actions выполняет ./build.sh --iso для каждого push в master и PR
+в master, а также по кнопке Run workflow. До публикации ZIP распаковывается,
+ядро на ISO сверяется с build/bzImage. Один и тот же ISO загружается в QEMU
+как CD-ROM и как USB-диск, в обоих случаях с BIOS и UEFI. Повторить после
+сборки (для UEFI установите ovmf):
+
+    unzip build/MiniLinux-WiFi-x86_64.zip -d build/check
+    python3 mini/smoke.py --package build/check
+    python3 mini/smoke.py --package build/check --uefi
+    python3 mini/smoke.py --package build/check --usb
+    python3 mini/smoke.py --package build/check --usb --uefi
+
+Для проверки ядра и Wi-Fi после ./build.sh запустите по очереди:
 
     python3 mini/smoke.py
     ./mini/smoke-wifi.sh
