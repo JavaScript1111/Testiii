@@ -6,6 +6,7 @@
  */
 #include "internal.h"
 #include "fb.h"
+#include <errno.h>
 #include <fcntl.h>
 #include <linux/fb.h>
 #include <linux/input.h>
@@ -16,10 +17,12 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+int fb_width, fb_height;
+
 static struct _GLFWwindow *screen;
 static uint32_t *display;
 static unsigned int stride;
-static int left, top;
+static int left, top, xres, yres, cursor_x, cursor_y;
 static bool swap_rb;
 
 /* The guest has no XKB. Translate the keyboard as US English. */
@@ -35,6 +38,7 @@ static void keyboard(unsigned int code, int value)
 		[KEY_DOWN] = GLFW_KEY_DOWN,
 		[KEY_LEFT] = GLFW_KEY_LEFT,
 		[KEY_RIGHT] = GLFW_KEY_RIGHT,
+		[KEY_F1] = GLFW_KEY_F1,
 		[KEY_F2] = GLFW_KEY_F2,
 		[KEY_F3] = GLFW_KEY_F3,
 		[KEY_F4] = GLFW_KEY_F4,
@@ -71,79 +75,117 @@ static void keyboard(unsigned int code, int value)
 	}
 }
 
-static void dispatch(const struct input_event *ev)
+struct pointer_state {
+	struct input_absinfo axes[2];
+	int click;
+	bool moved;
+};
+
+static struct pointer_state devices[8];
+/* The last fd wakes GLFW on a network notification, not a timer. */
+static struct pollfd inputs[ARRAY_SIZE(devices) + 1] = {
+	[0 ... ARRAY_SIZE(devices)] = { .fd = -1, .events = POLLIN },
+};
+
+static int position(const struct input_absinfo *axis, int value, int size)
 {
-	static int x = WIDTH / 2, y = HEIGHT / 2;
+	int64_t range = (int64_t)axis->maximum - axis->minimum;
 
-	if (ev->type == EV_KEY) {
-		int action = ev->value ? GLFW_PRESS : GLFW_RELEASE;
-
-		if (ev->code == BTN_LEFT)
-			_glfwInputMouseClick(screen, GLFW_MOUSE_BUTTON_LEFT, action, 0);
-		else
-			keyboard(ev->code, ev->value);
-		return;
-	}
-	if (ev->type == EV_ABS) {
-		/* QEMU's virtio-tablet axes run from 0 through 32767. */
-		if (ev->code == ABS_X)
-			x = ev->value * (WIDTH + 2 * left) / 32768 - left;
-		else if (ev->code == ABS_Y)
-			y = ev->value * (HEIGHT + 2 * top) / 32768 - top;
-		else
-			return;
-	} else if (ev->type == EV_REL) {
-		if (ev->code == REL_X)
-			x += ev->value;
-		else if (ev->code == REL_Y)
-			y += ev->value;
-		else
-			return;
-	} else {
-		return;
-	}
-	x = x < 0 ? 0 : x >= WIDTH ? WIDTH - 1 : x;
-	y = y < 0 ? 0 : y >= HEIGHT ? HEIGHT - 1 : y;
-	_glfwSetCursorPosNull(screen, x, y);
-	_glfwInputCursorPos(screen, x, y);
+	if (range <= 0)
+		return 0;
+	return (int)(((int64_t)value - axis->minimum) * (size - 1) / range);
 }
 
-static void wait_events(double timeout)
+static void dispatch(struct pointer_state *dev, const struct input_event *ev)
+{
+	if (ev->type == EV_KEY) {
+		if (ev->code == BTN_LEFT || ev->code == BTN_TOUCH)
+			dev->click = ev->value ? 1 : -1;
+		else
+			keyboard(ev->code, ev->value);
+	} else if (ev->type == EV_ABS) {
+		if (ev->code == ABS_X)
+			cursor_x = position(&dev->axes[0], ev->value, xres) - left;
+		else if (ev->code == ABS_Y)
+			cursor_y = position(&dev->axes[1], ev->value, yres) - top;
+		else
+			return;
+		dev->moved = true;
+	} else if (ev->type == EV_REL) {
+		if (ev->code == REL_X)
+			cursor_x += ev->value;
+		else if (ev->code == REL_Y)
+			cursor_y += ev->value;
+		else
+			return;
+		dev->moved = true;
+	} else if (ev->type == EV_SYN && ev->code == SYN_REPORT && (dev->moved || dev->click)) {
+		/* BTN_TOUCH can precede the coordinates of the same tap. */
+		cursor_x = cursor_x < 0 ? 0 : cursor_x >= fb_width ? fb_width - 1 : cursor_x;
+		cursor_y = cursor_y < 0 ? 0 : cursor_y >= fb_height ? fb_height - 1 : cursor_y;
+		_glfwSetCursorPosNull(screen, cursor_x, cursor_y);
+		_glfwInputCursorPos(screen, cursor_x, cursor_y);
+		if (dev->click)
+			_glfwInputMouseClick(screen, GLFW_MOUSE_BUTTON_LEFT,
+					     dev->click > 0 ? GLFW_PRESS : GLFW_RELEASE, 0);
+		dev->moved = false;
+		dev->click = 0;
+	}
+}
+
+static void find_inputs(void)
 {
 	/* PS/2, USB and VirtIO can appear in any order, even after init. */
-	static struct pollfd inputs[] = {
-		[0 ... 7] = { .fd = -1, .events = POLLIN },
-	};
-	struct input_event events[32];
-	size_t i, j;
-
-	for (i = 0; i < ARRAY_SIZE(inputs); i++) {
+	for (size_t i = 0; i < ARRAY_SIZE(devices); i++) {
 		char path[32];
+		int fd;
 
 		if (inputs[i].fd >= 0)
 			continue;
 		snprintf(path, sizeof(path), "/dev/input/event%zu", i);
-		inputs[i].fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+		fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+		if (fd < 0)
+			continue;
+		inputs[i].fd = fd;
+		devices[i] = (struct pointer_state){ 0 };
+		ioctl(fd, EVIOCGABS(ABS_X), &devices[i].axes[0]);
+		ioctl(fd, EVIOCGABS(ABS_Y), &devices[i].axes[1]);
 	}
-	if (poll(inputs, ARRAY_SIZE(inputs), (int)(timeout * 1000)) <= 0)
+}
+
+static void wait_events(double timeout)
+{
+	static double next_check;
+	struct input_event events[64];
+	double now = glfwGetTime();
+
+	if (now >= next_check) {
+		find_inputs();
+		next_check = now + 1;
+	}
+	if (poll(inputs, ARRAY_SIZE(inputs), (int)(timeout * 1000) + 1) <= 0)
 		return;
-	for (i = 0; i < ARRAY_SIZE(inputs); i++) {
+	if (inputs[ARRAY_SIZE(devices)].revents & (POLLHUP | POLLERR))
+		inputs[ARRAY_SIZE(devices)].fd = -1;
+	for (size_t i = 0; i < ARRAY_SIZE(devices); i++) {
 		ssize_t n;
 
 		if (!inputs[i].revents)
 			continue;
 		n = read(inputs[i].fd, events, sizeof(events));
+		if (n < 0 && (errno == EAGAIN || errno == EINTR))
+			continue;
 		if (n <= 0) {
 			close(inputs[i].fd);
 			inputs[i].fd = -1;
 			continue;
 		}
-		for (j = 0; j < (size_t)n / sizeof(events[0]); j++)
-			dispatch(&events[j]);
+		for (size_t j = 0; j < (size_t)n / sizeof(events[0]); j++)
+			dispatch(&devices[i], &events[j]);
 	}
 }
 
-bool fb_attach(GLFWwindow *window)
+bool fb_attach(GLFWwindow *window, int wake_fd)
 {
 	struct fb_var_screeninfo mode;
 	struct fb_fix_screeninfo info;
@@ -179,28 +221,42 @@ bool fb_attach(GLFWwindow *window)
 		perror("mmap fb0");
 		return false;
 	}
-	left = (mode.xres - WIDTH) / 2;
-	top = (mode.yres - HEIGHT) / 2;
-	memset(pixels, 0, size);
+	xres = (int)mode.xres;
+	yres = (int)mode.yres;
+	fb_width = xres >= MAX_WIDTH && yres >= MAX_HEIGHT ? MAX_WIDTH : WIDTH;
+	fb_height = fb_width == MAX_WIDTH ? MAX_HEIGHT : HEIGHT;
+	left = (xres - fb_width) / 2;
+	top = (yres - fb_height) / 2;
+	if (xres != fb_width || yres != fb_height)
+		memset(pixels, 0, size);
 	display = pixels + top * stride + left;
 	screen = (_GLFWwindow *)window;
+	glfwSetWindowSize(window, fb_width, fb_height);
+	cursor_x = fb_width / 2;
+	cursor_y = fb_height / 2;
+	inputs[ARRAY_SIZE(devices)].fd = wake_fd;
 	_glfw.platform.waitEventsTimeout = wait_events;
 	return true;
 }
 
-void fb_present(const uint32_t frame[HEIGHT][WIDTH])
+/* All coordinates are native pixels. Never read back from video memory. */
+void fb_present(const uint32_t frame[][MAX_WIDTH], int x, int y, int w, int h)
 {
-	for (int y = 0; y < HEIGHT; y++) {
-		uint32_t *row = display + y * stride;
+	if (!swap_rb && w == MAX_WIDTH && stride == MAX_WIDTH) {
+		memcpy(display + y * stride, frame[y], h * sizeof(frame[y]));
+		return;
+	}
+	for (int i = y; i < y + h; i++) {
+		uint32_t *row = display + i * stride;
 
 		if (!swap_rb) {
-			memcpy(row, frame[y], sizeof(frame[y]));
+			memcpy(row + x, frame[i] + x, w * sizeof(*row));
 			continue;
 		}
-		for (int x = 0; x < WIDTH; x++) {
-			uint32_t p = frame[y][x];
+		for (int j = x; j < x + w; j++) {
+			uint32_t p = frame[i][j];
 
-			row[x] = ((p & 255) << 16) | (p & 0xff00) | ((p >> 16) & 255);
+			row[j] = ((p & 255) << 16) | (p & 0xff00) | ((p >> 16) & 255);
 		}
 	}
 }

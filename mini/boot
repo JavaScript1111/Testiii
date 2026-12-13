@@ -7,15 +7,7 @@ mount -t sysfs none /sys
 ip link set lo up
 if [ -d /sys/class/net/eth0 ]; then
 	ip link set eth0 up
-	udhcpc -i eth0 -f -T 1 -A 5 -p /run/udhcpc.pid >/dev/null 2>&1 &
-else
-	# USB discovery is asynchronous. The panel starts DHCP only after WPA.
-	while :; do
-		if [ -d /sys/class/net/wlan0 ]; then
-			wpa_supplicant -i wlan0 -D nl80211 -C /run/wpa
-		fi
-		sleep 1
-	done >/dev/null 2>&1 &
 fi
+# The panel's network worker owns the only DHCP client and the Wi-Fi radio.
 
 echo 'Mini Linux | ip addr, ip route, nslookup, wget, poweroff'

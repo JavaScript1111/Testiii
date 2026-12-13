@@ -24,7 +24,8 @@ for app in hostapd wpa_cli; do
 		LDFLAGS="-static -s -L$work/libnl-tiny" QUIET=1 "$app"
 done
 
-# Only the AP has an uplink. Neither br0 nor the Ethernet port has an IP address.
+# The AP has a dedicated, unnumbered bridge port. Only the second run adds
+# an independent Ethernet adapter for exercising explicit interface switches.
 # Generate a new disposable test passphrase, unrelated to any real network.
 cat > "$lab/ap.conf" <<EOF_AP
 interface=wlan1
@@ -37,18 +38,28 @@ wpa_key_mgmt=WPA-PSK
 rsn_pairwise=CCMP
 wpa_passphrase=T!$(python3 -c 'import secrets; print(secrets.token_hex(5))')
 EOF_AP
+cat > "$lab/radios" <<'EOF_RADIOS'
+#!/bin/sh
+set -e
+if [ -d /sys/class/net/eth1 ]; then
+	ip link set eth1 name eth0
+	ip link set eth0 up
+fi
+hostapd -B /etc/ap.conf
+ip link set uplink master br0
+ip link set uplink up
+ip link set br0 up
+EOF_RADIOS
 cat > "$lab/inittab" <<'EOF_INIT'
 ::sysinit:/bin/ip link set eth0 name uplink
 ::sysinit:/etc/boot
-::sysinit:/bin/hostapd -B /etc/ap.conf
-::sysinit:/bin/ip link set uplink master br0
-::sysinit:/bin/ip link set uplink up
-::sysinit:/bin/ip link set br0 up
+::sysinit:/etc/radios
 EOF_INIT
 grep -v '^::sysinit:' mini/inittab >> "$lab/inittab"
 grep -v '^file /etc/inittab ' "$kernel/rootfs.list" > "$lab/files"
 cat >> "$lab/files" <<EOF_LIST
 file /etc/inittab $lab/inittab 0644 0 0
+file /etc/radios $lab/radios 0755 0 0
 file /etc/ap.conf $lab/ap.conf 0600 0 0
 file /bin/hostapd $hostap/hostapd/hostapd 0755 0 0
 file /bin/wpa_cli $hostap/wpa_supplicant/wpa_cli 0755 0 0
@@ -62,3 +73,4 @@ kmake=(make -s -j"${JOBS:-$(nproc)}" ARCH=x86_64 O="$kernel" LOCALVERSION=)
 cp "$kernel/arch/x86/boot/bzImage" "$lab/bzImage"
 cp build/run "$lab/run"
 python3 mini/smoke.py --wifi
+python3 mini/smoke.py --wifi --dual

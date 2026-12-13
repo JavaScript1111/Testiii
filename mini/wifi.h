@@ -11,7 +11,7 @@ struct access_point {
 };
 
 enum wifi_state {
-	NO_ADAPTER, WIFI_IDLE, JOINING, ASSOCIATED, WRONG_KEY, JOIN_FAILED
+	NO_ADAPTER, STARTING, WIFI_IDLE, JOINING, ASSOCIATED, WRONG_KEY, JOIN_FAILED
 };
 
 struct wireless {
@@ -24,6 +24,7 @@ struct wireless {
 
 extern struct wireless wifi;
 
+int wifi_fd(void);
 void wifi_poll(double now);
 void wifi_scan(double now);
 void wifi_join(const struct access_point *ap, const char *password, bool hidden, double now);

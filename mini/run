@@ -23,7 +23,7 @@ fi
 dir=$(dirname "$0")
 if [ -f "$dir/bzImage" ]; then
 	# Local kernel builds and the isolated Wi-Fi test lab.
-	set -- -kernel "$dir/bzImage" -append 'quiet console=ttyS0,115200 vga=0x343' "$@"
+	set -- -kernel "$dir/bzImage" -append 'quiet console=ttyS0,115200 vga=0x344 video=vesafb:mtrr:3' "$@"
 else
 	# The downloadable ZIP carries only the bootable ISO.
 	set -- -cdrom "$dir/MiniLinux.iso" -boot order=d "$@"

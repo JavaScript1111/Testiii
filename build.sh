@@ -19,7 +19,7 @@ if [[ $(uname -sm) != 'Linux x86_64' ]]; then
 	echo 'Для сборки нужен Linux x86-64.' >&2
 	exit 1
 fi
-tools=(gcc ar make bc flex bison xz curl musl-gcc python3)
+tools=(gcc ar make bc flex bison lz4 curl musl-gcc python3)
 if [[ ${1:-} == --iso ]]; then
 	tools+=(grub-mkrescue grub-script-check xorriso mformat mcopy zip)
 fi
@@ -113,9 +113,9 @@ CFLAGS="${flags[*]}" make -s -C "$wpa" -j"$jobs" CC=musl-gcc PKG_CONFIG=true \
 	LDFLAGS="-static -s -Wl,--gc-sections -L$nl" QUIET=1 wpa_supplicant libwpa_client.a
 
 echo '3/4  GLFW'
-musl-gcc -Os -static -s -DNDEBUG -ffunction-sections -fdata-sections -Wl,--gc-sections \
+musl-gcc -O2 -static -s -DNDEBUG -ffunction-sections -fdata-sections -Wl,--gc-sections \
 	"${uapi[@]}" -I"$glfw/include" -I"$glfw/src" -I"$work" -I"$hostap/src" \
-	mini/panel.c mini/fb.c mini/wifi.c "$wpa/libwpa_client.a" \
+	mini/panel.c mini/draw.c mini/fb.c mini/network.c mini/wifi.c "$wpa/libwpa_client.a" \
 	"$glfw"/src/{context,init,input,monitor,platform,vulkan,window,egl_context,osmesa_context}.c \
 	"$glfw"/src/{null_init,null_monitor,null_window,null_joystick,posix_module,posix_thread,posix_time}.c \
 	-pthread -lm -ldl -o "$work/panel"
