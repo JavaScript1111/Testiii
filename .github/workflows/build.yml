@@ -22,13 +22,15 @@ jobs:
           persist-credentials: false
 
       - name: Install build, ISO and QEMU dependencies
+        shell: bash
         run: |
-          # Enable the source indices of the same Ubuntu archives and pockets.
-          if [[ -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
-            sudo sed -i -E 's/^Types: +deb *$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
-          else
-            sed -n 's/^deb /deb-src /p' /etc/apt/sources.list | sudo tee /etc/apt/sources.list.d/mini-src.list
-          fi
+          # apt-get source can stall on the runner's mirror+file: transport.
+          # Keep its suites, components and signing key, but use a direct
+          # official mirror for deb-src only. Leave binary repositories alone.
+          sed -e 's/^Types:.*/Types: deb-src/' \
+              -e 's|^URIs:.*|URIs: https://archive.ubuntu.com/ubuntu/|' \
+              /etc/apt/sources.list.d/ubuntu.sources |
+            sudo tee /etc/apt/sources.list.d/mini-src.sources >/dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential patch flex bison bc libelf-dev libssl-dev pkg-config \
