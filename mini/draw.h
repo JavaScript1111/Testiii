@@ -5,22 +5,41 @@
 #include "fb.h"
 #include <wchar.h>
 
+/* Neutral surfaces and type; reserve colour for icons, actions and feedback. */
+#define WHITE 0xffffff
+#define PAPER 0xf4f4f4
+#define MIST  0xe8e8e8
+#define EDGE  0xd2d2d2
+#define GRAY  0x484848
+#define INK   0x161616
+#define BLUE  0x1559dc
+#define RED   0xb92738
+
 struct rect {
 	int x, y, w, h;
 };
 
 #define RECT(x, y, w, h) ((struct rect){ (x), (y), (w), (h) })
 
+static inline bool contains(struct rect r, int x, int y)
+{
+	return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+}
+
 enum face { SMALL, BODY, BOLD, TITLE };
 enum icon {
 	NO_ICON = -1, MARK, POWER, REFRESH, RADIO, ETHERNET, TIMER, DOWN, UP, FORWARD,
-	BACK, PLUS, SHIFT, ERASE, EYE, HIDE, POINTER, GLOBE
+	BACK, PLUS, EYE, HIDE, POINTER, GLOBE, DISCONNECTED, MONITOR, WORLD, PALETTE,
+	PC_BIG, WORLD_BIG, PALETTE_BIG, CLOSE, MINIMIZE
 };
 
 /* Drawing uses layout units, with text and icons centered vertically. */
 void box(struct rect r, int radius, uint32_t color);
+void border(struct rect r, int radius, int inset, uint32_t edge, uint32_t inside);
+void gradient(struct rect r, const uint32_t colors[3]);
 void icon(enum icon id, int cx, int cy, uint32_t color);
 void text(enum face face, int x, int cy, uint32_t color, const wchar_t *fmt, ...);
+int text_width(enum face face, const wchar_t *s);
 void center(enum face face, struct rect r, uint32_t color, const wchar_t *label);
 void value(enum face face, int x, int cy, int width, uint32_t color, const char *s, bool editing);
 void present(struct rect r);

@@ -1,45 +1,36 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "draw.h"
-#include "network.h"
+#include "desktop.h"
 #include <limits.h>
 #include <locale.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/sysinfo.h>
-#include <sys/utsname.h>
 #include <unistd.h>
-#include <wctype.h>
-
-#define PAPER 0xf1f5fc
-#define INK   0x14233f
-#define GRAY  0x445672
-#define BLUE  0x1559dc
-#define NAVY  0x122750
-#define LILAC 0xe1ebff
-#define WHITE 0xffffff
-#define RED   0xb92738
 
 #define ROWS 5
 #define ROW_Y 134
 #define ROW_H 68
-#define KEYS_TOP 320
 
 /* Shared geometry for painting and hit testing, in 800x600 layout units. */
-static const struct rect adapter = { 24, 78, 368, 88 }, manual_wifi = { 408, 78, 368, 88 };
-static const struct rect power = { 594, 13, 182, 50 }, clock_box = { 410, 13, 170, 50 };
-static const struct rect check = { 50, 313, 244, 48 }, scan = { 308, 313, 196, 48 };
-static const struct rect leave = { 518, 313, 232, 48 }, renew = { 526, 519, 250, 56 };
+static const struct rect adapter = { 24, 74, 240, 118 }, manual_wifi = { 280, 74, 240, 118 };
+static const struct rect offline = { 536, 74, 240, 118 }, proceed = { 510, 516, 266, 60 };
+static const struct rect power = { 584, 12, 192, 50 }, clock_box = { 400, 12, 170, 50 };
+static const struct rect check = { 46, 328, 166, 44 }, scan = { 222, 328, 162, 44 };
+static const struct rect renew = { 394, 328, 181, 44 }, leave = { 585, 328, 169, 44 };
 static const struct rect back = { 24, 14, 143, 52 }, more = { 550, 14, 226, 52 };
 static const struct rect add = { 24, 513, 370, 60 };
 static const struct rect prev = { 548, 513, 64, 60 }, next = { 712, 513, 64, 60 };
-static const struct rect name_box = { 24, 78, 518, 74 }, security = { 554, 78, 222, 74 };
-static const struct rect pass_box = { 24, 162, 752, 74 }, reveal = { 704, 163, 70, 72 };
-static const struct rect join = { 529, 249, 247, 56 };
+static const struct rect method = { 478, 98, 218, 52 }, cancel = { 104, 446, 192, 54 };
+static const struct rect name_box = { 104, 181, 380, 84 }, security = { 496, 181, 200, 84 };
+static const struct rect language = { 390, 189, 82, 28 };
+static const struct rect pass_box = { 104, 280, 592, 84 }, reveal = { 630, 281, 64, 82 };
+static const struct rect feedback = { 104, 372, 592, 60 }, join = { 437, 446, 259, 54 };
 
-enum page { HOME, NETWORKS, LOGIN };
+enum page { HOME, NETWORKS, LOGIN, DESKTOP };
 enum damage {
 	PAGE = 1, LINK = 2, COUNTERS = 4, SELECTION = 8,
-	NAME = 16, PASSWORD = 32, MESSAGE = 64, KEYBOARD = 128, INPUT = 256, SEARCH = 512
+	NAME = 16, PASSWORD = 32, MESSAGE = 64, INPUT = 128, SEARCH = 256
 };
 
 static unsigned int dirty = PAGE;
@@ -49,9 +40,9 @@ static unsigned long uptime;
 static int mouse_x = -1, mouse_y = -1;
 static int channel;
 static struct network net;
-static unsigned int submitting, scanning;
+static unsigned int submitting, scanning, offlining;
 static int selected;
-static bool manual, edit_name, show, shift, symbols, russian;
+static bool manual, edit_name, show, russian, desktop_started;
 static struct access_point chosen;
 static char password[64];
 static const wchar_t *error;
@@ -60,7 +51,7 @@ static bool hit(struct rect r)
 {
 	int x = mouse_x * WIDTH / fb_width, y = mouse_y * HEIGHT / fb_height;
 
-	return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+	return contains(r, x, y);
 }
 
 static bool radio_ready(void)
@@ -85,7 +76,9 @@ static void change_page(enum page to)
 	forget_password();
 	submitting = 0;
 	error = NULL;
-	shift = symbols = russian = false;
+	russian = false;
+	if (to == DESKTOP)
+		desktop_started = true;
 	page = to;
 	dirty = PAGE;
 }
@@ -100,7 +93,8 @@ static void refresh(void)
 
 static void login(bool by_name)
 {
-	return_page = page == HOME ? HOME : NETWORKS;
+	if (page != LOGIN)
+		return_page = page;
 	manual = edit_name = by_name;
 	chosen = manual ? (struct access_point){ .secured = true } : net.radio.list[selected];
 	change_page(LOGIN);
@@ -120,7 +114,7 @@ static void update_network(void)
 				dirty |= COUNTERS;
 			if (net.status != current.status || net.carrier != current.carrier ||
 			    net.leased != current.leased || net.ethernet != current.ethernet ||
-			    net.wireless != current.wireless || radio_changed ||
+			    net.mode != current.mode || radio_changed ||
 			    memcmp(net.address, current.address, sizeof(net.address)))
 				dirty |= LINK;
 		}
@@ -130,6 +124,11 @@ static void update_network(void)
 		net = current;
 		if (net.receipt == scanning)
 			scanning = 0;
+		if (offlining && net.receipt == offlining) {
+			offlining = 0;
+			if (net.mode == NET_OFFLINE)
+				change_page(DESKTOP);
+		}
 		if (selected >= net.radio.count)
 			selected = 0;
 		if (page == NETWORKS) {
@@ -172,9 +171,8 @@ static void focus_name(bool name)
 	if (!manual || !chosen.secured || edit_name == name)
 		return;
 	edit_name = name;
-	shift = symbols = russian = false;
 	error = NULL;
-	dirty |= NAME | PASSWORD | MESSAGE | KEYBOARD;
+	dirty |= NAME | PASSWORD | MESSAGE;
 }
 
 static void submit(void)
@@ -213,6 +211,16 @@ static void edit_key(int key)
 		}
 	} else if (key == GLFW_KEY_TAB) {
 		focus_name(!edit_name);
+	} else if (key == GLFW_KEY_F8 && manual) {
+		focus_name(true);
+		russian = !russian;
+		dirty |= NAME;
+	} else if (key == GLFW_KEY_F9 && manual) {
+		forget_password();
+		chosen.secured = !chosen.secured;
+		edit_name = true;
+		error = NULL;
+		dirty |= PAGE;
 	} else if (key == GLFW_KEY_ENTER) {
 		if (edit_name && chosen.ssid[0] && chosen.secured)
 			focus_name(false);
@@ -248,18 +256,51 @@ static void type_char(unsigned int code)
 
 static void on_char(GLFWwindow *window, unsigned int code)
 {
-	if (page == LOGIN && !submitting)
-		type_char(code);
+	/* evdev supplies the US key positions. Translate only the SSID; the
+	 * password field always receives the literal US ASCII characters.
+	 */
+	static const wchar_t us[] =
+		L"`qwertyuiop[]asdfghjkl;'zxcvbnm,./~QWERTYUIOP{}ASDFGHJKL:\"ZXCVBNM<>?";
+	static const wchar_t ru[] =
+		L"ёйцукенгшщзхъфывапролджэячсмитьбю.ЁЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮ,";
+
+	_Static_assert(ARRAY_SIZE(us) == ARRAY_SIZE(ru), "layout mismatch");
+	if (page != LOGIN || submitting)
+		return;
+	if (edit_name && russian) {
+		const wchar_t *key = wcschr(us, code);
+
+		if (key)
+			code = ru[key - us];
+	}
+	type_char(code);
+}
+
+static void desktop_action(GLFWwindow *window, enum desktop_action action)
+{
+	if (action == DESK_NETWORK)
+		change_page(HOME);
+	else if (action == DESK_POWER)
+		glfwSetWindowShouldClose(window, GLFW_TRUE);
 }
 
 static void activate(GLFWwindow *window, int key)
 {
 	if (key == GLFW_KEY_F10) {
 		glfwSetWindowShouldClose(window, GLFW_TRUE);
+	} else if (offlining) {
+		return;
+	} else if (page == DESKTOP) {
+		desktop_action(window, desktop_key(key));
 	} else if (key == GLFW_KEY_ESCAPE) {
 		if (submitting)
-			command(LEAVE_WIFI);
-		change_page(page == LOGIN ? return_page : HOME);
+			command(GO_OFFLINE);
+		if (page == LOGIN)
+			change_page(return_page);
+		else if (page == HOME && desktop_started)
+			change_page(DESKTOP);
+		else
+			change_page(HOME);
 	} else if (submitting) {
 		return;
 	} else if (key == GLFW_KEY_F1) {
@@ -285,11 +326,16 @@ static void activate(GLFWwindow *window, int key)
 			login(false);
 	} else if (page == LOGIN) {
 		edit_key(key);
-	} else if (key == GLFW_KEY_F4 && net.wireless) {
-		command(LEAVE_WIFI);
+	} else if (key == GLFW_KEY_ENTER && (net.leased || desktop_started)) {
+		change_page(DESKTOP);
+	} else if (key == GLFW_KEY_F7) {
+		offlining = command(GO_OFFLINE);
+		dirty |= LINK;
+	} else if (key == GLFW_KEY_F4 && net.mode == NET_WIFI) {
+		command(GO_OFFLINE);
 	} else if (key == GLFW_KEY_F6) {
 		command(RENEW_IP);
-	} else if (key == GLFW_KEY_F5 || key == GLFW_KEY_ENTER) {
+	} else if (key == GLFW_KEY_F5) {
 		command(PROBE_INTERNET);
 	}
 }
@@ -313,6 +359,8 @@ static void on_move(GLFWwindow *window, double x, double y)
 	mouse_y = (int)y;
 	if (page == NETWORKS)
 		select_row(row_under_pointer());
+	else if (page == DESKTOP)
+		desktop_move(mouse_x * WIDTH / fb_width, mouse_y * HEIGHT / fb_height);
 }
 
 static void badge(struct rect r, const wchar_t *key, uint32_t fg, uint32_t bg)
@@ -334,139 +382,39 @@ static void button(struct rect r, enum icon image, const wchar_t *label, const w
 		r.w -= 43;
 	}
 	if (key) {
-		badge(RECT(r.x + r.w - 53, cy - 14, 40, 28), key, fg,
-		      primary ? 0x3c6fc9 : 0xdce7fd);
-		r.w -= 56;
+		int width = text_width(SMALL, key) + 16;
+		uint32_t shade = bg == WHITE ? MIST : WHITE;
+
+		if (primary)
+			shade = bg == BLUE ? 0x1043aa : 0x343434;
+
+		badge(RECT(r.x + r.w - width - 10, cy - 14, width, 28), key, fg, shade);
+		r.w -= width + 12;
 	}
-	center(BODY, r, fg, label);
-}
-
-/* The touch keyboard and its hit targets are built from the same layout. */
-enum special_key { CASE = -5, DELETE, LANGUAGE, SYMBOLS, ENTER };
-struct keycap {
-	struct rect bounds;
-	int code;
-	const wchar_t *label;
-};
-
-static struct keycap keys[64];
-static size_t key_count;
-
-static void keycap(struct rect r, int code, const wchar_t *label)
-{
-	if (key_count < ARRAY_SIZE(keys))
-		keys[key_count++] = (struct keycap){ r, code, label };
-}
-
-static void draw_key(const struct keycap *key)
-{
-	struct rect r = key->bounds;
-	int code = key->code;
-	uint32_t bg = code > 0 ? WHITE : 0xc7d6ee;
-	uint32_t fg = INK;
-
-	if (code == ENTER || (code == CASE && shift)) {
-		bg = BLUE;
-		fg = WHITE;
-	}
-	box(r, 9, bg);
-	if (code == CASE || code == DELETE)
-		icon(code == CASE ? SHIFT : ERASE, r.x + r.w / 2, r.y + r.h / 2, fg);
-	else
-		center(code > 32 ? BOLD : BODY, r, fg,
-		       key->label ? key->label : (wchar_t[]){ code, 0 });
-}
-
-static void letters(const wchar_t *s, int y, int inset)
-{
-	int count = (int)wcslen(s);
-	int width = WIDTH - 2 * inset;
-
-	for (int i = 0; i < count; i++) {
-		int x = inset + width * i / count, end = inset + width * (i + 1) / count;
-		wchar_t ch = shift ? (wchar_t)towupper(s[i]) : s[i];
-
-		keycap(RECT(x + 3, y, end - x - 6, 46), ch, NULL);
-	}
-}
-
-static void layout_keys(void)
-{
-	key_count = 0;
-	letters(L"1234567890", 330, 16);
-	letters(symbols ? L"!@#$%^&*()_" : russian ? L"йцукенгшщзхъ" : L"qwertyuiop", 383, 16);
-	letters(symbols ? L"-=+[]{}\\|:;\"" : russian ? L"фывапролджэ" : L"asdfghjkl", 436, 46);
-	keycap(RECT(19, 489, 76, 46), symbols ? '`' : CASE, NULL);
-	letters(symbols ? L"~',./?<>" : russian ? L"ячсмитьбюё" : L"zxcvbnm", 489, 98);
-	keycap(RECT(705, 489, 76, 46), DELETE, NULL);
-	keycap(RECT(19, 542, 96, 46), SYMBOLS, symbols ? (russian ? L"АБВ" : L"ABC") : L"?123");
-	if (edit_name)
-		keycap(RECT(122, 542, 72, 46), LANGUAGE, russian ? L"EN" : L"РУ");
-	else
-		keycap(RECT(122, 542, 72, 46), '_', L"_");
-	keycap(RECT(201, 542, 263, 46), ' ', L"Пробел");
-	keycap(RECT(471, 542, 64, 46), '-', L"-");
-	keycap(RECT(542, 542, 64, 46), '.', L".");
-	keycap(RECT(613, 542, 168, 46), ENTER, edit_name && chosen.secured ? L"Далее" : L"Войти");
-}
-
-static void draw_keyboard(void)
-{
-	layout_keys();
-	box(RECT(0, KEYS_TOP, WIDTH, HEIGHT - KEYS_TOP), 0, 0xdfe7f5);
-	for (size_t i = 0; i < key_count; i++)
-		draw_key(&keys[i]);
-}
-
-static void tap_key(void)
-{
-	/* Several taps (e.g. Shift and a letter) can arrive in one evdev read. */
-	if (dirty & (PAGE | KEYBOARD))
-		layout_keys();
-	for (size_t i = 0; i < key_count; i++) {
-		if (!hit(keys[i].bounds))
-			continue;
-		switch (keys[i].code) {
-		case CASE:
-			shift = !shift;
-			dirty |= KEYBOARD;
-			break;
-		case DELETE:
-			edit_key(GLFW_KEY_BACKSPACE);
-			break;
-		case LANGUAGE:
-			russian = !russian;
-			shift = symbols = false;
-			dirty |= KEYBOARD;
-			break;
-		case SYMBOLS:
-			symbols = !symbols;
-			shift = false;
-			dirty |= KEYBOARD;
-			break;
-		case ENTER:
-			edit_key(GLFW_KEY_ENTER);
-			break;
-		default:
-			type_char(keys[i].code);
-			if (shift) {
-				shift = false;
-				dirty |= KEYBOARD;
-			}
-		}
-		return;
-	}
+	center(r.h < 46 ? SMALL : BODY, r, fg, label);
 }
 
 static void on_click(GLFWwindow *window, int code, int action, int mods)
 {
-	if (code != GLFW_MOUSE_BUTTON_LEFT || action != GLFW_PRESS)
+	if (code != GLFW_MOUSE_BUTTON_LEFT)
+		return;
+	if (page == DESKTOP) {
+		int x = mouse_x * WIDTH / fb_width, y = mouse_y * HEIGHT / fb_height;
+
+		desktop_action(window, desktop_click(x, y, action == GLFW_PRESS));
+		return;
+	}
+	if (action != GLFW_PRESS)
 		return;
 	if (page == HOME) {
 		if (hit(adapter))
 			activate(window, GLFW_KEY_F1);
 		else if (hit(manual_wifi))
 			activate(window, GLFW_KEY_F3);
+		else if (hit(offline))
+			activate(window, GLFW_KEY_F7);
+		else if (hit(proceed))
+			activate(window, GLFW_KEY_ENTER);
 		else if (hit(scan))
 			activate(window, GLFW_KEY_F2);
 		else if (hit(power))
@@ -475,9 +423,9 @@ static void on_click(GLFWwindow *window, int code, int action, int mods)
 			activate(window, GLFW_KEY_F5);
 		else if (hit(renew))
 			activate(window, GLFW_KEY_F6);
-		else if (hit(leave) && net.wireless && net.carrier)
+		else if (hit(leave) && net.mode == NET_WIFI && net.carrier)
 			activate(window, GLFW_KEY_F4);
-	} else if (hit(back)) {
+	} else if (hit(page == LOGIN ? cancel : back)) {
 		activate(window, GLFW_KEY_ESCAPE);
 	} else if (page == NETWORKS) {
 		int row = row_under_pointer();
@@ -495,25 +443,21 @@ static void on_click(GLFWwindow *window, int code, int action, int mods)
 			login(false);
 		}
 	} else if (!submitting) {
-		if (hit(more)) {
+		if (hit(method)) {
 			activate(window, manual ? GLFW_KEY_F2 : GLFW_KEY_F3);
 		} else if (hit(join)) {
 			submit();
+		} else if (hit(language) && manual) {
+			edit_key(GLFW_KEY_F8);
 		} else if (hit(name_box)) {
 			focus_name(true);
 		} else if (hit(security) && manual) {
-			forget_password();
-			chosen.secured = !chosen.secured;
-			edit_name = true;
-			error = NULL;
-			dirty |= PAGE;
+			edit_key(GLFW_KEY_F9);
 		} else if (hit(reveal) && chosen.secured) {
 			show = !show;
 			dirty |= PASSWORD;
 		} else if (hit(pass_box)) {
 			focus_name(false);
-		} else if (edit_name || chosen.secured) {
-			tap_key();
 		}
 	}
 }
@@ -521,15 +465,12 @@ static void on_click(GLFWwindow *window, int code, int action, int mods)
 static void choice(struct rect r, enum icon image, const wchar_t *title, const wchar_t *detail,
 		   const wchar_t *key, bool active)
 {
-	struct rect inside = RECT(r.x + 2, r.y + 2, r.w - 4, r.h - 4);
-
-	box(r, 18, active ? BLUE : 0xd6e0ee);
-	box(inside, 16, WHITE);
-	box(RECT(r.x + 17, r.y + 17, 54, 54), 16, active ? BLUE : LILAC);
-	icon(image, r.x + 44, r.y + 44, active ? WHITE : BLUE);
-	text(BOLD, r.x + 86, r.y + 30, INK, L"%ls", title);
-	text(SMALL, r.x + 86, r.y + 59, GRAY, L"%ls", detail);
-	badge(RECT(r.x + r.w - 56, r.y + 15, 40, 28), key, BLUE, LILAC);
+	border(r, 16, active ? 2 : 1, active ? BLUE : EDGE, WHITE);
+	icon(image, r.x + 34, r.y + 31, active ? BLUE : INK);
+	badge(RECT(r.x + r.w - 56, r.y + 15, 40, 28), key,
+	      active ? WHITE : INK, active ? BLUE : MIST);
+	text(BOLD, r.x + 18, r.y + 66, INK, L"%ls", title);
+	text(SMALL, r.x + 18, r.y + 94, GRAY, L"%ls", detail);
 }
 
 static void draw_link(void)
@@ -548,57 +489,70 @@ static void draw_link(void)
 	const wchar_t *headline = net.leased ? L"Сеть подключена" : L"Получение IP";
 	const wchar_t *note = notes[net.status];
 	bool busy = net.status == CHECKING || net.status == RENEWING;
-	bool wired = net.ethernet && !net.wireless;
+	bool wired = net.ethernet && net.mode == NET_WIRED;
+	bool wireless = net.mode == NET_WIFI && net.carrier;
+	bool enter = (net.leased || desktop_started) && !offlining;
 
-	if (!net.carrier) {
+	if (offlining) {
+		headline = L"Отключение сети";
+		note = L"Переходим в автономный режим...";
+	} else if (net.mode == NET_OFFLINE) {
+		headline = L"Без интернета";
+		note = L"Чтобы подключиться, выберите сеть.";
+	} else if (!net.carrier) {
 		headline = L"Нет подключения";
 		if (net.radio.state == JOINING)
 			note = L"Восстанавливаем подключение...";
 		else if (wired)
 			note = L"Проверьте соединение адаптера.";
 		else if (radio_ready())
-			note = L"Выберите сеть или введите имя и пароль.";
+			note = L"Выберите Wi-Fi или введите имя сети.";
 		else
-			note = L"Включите сетевую карту с NAT в ВМ.";
+			note = L"Для работы без интернета нажмите F7.";
 	} else if (!net.leased) {
 		if (net.status == DHCP_FAILED)
 			headline = L"Нет IP-адреса";
 		else
 			note = L"Ожидаем ответа DHCP...";
 	}
-	box(RECT(24, 78, 752, 416), 0, PAPER);
-	choice(adapter, ETHERNET, L"Через адаптер", net.ethernet ? L"Ethernet  /  DHCP" :
+	box(RECT(24, 74, 752, 420), 0, PAPER);
+	choice(adapter, ETHERNET, L"Через адаптер", net.ethernet ? L"Ethernet и DHCP" :
 	       L"Нет сетевой карты", L"F1", wired);
-	choice(manual_wifi, RADIO, L"Wi-Fi по паролю", L"Имя сети и пароль", L"F3",
-	       net.wireless && net.carrier);
+	choice(manual_wifi, RADIO, L"Wi-Fi по паролю", L"Имя сети и пароль", L"F3", wireless);
+	choice(offline, DISCONNECTED, L"Без интернета", L"Автономный режим", L"F7",
+	       net.mode == NET_OFFLINE);
 
-	box(RECT(24, 182, 752, 198), 20, NAVY);
-	icon(GLOBE, 632, 281, 0x83bbff);
-	box(RECT(52, 206, 12, 12), 6, net.leased ? 0x51e6bd : 0xffb768);
-	if (net.wireless && net.radio.current.ssid[0]) {
-		text(SMALL, 76, 212, 0xc9dcff, L"Wi-Fi   /");
-		value(SMALL, 147, 212, 334, 0xc9dcff, net.radio.current.ssid, false);
+	box(RECT(24, 206, 752, 184), 18, INK);
+	icon(GLOBE, 664, wireless ? 267 : 297, 0x83bbff);
+	if (net.mode == NET_WIFI && net.radio.current.ssid[0]) {
+		text(SMALL, 47, 234, EDGE, L"Wi-Fi   /");
+		value(SMALL, 122, 234, 360, EDGE, net.radio.current.ssid, false);
 	} else {
-		text(SMALL, 76, 212, 0xc9dcff, wired ? L"Ethernet   /   eth0" : L"Состояние сети");
+		text(SMALL, 47, 234, EDGE, wired ? L"Ethernet   /   eth0" : L"Состояние сети");
 	}
-	text(TITLE, 50, 251, WHITE, L"%ls", headline);
-	text(BODY, 52, 287, 0xd4e4ff, L"%ls", note);
-	button(check, NO_ICON, L"Проверить связь", L"F5", WHITE,
-	       net.leased && !busy ? 0x2864ed : 0x405478);
-	button(scan, NO_ICON, L"Сети Wi-Fi", L"F2", BLUE, WHITE);
-	if (net.wireless && net.carrier)
+	text(TITLE, 45, 269, WHITE, L"%ls", headline);
+	text(BODY, 47, 303, MIST, L"%ls", note);
+	button(check, NO_ICON, L"Проверить", L"F5", WHITE, net.leased && !busy ? BLUE : GRAY);
+	button(scan, NO_ICON, L"Сети Wi-Fi", L"F2", INK, WHITE);
+	if (net.carrier && !busy)
+		button(renew, NO_ICON, L"Обновить IP", L"F6", INK, WHITE);
+	else
+		button(renew, NO_ICON, L"Обновить IP", L"F6", WHITE, GRAY);
+	if (wireless)
 		button(leave, NO_ICON, L"Отключить", L"F4", RED, WHITE);
 
-	box(RECT(24, 396, 752, 98), 17, WHITE);
+	box(RECT(24, 404, 752, 90), 16, WHITE);
 	for (int i = 0; i < 3; i++) {
 		int x = 49 + i * 250;
 
 		if (i)
-			box(RECT(x - 25, 416, 1, 58), 0, 0xcbd7eb);
-		text(SMALL, x, 425, GRAY, L"%ls", labels[i]);
-		text(BOLD, x, 462, INK, L"%s", net.leased ? net.address[i] : "-");
+			box(RECT(x - 25, 422, 1, 54), 0, EDGE);
+		text(SMALL, x, 432, GRAY, L"%ls", labels[i]);
+		text(BOLD, x, 466, INK, L"%s", net.leased ? net.address[i] : "-");
 	}
-	button(renew, REFRESH, L"Обновить IP", L"F6", net.carrier && !busy ? BLUE : GRAY, LILAC);
+	box(proceed, 0, PAPER);
+	button(proceed, NO_ICON, desktop_started ? L"На рабочий стол" : L"Продолжить",
+	       L"Enter", WHITE, enter ? BLUE : 0x707070);
 }
 
 static void transfer(int x, enum icon arrow, const wchar_t *label, unsigned long long bytes)
@@ -611,7 +565,7 @@ static void transfer(int x, enum icon arrow, const wchar_t *label, unsigned long
 		n /= 1024;
 		unit++;
 	}
-	box(RECT(x, 523, 48, 48), 24, 0xdde9ff);
+	box(RECT(x, 523, 48, 48), 24, MIST);
 	icon(arrow, x + 24, 547, BLUE);
 	text(SMALL, x + 62, 532, GRAY, L"%ls", label);
 	text(BOLD, x + 62, 562, INK, L"%.*f %ls", unit ? 1 : 0, n, units[unit]);
@@ -621,14 +575,14 @@ static void draw_home(void)
 {
 	static unsigned long last;
 	unsigned long t = uptime + (unsigned long)glfwGetTime();
-	struct rect counters = RECT(24, 515, 490, 65);
+	struct rect counters = RECT(24, 515, 470, 65);
 
 	if (dirty & PAGE) {
 		icon(MARK, 42, 38, BLUE);
 		text(BOLD, 74, 38, INK, L"Mini Linux");
-		box(RECT(207, 27, 1, 22), 0, 0xbecbe2);
-		text(SMALL, 224, 39, GRAY, L"%s", system_name.release);
-		button(power, POWER, L"Выключить", NULL, INK, 0xe1e8f5);
+		box(RECT(207, 27, 1, 22), 0, EDGE);
+		value(SMALL, 224, 39, 172, GRAY, system_name.release, false);
+		button(power, POWER, L"Выключить", NULL, INK, MIST);
 	}
 	if ((dirty & PAGE) || last != t) {
 		last = t;
@@ -641,14 +595,14 @@ static void draw_home(void)
 	if (dirty & (PAGE | LINK)) {
 		draw_link();
 		if (!(dirty & PAGE)) {
-			present(RECT(24, 78, 752, 416));
-			present(renew);
+			present(RECT(24, 74, 752, 420));
+			present(proceed);
 		}
 	}
 	if (dirty & (PAGE | COUNTERS)) {
 		box(counters, 0, PAPER);
 		transfer(24, DOWN, L"Принято", net.rx);
-		transfer(274, UP, L"Отправлено", net.tx);
+		transfer(258, UP, L"Отправлено", net.tx);
 		if (!(dirty & PAGE))
 			present(counters);
 	}
@@ -662,12 +616,12 @@ static void draw_row(int index, bool partial)
 
 	box(r, 0, WHITE);
 	if (index == selected)
-		box(r, 13, 0xe1ecff);
+		box(r, 13, MIST);
 	for (int bar = 0; bar < 4; bar++) {
 		int h = 7 + 6 * bar;
 
 		box(RECT(54 + bar * 8, y + 46 - h, 6, h), 2,
-		    bar == 0 || ap->signal >= -90 + bar * 12 ? BLUE : 0xbecde2);
+		    bar == 0 || ap->signal >= -90 + bar * 12 ? BLUE : EDGE);
 	}
 	value(BOLD, 107, y + 34, 358, INK, ap->ssid, false);
 	if (net.radio.state == ASSOCIATED && net.radio.current.secured == ap->secured &&
@@ -686,7 +640,7 @@ static void draw_search(bool looking)
 
 	box(message, 0, PAPER);
 	box(more, 0, PAPER);
-	button(more, REFRESH, L"Обновить", L"F5", !looking && radio_ready() ? BLUE : GRAY, LILAC);
+	button(more, REFRESH, L"Обновить", L"F5", !looking && radio_ready() ? BLUE : GRAY, MIST);
 	if (looking)
 		hint = L"Идёт поиск сетей...";
 	else if (net.radio.scan_failed)
@@ -709,7 +663,7 @@ static void draw_networks(void)
 	struct rect list = RECT(24, 126, 752, 356), navigation = RECT(548, 513, 228, 60);
 
 	if (dirty & PAGE) {
-		button(back, BACK, L"Назад", NULL, INK, 0xe1e8f5);
+		button(back, BACK, L"Назад", NULL, INK, MIST);
 		text(TITLE, 192, 40, INK, L"Сети Wi-Fi");
 		button(add, PLUS, L"Ввести имя и пароль", L"F3", WHITE, BLUE);
 	}
@@ -744,8 +698,8 @@ static void draw_networks(void)
 	if (net.radio.count > ROWS) {
 		int pages = (net.radio.count + ROWS - 1) / ROWS;
 
-		box(prev, 13, LILAC);
-		box(next, 13, LILAC);
+		box(prev, 13, MIST);
+		box(next, 13, MIST);
 		icon(BACK, 580, 543, first ? BLUE : GRAY);
 		icon(FORWARD, 744, 543, first + ROWS < net.radio.count ? BLUE : GRAY);
 		text(BODY, 639, 543, INK, L"%d / %d", first / ROWS + 1, pages);
@@ -758,29 +712,31 @@ static void draw_networks(void)
 
 static void field(struct rect r, bool focus, const wchar_t *title)
 {
-	box(r, 0, PAPER);
-	box(r, 13, focus ? BLUE : 0xc1cfe4);
-	box(RECT(r.x + 2, r.y + 2, r.w - 4, r.h - 4), 11, WHITE);
-	text(SMALL, r.x + 20, r.y + 21, focus ? BLUE : GRAY, L"%ls", title);
+	box(r, 0, WHITE);
+	border(r, 12, focus ? 2 : 1, focus ? BLUE : EDGE, WHITE);
+	text(SMALL, r.x + 19, r.y + 23, focus ? BLUE : GRAY, L"%ls", title);
 }
 
 static void draw_name(void)
 {
 	bool focus = edit_name && !submitting;
-	struct rect input = RECT(39, 110, 489, 34);
+	struct rect input = RECT(118, 221, 354, 34);
 
-	if (dirty & (PAGE | NAME))
+	if (dirty & (PAGE | NAME)) {
 		field(name_box, focus, L"Имя сети (SSID)");
-	else
+		if (manual)
+			badge(language, russian ? L"РУ  F8" : L"EN  F8", INK, MIST);
+	} else {
 		box(input, 0, WHITE);
+	}
 	if (!chosen.ssid[0])
-		text(BODY, 49, 126, GRAY, L"Введите название сети");
-	value(BOLD, 44, 126, 476, INK, chosen.ssid, focus);
+		text(BODY, 129, 238, GRAY, L"Введите название сети");
+	value(BOLD, 123, 238, 342, INK, chosen.ssid, focus);
 	if (dirty & PAGE) {
 		field(security, false, L"Защита");
-		text(BOLD, 574, 126, manual ? BLUE : INK, chosen.secured ? L"WPA2" : L"Без пароля");
+		text(BOLD, 515, 238, manual ? BLUE : INK, chosen.secured ? L"WPA2" : L"Без пароля");
 		if (manual)
-			icon(FORWARD, 748, 115, BLUE);
+			badge(RECT(646, 189, 38, 28), L"F9", INK, MIST);
 	} else {
 		present(dirty & NAME ? name_box : input);
 	}
@@ -789,31 +745,30 @@ static void draw_name(void)
 static void draw_password(void)
 {
 	bool focus = !edit_name && !submitting;
-	struct rect input = RECT(39, 194, 660, 34);
+	struct rect input = RECT(118, 320, 512, 34);
 
 	if (!chosen.secured) {
-		box(pass_box, 0, PAPER);
 		box(pass_box, 13, 0xffefd1);
 		center(BODY, pass_box, 0x744109, L"Открытая сеть. Данные Wi-Fi не зашифрованы.");
 		return;
 	}
 	if (dirty & (PAGE | PASSWORD)) {
 		field(pass_box, focus, L"Пароль");
-		icon(show ? HIDE : EYE, 739, 199, GRAY);
+		icon(show ? HIDE : EYE, 662, 322, GRAY);
 	} else {
 		box(input, 0, WHITE);
 	}
 	if (!password[0] && !submitting)
-		text(BODY, 49, 210, GRAY, L"От 8 до 63 символов");
+		text(BODY, 129, 337, GRAY, L"От 8 до 63 символов");
 	if (show) {
-		value(BOLD, 44, 210, 648, INK, password, focus);
+		value(BOLD, 123, 337, 504, INK, password, focus);
 	} else {
-		int x = 44;
+		int x = 123;
 
-		for (size_t i = 0; password[i]; i++, x += 10)
-			box(RECT(x, 207, 7, 7), 3, INK);
+		for (size_t i = 0; password[i]; i++, x += 8)
+			box(RECT(x, 334, 6, 6), 3, INK);
 		if (focus)
-			box(RECT(x + 1, 198, 2, 24), 0, BLUE);
+			box(RECT(x + 1, 325, 2, 24), 0, BLUE);
 	}
 	if (!(dirty & PAGE))
 		present(dirty & PASSWORD ? pass_box : input);
@@ -826,7 +781,7 @@ static void draw_message(void)
 	uint32_t color = GRAY;
 
 	if (submitting)
-		hint = L"Подключаемся... Назад для отмены.";
+		hint = L"Подключаемся... Для отмены нажмите Esc.";
 	else if (net.radio.state == STARTING)
 		hint = L"Включаем Wi-Fi...";
 	else if (!radio_ready())
@@ -835,20 +790,23 @@ static void draw_message(void)
 		hint = error;
 		color = RED;
 	}
-	box(RECT(24, 249, 752, 56), 0, PAPER);
-	text(BODY, 25, 277, color, L"%ls", hint);
-	button(join, NO_ICON, submitting ? L"Подключение..." : L"Подключиться", NULL,
-	       WHITE, available ? BLUE : 0x577092);
+	box(feedback, 0, WHITE);
+	text(BODY, 106, 401, color, L"%ls", hint);
+	box(join, 0, WHITE);
+	button(join, NO_ICON, submitting ? L"Подключение..." : L"Подключиться", L"Enter",
+	       WHITE, available ? BLUE : 0x707070);
 }
 
 static void draw_login(void)
 {
 	if (dirty & PAGE) {
-		button(back, BACK, L"Назад", NULL, INK, 0xe1e8f5);
-		text(TITLE, 188, 40, INK, manual && chosen.secured ? L"Wi-Fi по паролю" :
+		box(RECT(72, 70, 656, 460), 20, WHITE);
+		icon(RADIO, 121, 124, BLUE);
+		text(TITLE, 154, 124, INK, manual && chosen.secured ? L"Wi-Fi по паролю" :
 		     L"Подключение");
-		button(more, NO_ICON, manual ? L"Сети Wi-Fi" : L"Ввести имя",
-		       manual ? L"F2" : L"F3", BLUE, LILAC);
+		button(method, NO_ICON, manual ? L"Сети Wi-Fi" : L"Ввести имя",
+		       manual ? L"F2" : L"F3", INK, MIST);
+		button(cancel, BACK, L"Назад", L"Esc", INK, MIST);
 	}
 	if ((dirty & (PAGE | NAME)) || (edit_name && (dirty & INPUT)))
 		draw_name();
@@ -856,28 +814,29 @@ static void draw_login(void)
 		draw_password();
 	if (dirty & (PAGE | MESSAGE)) {
 		draw_message();
-		if (!(dirty & PAGE))
-			present(RECT(24, 249, 752, 56));
-	}
-	if ((dirty & (PAGE | KEYBOARD)) && (manual || chosen.secured)) {
-		draw_keyboard();
-		if (!(dirty & PAGE))
-			present(RECT(0, KEYS_TOP, WIDTH, HEIGHT - KEYS_TOP));
+		if (!(dirty & PAGE)) {
+			present(feedback);
+			present(join);
+		}
 	}
 }
 
 static void draw(void)
 {
-	if (dirty & PAGE)
-		box(RECT(0, 0, WIDTH, HEIGHT), 0, PAPER);
-	if (page == HOME)
-		draw_home();
-	else if (page == NETWORKS)
-		draw_networks();
-	else
-		draw_login();
-	if (dirty & PAGE)
-		present(RECT(0, 0, WIDTH, HEIGHT));
+	if (page == DESKTOP) {
+		desktop_draw(&net, &system_name, dirty & PAGE);
+	} else {
+		if (dirty & PAGE)
+			box(RECT(0, 0, WIDTH, HEIGHT), 0, PAPER);
+		if (page == HOME)
+			draw_home();
+		else if (page == NETWORKS)
+			draw_networks();
+		else
+			draw_login();
+		if (dirty & PAGE)
+			present(RECT(0, 0, WIDTH, HEIGHT));
+	}
 	dirty = 0;
 	cursor(mouse_x, mouse_y);
 }

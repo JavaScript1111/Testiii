@@ -4,7 +4,8 @@
 
 #include "wifi.h"
 
-enum net_action { USE_ADAPTER, SCAN_WIFI, JOIN_WIFI, LEAVE_WIFI, PROBE_INTERNET, RENEW_IP };
+enum net_action { USE_ADAPTER, SCAN_WIFI, JOIN_WIFI, GO_OFFLINE, PROBE_INTERNET, RENEW_IP };
+enum net_mode { NET_WIRED, NET_WIFI, NET_OFFLINE };
 enum net_status { IDLE, CHECKING, REACHABLE, DNS_FAILED, TCP_FAILED, RENEWING, RENEWED, DHCP_FAILED };
 
 /* Only public connection state crosses back to the panel, never the key. */
@@ -12,7 +13,8 @@ struct network {
 	struct wireless radio;
 	unsigned int receipt;
 	enum net_status status;
-	bool ethernet, wireless, carrier, leased;
+	enum net_mode mode;
+	bool ethernet, carrier, leased;
 	char address[3][16];
 	unsigned long long rx, tx;
 };

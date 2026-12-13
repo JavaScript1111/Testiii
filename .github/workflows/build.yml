@@ -57,7 +57,10 @@ jobs:
       - name: Test the direct kernel launcher in QEMU
         run: python3 mini/smoke.py
 
-      - name: Test WPA2, touch keyboard and adapter switching with virtual radios
+      - name: Test the desktop without a network card
+        run: python3 mini/smoke.py --offline
+
+      - name: Test WPA2, physical keyboard and adapter switching with virtual radios
         run: ./mini/smoke-wifi.sh
 
       - name: Upload the tested ZIP without another wrapper

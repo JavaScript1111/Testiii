@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
 set -eu
 
-if [ "${1:-}" = --wifi ]; then
+if [ "${1:-}" = --offline ]; then
+	shift
+	set -- -nic none "$@"
+elif [ "${1:-}" = --wifi ]; then
 	# Match one USB adapter by VID:PID, never a user-supplied QEMU option.
 	case "${2:-}" in
 		*[![:xdigit:]:]*|*:*:*|0000:*|*:0000) id= ;;

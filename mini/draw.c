@@ -29,15 +29,29 @@ static struct rect pixels(struct rect r)
 	return RECT(x, y, px(r.x + r.w) - x, px(r.y + r.h) - y);
 }
 
+/* Even an antialiased blue edge can leave a faint tint on a grey surface.
+ * Snap only near-neutrals, at paint time, not in a pass over the display.
+ */
+static uint32_t neutral(uint32_t color)
+{
+	int r = color >> 16, g = (color >> 8) & 255, b = color & 255;
+
+	if (abs(r - g) > 12 || abs(r - b) > 12 || abs(g - b) > 12)
+		return color;
+	return ((r + g + b + 1) / 3) * 0x010101;
+}
+
 static uint32_t blend(uint32_t bg, uint32_t fg, unsigned int a)
 {
 	const uint32_t rb = 0xff00ff, g = 0xff00;
-	unsigned int b = 256 - a;
+	unsigned int b;
 
 	if (a == 255)
 		return fg;
-	return ((((bg & rb) * b + (fg & rb) * a) >> 8) & rb) |
-	       ((((bg & g) * b + (fg & g) * a) >> 8) & g);
+	a += a >> 7;
+	b = 256 - a;
+	return neutral(((((bg & rb) * b + (fg & rb) * a + 0x800080) >> 8) & rb) |
+		       ((((bg & g) * b + (fg & g) * a + 0x8000) >> 8) & g));
 }
 
 static void fill(struct rect r, int radius, uint32_t color)
@@ -64,13 +78,44 @@ static void fill(struct rect r, int radius, uint32_t color)
 
 void box(struct rect r, int radius, uint32_t color)
 {
-	fill(pixels(r), px(radius), color);
+	fill(pixels(r), px(radius), neutral(color));
+}
+
+/* Inset in physical pixels: all four sides keep the same stem width even
+ * when the layout scale (e.g. 1024 / 800) is fractional.
+ */
+void border(struct rect r, int radius, int inset, uint32_t edge, uint32_t inside)
+{
+	int n = px(inset);
+
+	r = pixels(r);
+	fill(r, px(radius), neutral(edge));
+	fill(RECT(r.x + n, r.y + n, r.w - 2 * n, r.h - 2 * n), px(radius) - n, neutral(inside));
+}
+
+/* One diagonal colour ramp supplies every scan line, including previews. */
+void gradient(struct rect r, const uint32_t colors[3])
+{
+	uint32_t ramp[MAX_WIDTH + MAX_HEIGHT];
+	int span;
+
+	r = pixels(r);
+	span = r.w - 1 + (r.h - 1) / 2;
+	for (int i = 0; i <= span; i++) {
+		int t = span ? i * 510 / span : 0;
+		int segment = t > 255;
+
+		ramp[i] = blend(colors[segment], neutral(colors[segment + 1]), t - segment * 255);
+	}
+	for (int y = 0; y < r.h; y++)
+		memcpy(&frame[r.y + y][r.x], &ramp[(r.h - y - 1) / 2], r.w * sizeof(*ramp));
 }
 
 static void paint(const struct glyph *g, int x, int y, uint32_t color)
 {
 	const unsigned char *src = (const unsigned char *)g->alpha;
 
+	color = neutral(color);
 	x += g->dx;
 	y += g->dy;
 	for (int i = 0; i < g->height; i++) {
@@ -114,6 +159,11 @@ static int measure(enum face face, const wchar_t *s)
 	for (; *s; s++)
 		w += letter(face, *s)->advance;
 	return w;
+}
+
+int text_width(enum face face, const wchar_t *s)
+{
+	return (measure(face, s) * WIDTH + fb_width / 2) / fb_width;
 }
 
 static int line(enum face face, int x, int cy, uint32_t color, const wchar_t *s)
@@ -165,7 +215,7 @@ void value(enum face face, int x, int cy, int width, uint32_t color, const char 
 	}
 	end = line(face, px(x), px(cy), color, start);
 	if (editing)
-		fill(RECT(end + 1, px(cy - 12), px(2), px(24)), 0, 0x1559dc);
+		fill(RECT(end + 1, px(cy - 12), px(2), px(24)), 0, BLUE);
 	explicit_bzero(buf, sizeof(buf));
 }
 
@@ -202,8 +252,8 @@ void cursor(int x, int y)
 	repaint_pointer = false;
 	for (int i = 0; i < h; i++)
 		memcpy(saved[i], &frame[y + i][x], w * sizeof(uint32_t));
-	paint(g, x + 1, y + 1, 0xffffff);
-	paint(g, x, y, 0x0a1121);
+	paint(g, x + 1, y + 1, WHITE);
+	paint(g, x, y, 0x0a0a0a);
 	fb_present(frame, x, y, w, h);
 	for (int i = 0; i < h; i++)
 		memcpy(&frame[y + i][x], saved[i], w * sizeof(uint32_t));

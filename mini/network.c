@@ -22,7 +22,7 @@ struct command {
 	bool hidden;
 };
 
-static struct network net;
+static struct network net = { .mode = NET_WIRED };
 static pid_t dhcp, probe;
 static ino_t lease;
 static double deadline;
@@ -98,7 +98,9 @@ static void start_dhcp(void)
 {
 	dhcp = fork();
 	if (!dhcp) {
-		execl("/bin/udhcpc", "udhcpc", "-f", "-R", "-i", net.wireless ? "wlan0" : "eth0",
+		const char *name = net.mode == NET_WIFI ? "wlan0" : "eth0";
+
+		execl("/bin/udhcpc", "udhcpc", "-f", "-R", "-i", name,
 		      "-T", "1", "-A", "5", "-p", "/run/udhcpc.pid", (char *)NULL);
 		_exit(1);
 	}
@@ -141,11 +143,16 @@ static ino_t read_lease(void)
 
 static void update_link(void)
 {
-	bool up = net.wireless ? wifi.state == ASSOCIATED :
-		  net.ethernet && number("/sys/class/net/eth0/carrier");
+	bool wireless = net.mode == NET_WIFI;
+	bool up;
 	ino_t current;
 	int result;
 
+	/* Cable insertion and periodic carrier checks must not undo this choice. */
+	if (net.mode == NET_OFFLINE)
+		return;
+	up = wireless ? wifi.state == ASSOCIATED :
+	     net.ethernet && number("/sys/class/net/eth0/carrier");
 	if (!up && net.carrier)
 		stop_link();
 	if (up && !net.carrier)
@@ -171,10 +178,10 @@ static void update_link(void)
 		if (net.status == CHECKING)
 			net.status = WIFEXITED(result) ? WEXITSTATUS(result) : TCP_FAILED;
 	}
-	net.rx = number(net.wireless ? "/sys/class/net/wlan0/statistics/rx_bytes" :
-				       "/sys/class/net/eth0/statistics/rx_bytes");
-	net.tx = number(net.wireless ? "/sys/class/net/wlan0/statistics/tx_bytes" :
-				       "/sys/class/net/eth0/statistics/tx_bytes");
+	net.rx = number(wireless ? "/sys/class/net/wlan0/statistics/rx_bytes" :
+				   "/sys/class/net/eth0/statistics/rx_bytes");
+	net.tx = number(wireless ? "/sys/class/net/wlan0/statistics/tx_bytes" :
+				   "/sys/class/net/eth0/statistics/tx_bytes");
 }
 
 static void handle(const struct command *cmd)
@@ -184,13 +191,13 @@ static void handle(const struct command *cmd)
 	case USE_ADAPTER:
 		if (!net.ethernet)
 			break;
-		if (net.wireless) {
-			stop_link();
-			wifi_disconnect();
-			net.wireless = false;
-		} else {
+		if (net.mode == NET_WIRED) {
 			renew_ip();
+			break;
 		}
+		stop_link();
+		wifi_disconnect();
+		net.mode = NET_WIRED;
 		break;
 	case SCAN_WIFI:
 		wifi_scan(seconds());
@@ -198,16 +205,16 @@ static void handle(const struct command *cmd)
 	case JOIN_WIFI:
 		if (wifi_fd() >= 0) {
 			stop_link();
-			net.wireless = true;
+			net.mode = NET_WIFI;
 			wifi_join(&cmd->ap, cmd->password, cmd->hidden, seconds());
 		}
 		break;
-	case LEAVE_WIFI:
-		if (net.wireless) {
-			stop_link();
-			wifi_disconnect();
-		}
-		/* Never fall back to Ethernet after cancellation or a bad key. */
+	case GO_OFFLINE:
+		/* Publish the receipt only after DHCP deconfig and Wi-Fi teardown. */
+		stop_link();
+		wifi_disconnect();
+		net.mode = NET_OFFLINE;
+		net.rx = net.tx = 0;
 		break;
 	case PROBE_INTERNET:
 		if (lease && probe <= 0 && net.status != RENEWING) {

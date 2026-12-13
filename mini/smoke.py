@@ -14,6 +14,12 @@ from time import monotonic, sleep
 from PIL import Image
 
 
+BLUE = (21, 89, 220)
+INK = (22, 22, 22)
+PAPER = (244, 244, 244)
+WHITE = (255, 255, 255)
+
+
 def console(vm, command=None):
     if command:
         vm.stdin.write(command + b'\n')
@@ -46,7 +52,7 @@ def key(stream, *codes):
     sleep(0.09)  # Let the emulated keyboard release the keys before the next chord.
 
 
-def tap(stream, x, y):
+def click(stream, x, y):
     # VirtIO tablet positions are relative to the whole display, in 0..32767.
     events = [{'type': 'abs', 'data': {'axis': axis, 'value': round(p * 32767 / size)}}
               for axis, p, size in [('x', x, 800), ('y', y, 600)]]
@@ -68,75 +74,121 @@ def wait_for_screen(stream, ppm, state, matches):
             if x >= 0 and y >= 0:
                 panel = image.crop((x, y, x + w, y + h))
                 if matches(panel.resize((800, 600), Image.Resampling.NEAREST)):
+                    # Test the actual framebuffer, including glyph edges, at native size.
+                    for _, rgb in panel.getcolors(w * h):
+                        if 0 < max(rgb) - min(rgb) <= 12:
+                            raise RuntimeError(f'Near-neutral pixel {rgb} on {state}')
                     return w
         sleep(0.15)
     raise TimeoutError(f'Panel did not show {state}')
 
 
-def connected(stream, ppm):
-    return wait_for_screen(stream, ppm, 'connected network',
-                           lambda im: im.getpixel((58, 212)) == (81, 230, 189) and
-                           im.crop((50, 230, 450, 271)).convert('L').getextrema()[1] >= 240)
+def home(stream, ppm):
+    return wait_for_screen(stream, ppm, 'connection choices',
+                           lambda im: im.getpixel((40, 258)) == INK and
+                           im.getpixel((58, 212)) == INK and im.getpixel((608, 87)) == WHITE)
+
+
+def connected(stream, ppm, wired):
+    edge = 25 if wired else 281
+    return wait_for_screen(stream, ppm, 'active adapter and DHCP lease',
+                           lambda im: im.getpixel((edge, 118)) == BLUE and
+                           im.getpixel((61, 338)) == BLUE and im.getpixel((528, 528)) == BLUE)
+
+
+def desktop(stream, ppm):
+    return wait_for_screen(stream, ppm, 'desktop, gradient and taskbar',
+                           lambda im: im.getpixel((390, 558)) == PAPER and
+                           im.getpixel((710, 40))[2] > 220 and
+                           im.getpixel((300, 505))[2] < 180 and
+                           im.getpixel((196, 250))[2] > im.getpixel((196, 250))[0])
+
+
+def desktop_controls(stream, ppm):
+    click(stream, 56, 570)
+    wait_for_screen(stream, ppm, 'Start menu', lambda im: im.getpixel((20, 268)) == WHITE)
+    click(stream, 114, 324)
+
+    def window():
+        wait_for_screen(stream, ppm, 'system window',
+                        lambda im: im.getpixel((196, 250)) == WHITE and
+                        im.getpixel((193, 156)) == (210, 210, 210))
+
+    window()
+    click(stream, 593, 130)  # Minimize and restore from the taskbar.
+    desktop(stream, ppm)
+    click(stream, 178, 570)
+    window()
+    key(stream, 'esc')
+    click(stream, 78, 280)
+    wait_for_screen(stream, ppm, 'gradient choices',
+                    lambda im: im.getpixel((205, 240)) == BLUE)
+    click(stream, 570, 250)
+    wait_for_screen(stream, ppm, 'graphite gradient',
+                    lambda im: im.getpixel((505, 240)) == BLUE and
+                    len(set(im.getpixel((710, 40)))) == len(set(im.getpixel((710, 510)))) == 1 and
+                    im.getpixel((710, 40)) != im.getpixel((710, 510)))
+    key(stream, 'right')  # Wrap back to the first wallpaper.
+    key(stream, 'esc')
+    desktop(stream, ppm)
+
+
+def check_offline(vm):
+    # Give the carrier worker another poll: a live Ethernet cable must not
+    # cause DHCP to silently restart. The loopback address stays available.
+    output = console(vm, b'sleep 2; ls /run; ps; ip -4 addr; ip route; cat /etc/resolv.conf')
+    addresses = [line.split()[1] for line in output.splitlines()
+                 if line.lstrip().startswith(b'inet ')]
+    stale = (b'udhcpc', b'lease', b'default via', b'nameserver ')
+    if addresses != [b'127.0.0.1/8'] or any(s in output for s in stale):
+        raise RuntimeError('Offline mode left a client, address, route or resolver')
 
 
 def masked(stream, ppm, length):
     wait_for_screen(stream, ppm, 'masked password',
-                    lambda im: all(im.getpixel((47 + i * 10, 210)) == (20, 35, 63)
+                    lambda im: all(im.getpixel((126 + i * 8, 337)) == INK
                                    for i in range(length)))
 
 
 def manual_form(stream, ppm, available):
-    tap(stream, 572, 114)
-    color = (21, 89, 220) if available else (87, 112, 146)
-    wait_for_screen(stream, ppm, 'manual SSID and password form',
-                    lambda im: im.getpixel((25, 119)) == (21, 89, 220) and
-                    im.getpixel((554, 275)) == color)
+    click(stream, 372, 114)
+    color = BLUE if available else (112, 112, 112)
+    wait_for_screen(stream, ppm, 'physical keyboard form',
+                    lambda im: im.getpixel((105, 226)) == BLUE and
+                    im.getpixel((457, 459)) == color and im.getpixel((150, 555)) == PAPER)
 
 
-def tap_ssid(stream):
-    # "Mini Тест": Shift, M, i, n, i, space, РУ, Shift, Т, е, с, т, Далее.
-    for x, y in [(53, 513), (660, 513), (592, 406), (572, 513), (592, 406),
-                 (335, 566), (155, 566), (53, 513), (430, 513), (304, 406),
-                 (249, 513), (430, 513), (698, 566)]:
-        tap(stream, x, y)
-
-
-def tap_password(stream, password):
-    # The disposable passphrase starts with an uppercase T and a symbol.
-    for x, y in [(53, 513), (362, 406), (69, 565), (50, 406), (69, 565)]:
-        tap(stream, x, y)
-    for ch in password[2:]:
-        for row, y, margin in [('1234567890', 353, 16), ('qwertyuiop', 406, 16),
-                               ('asdfghjkl', 459, 46), ('zxcvbnm', 512, 98)]:
-            if ch in row:
-                x = margin + (800 - 2 * margin) * (row.index(ch) + 0.5) / len(row)
-                tap(stream, x, y)
-                break
+def type_ssid(stream):
+    # US keys for "Mini Тест", including one corrected multibyte letter.
+    key(stream, 'shift', 'm')
+    for code in ('i', 'n', 'i', 'spc', 'f8'):
+        key(stream, code)
+    key(stream, 'shift', 'n')
+    for code in ('t', 'c', 'c', 'backspace', 'n', 'tab'):
+        key(stream, code)
 
 
 def wifi_login(vm, stream, ppm, lab, dual):
     if dual:
-        connected(stream, ppm)
+        connected(stream, ppm, True)
         if b'default via 10.0.2.2 dev eth0' not in console(vm, b'ip route'):
             raise RuntimeError('Second adapter did not start on Ethernet')
         manual_form(stream, ppm, True)
-        tap_ssid(stream)
+        type_ssid(stream)
     else:
-        wait_for_screen(stream, ppm, 'connection choices',
-                        lambda im: im.getpixel((50, 205)) == (18, 39, 80))
         key(stream, 'f2')
         # The first row is selectable only after a real scan has completed.
         wait_for_screen(stream, ppm, 'a Wi-Fi network',
-                        lambda im: im.getpixel((48, 161)) == (225, 236, 255))
+                        lambda im: im.getpixel((48, 161)) == (232, 232, 232))
         key(stream, 'ret')
     wait_for_screen(stream, ppm, 'password focus',
-                    lambda im: im.getpixel((25, 193)) == (21, 89, 220))
+                    lambda im: im.getpixel((105, 322)) == BLUE)
     for code in 'wrongpass':
         key(stream, code)
     masked(stream, ppm, 9)
     key(stream, 'ret')
     wait_for_screen(stream, ppm, 'wrong password',
-                    lambda im: (185, 39, 56) in im.crop((24, 253, 495, 301)).getdata())
+                    lambda im: (185, 39, 56) in im.crop((104, 372, 696, 432)).getdata())
     output = console(vm, b'ls /run; ip route; wpa_cli -p /run/wpa -i wlan0 status')
     if any(s in output for s in (b'COMPLETED', b'udhcpc.pid', b'default via')):
         raise RuntimeError('Authentication failure did not block access')
@@ -144,13 +196,12 @@ def wifi_login(vm, stream, ppm, lab, dual):
     # Enter the test key through the panel, not through a shell or wpa_cli.
     config = (lab / 'ap.conf').read_text()
     password = config.split('wpa_passphrase=')[1].strip()
+    for ch in password:
+        key(stream, *{'T': ('shift', 't'), '!': ('shift', '1')}.get(ch, (ch,)))
+    masked(stream, ppm, len(password))
     if dual:
-        tap_password(stream, password)
-        masked(stream, ppm, len(password))
-        tap(stream, 638, 276)
+        click(stream, 550, 475)
     else:
-        for ch in password:
-            key(stream, *{'T': ('shift', 't'), '!': ('shift', '1')}.get(ch, (ch,)))
         key(stream, 'ret')
     output = console(vm, b'while [ ! -s /run/lease ]; do sleep 1; done; '
                      b'wpa_cli -p /run/wpa -i wlan0 status; ps')
@@ -161,15 +212,52 @@ def wifi_login(vm, stream, ppm, lab, dual):
 
 
 def switch_to_ethernet(vm, stream, ppm):
-    tap(stream, 199, 125)
-    wait_for_screen(stream, ppm, 'active Ethernet adapter',
-                    lambda im: im.getpixel((49, 122)) == (21, 89, 220) and
-                    im.getpixel((58, 212)) == (81, 230, 189))
+    click(stream, 165, 125)
+    connected(stream, ppm, True)
     output = console(vm, b'ip route; ip -4 addr show dev wlan0; '
                      b'wpa_cli -p /run/wpa -i wlan0 status')
     if (b'default via 10.0.2.2 dev eth0' not in output or b'COMPLETED' in output or
             b'inet ' in output or output.count(b'default via') != 1):
         raise RuntimeError('Ethernet switch left a stale Wi-Fi configuration')
+
+
+def online(vm, stream, ppm, folder, args):
+    if args.wifi:
+        wifi_login(vm, stream, ppm, folder, args.dual)
+    output = console(vm, b'while [ ! -s /run/lease ]; do sleep 1; done; ip -4 addr; '
+                     b'ip route; cat /etc/resolv.conf; ping -c 1 -W 2 10.0.2.2')
+    interface = b'wlan0' if args.wifi else b'eth0'
+    for expected in (b'inet 10.0.2.15/24', b'default via 10.0.2.2 dev ' + interface,
+                     b'nameserver 10.0.2.3', b'bytes from 10.0.2.2'):
+        if expected not in output:
+            raise RuntimeError(output.decode(errors='replace'))
+    connected(stream, ppm, not args.wifi)
+    if not args.package and not args.wifi:
+        # No radio: physical input still works, but cannot fake a connection.
+        manual_form(stream, ppm, False)
+        key(stream, 'f9')
+        wait_for_screen(stream, ppm, 'open network warning',
+                        lambda im: im.getpixel((122, 323)) == (255, 239, 209))
+        key(stream, 'f9')
+        key(stream, 'tab')
+        key(stream, 'a')
+        masked(stream, ppm, 1)
+        click(stream, 151, 474)
+        connected(stream, ppm, True)
+        click(stream, 638, 549)
+    else:
+        key(stream, 'ret')
+    desktop(stream, ppm)
+    key(stream, 'f9')
+    connected(stream, ppm, not args.wifi)
+    if args.dual:
+        switch_to_ethernet(vm, stream, ppm)
+    elif args.wifi:
+        key(stream, 'f4')
+        output = console(vm, b'while [ -f /run/udhcpc.pid ]; do sleep 1; done; '
+                         b'ip route; ip -4 addr show dev wlan0; cat /etc/resolv.conf')
+        if any(s in output for s in (b'default via', b'inet ', b'nameserver ')):
+            raise RuntimeError('Stale Wi-Fi lease after disconnect')
 
 
 def media_command(tmp, package, uefi, usb):
@@ -201,7 +289,9 @@ def smoke(tmp, args):
     wifi = args.wifi
     folder = root / ('.cache/mini/wifi-test' if wifi else 'build')
     cmd = [folder / 'run']
-    if args.dual:
+    if args.offline:
+        cmd += ['--offline']
+    elif args.dual:
         # One NIC is the AP's bridge port, the second is the client's eth0.
         cmd += ['-nic', 'user,model=virtio-net-pci,ipv6=off']
     elif wifi:
@@ -222,34 +312,28 @@ def smoke(tmp, args):
             with sock.makefile('rwb', buffering=0) as stream:
                 stream.readline()  # QMP greeting
                 qmp(stream, 'qmp_capabilities')
-                if wifi:
-                    wifi_login(vm, stream, ppm, folder, args.dual)
-                output = console(vm, b'while [ ! -s /run/lease ]; do sleep 1; done; ip -4 addr; '
-                                 b'ip route; cat /etc/resolv.conf; ping -c 1 -W 2 10.0.2.2')
-                interface = b'wlan0' if wifi else b'eth0'
-                for expected in (b'inet 10.0.2.15/24', b'default via 10.0.2.2 dev ' + interface,
-                                 b'nameserver 10.0.2.3', b'bytes from 10.0.2.2'):
-                    if expected not in output:
-                        raise RuntimeError(output.decode(errors='replace'))
-                width = connected(stream, ppm)
+                width = home(stream, ppm)
                 if not args.package and width != (800 if wifi and not args.dual else 1024):
                     raise RuntimeError(f'Unexpected width: {width}')
-                if args.dual:
-                    switch_to_ethernet(vm, stream, ppm)
-                elif wifi:
-                    key(stream, 'f4')
-                    output = console(vm, b'while [ -f /run/udhcpc.pid ]; do sleep 1; done; '
-                                     b'ip route; ip -4 addr show dev wlan0; cat /etc/resolv.conf')
-                    if any(s in output for s in (b'default via', b'inet ', b'nameserver ')):
-                        raise RuntimeError('Stale Wi-Fi lease after disconnect')
-                elif not args.package:
-                    # No radio: manual entry is visible, but cannot fake a connection.
-                    manual_form(stream, ppm, False)
-                    tap(stream, 120, 207)
-                    tap(stream, 85, 458)
-                    masked(stream, ppm, 1)
-                    tap(stream, 89, 39)
-                    connected(stream, ppm)
+                if not args.offline:
+                    online(vm, stream, ppm, folder, args)
+                if not args.package:
+                    if args.offline:
+                        click(stream, 617, 127)
+                    else:
+                        key(stream, 'f7')
+                    desktop(stream, ppm)
+                    check_offline(vm)
+                    if args.offline:
+                        desktop_controls(stream, ppm)
+                    elif not wifi:
+                        # Re-open settings. Only an explicit request can restart DHCP.
+                        click(stream, 567, 571)
+                        home(stream, ppm)
+                        key(stream, 'f1')
+                        connected(stream, ppm, True)
+                        if b'default via 10.0.2.2 dev eth0' not in console(vm, b'ip route'):
+                            raise RuntimeError('Failed to restore Ethernet after offline mode')
                 key(stream, 'f10')
                 if vm.wait(timeout=15):
                     raise RuntimeError('Guest did not power off cleanly')
@@ -262,6 +346,7 @@ def smoke(tmp, args):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
+    source.add_argument('--offline', action='store_true', help='test desktop with no NIC')
     source.add_argument('--wifi', action='store_true', help='use the image from smoke-wifi.sh')
     source.add_argument('--package', type=Path, help='directory containing the extracted ZIP')
     parser.add_argument('--dual', action='store_true', help='also provide a client Ethernet NIC')
@@ -274,7 +359,13 @@ if __name__ == '__main__':
         parser.error('--usb and --uefi require --package')
     with TemporaryDirectory() as directory:
         smoke(directory, args)
-    mode = 'Wi-Fi (touch keyboard, manual SSID, WPA2, Ethernet switch)' if args.dual else (
-        'Wi-Fi (scan, wrong password, WPA2, disconnect)' if args.wifi else 'Ethernet')
-    print('OK:', mode + ',',
-          'DHCP, route, DNS configuration, gateway, GLFW, F10 power-off')
+    if args.offline:
+        mode = 'No NIC, Start menu, window controls, themes'
+    else:
+        mode = 'Ethernet'
+        if args.dual:
+            mode = 'Wi-Fi (physical keyboard, manual SSID, WPA2, Ethernet switch)'
+        elif args.wifi:
+            mode = 'Wi-Fi (scan, wrong password, WPA2, disconnect)'
+        mode += ', DHCP, route, DNS configuration, gateway'
+    print('OK:', mode + ', desktop, GLFW, F10 power-off')

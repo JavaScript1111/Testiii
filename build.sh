@@ -115,7 +115,8 @@ CFLAGS="${flags[*]}" make -s -C "$wpa" -j"$jobs" CC=musl-gcc PKG_CONFIG=true \
 echo '3/4  GLFW'
 musl-gcc -O2 -static -s -DNDEBUG -ffunction-sections -fdata-sections -Wl,--gc-sections \
 	"${uapi[@]}" -I"$glfw/include" -I"$glfw/src" -I"$work" -I"$hostap/src" \
-	mini/panel.c mini/draw.c mini/fb.c mini/network.c mini/wifi.c "$wpa/libwpa_client.a" \
+	mini/panel.c mini/desktop.c mini/draw.c mini/fb.c mini/network.c mini/wifi.c \
+	"$wpa/libwpa_client.a" \
 	"$glfw"/src/{context,init,input,monitor,platform,vulkan,window,egl_context,osmesa_context}.c \
 	"$glfw"/src/{null_init,null_monitor,null_window,null_joystick,posix_module,posix_thread,posix_time}.c \
 	-pthread -lm -ldl -o "$work/panel"

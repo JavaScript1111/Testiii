@@ -44,7 +44,12 @@ static void keyboard(unsigned int code, int value)
 		[KEY_F4] = GLFW_KEY_F4,
 		[KEY_F5] = GLFW_KEY_F5,
 		[KEY_F6] = GLFW_KEY_F6,
+		[KEY_F7] = GLFW_KEY_F7,
+		[KEY_F8] = GLFW_KEY_F8,
+		[KEY_F9] = GLFW_KEY_F9,
 		[KEY_F10] = GLFW_KEY_F10,
+		[KEY_LEFTMETA] = GLFW_KEY_LEFT_SUPER,
+		[KEY_RIGHTMETA] = GLFW_KEY_RIGHT_SUPER,
 	};
 	static const char map[][2] = {
 		[KEY_1] = "1!", "2@", "3#", "4$", "5%", "6^", "7&", "8*", "9(", "0)", "-_", "=+",

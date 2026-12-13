@@ -1,0 +1,15 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+#ifndef MINI_DESKTOP_H
+#define MINI_DESKTOP_H
+
+#include "network.h"
+#include <sys/utsname.h>
+
+enum desktop_action { DESK_NONE, DESK_NETWORK, DESK_POWER };
+
+enum desktop_action desktop_key(int key);
+enum desktop_action desktop_click(int x, int y, bool pressed);
+void desktop_move(int x, int y);
+void desktop_draw(const struct network *net, const struct utsname *system, bool full);
+
+#endif
