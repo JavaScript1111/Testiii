@@ -11,11 +11,17 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: mini-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     name: Build and test x86-64
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      subjects: ${{ steps.digests.outputs.subjects }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,75 +40,65 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential patch flex bison bc libelf-dev libssl-dev pkg-config \
-            lz4 curl ca-certificates musl-tools python3-pil fonts-dejavu-core \
-            grub-common grub-pc-bin grub-efi-amd64-bin xorriso mtools zip unzip \
+            ccache pigz lz4 curl openssl libc6 ca-certificates musl-tools \
+            python3-pil python3-pip python3-cryptography python3-pefile fonts-dejavu-core \
+            grub-common grub-pc-bin xorriso mtools zip unzip sbsigntool \
             qemu-system-x86 seabios ovmf ipxe-qemu
-          echo /usr/bin >> "$GITHUB_PATH"
+          # Only for creating temporary OVMF variable stores. Use distro dependencies.
+          echo 'virt-firmware==25.12 --hash=sha256:19b8e8d725b39146c5355f5ca4f0e80e5ce323357192d3ef5bffdde985065fdd' |
+            /usr/bin/python3 -m pip install --only-binary=:all: --no-deps --require-hashes \
+              --target "$RUNNER_TEMP/virt" -r /dev/stdin
+          printf '%s\n' /usr/bin "$RUNNER_TEMP/virt/bin" /usr/lib/ccache >> "$GITHUB_PATH"
+          {
+            echo "PYTHONPATH=$RUNNER_TEMP/virt"
+            echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
+            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+            echo 'CCACHE_COMPILERCHECK=content'
+            echo 'CCACHE_MAXSIZE=350M'
+          } >> "$GITHUB_ENV"
+
+      # Cache compiler objects only. Never restore the checkout, source kit,
+      # downloaded inputs, signing material, kernel tree or lab files.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: mini-gcc-noble-v1-${{ hashFiles('build.sh', 'mini/kernel.config', 'mini/wpa.config') }}
+          restore-keys: mini-gcc-noble-v1-
 
       - name: Build Mini Linux, hybrid ISO, ZIP and matching source kit
         shell: bash
         run: |
+          # The runner never receives the publisher's keys. Delete the single-use
+          # OVMF test key before running the tests or uploading any files.
+          keys=$(mktemp -d)
+          trap 'rm -rf "$keys"' EXIT
+          export MINI_EFI_KEY="$keys/boot.key" MINI_EFI_CERT="$keys/boot.pem"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj '/CN=Mini Linux disposable OVMF test only/' \
+            -addext 'basicConstraints=critical,CA:FALSE' -addext 'keyUsage=digitalSignature' \
+            -addext 'extendedKeyUsage=codeSigning' -keyout "$MINI_EFI_KEY" -out "$MINI_EFI_CERT"
           log="$RUNNER_TEMP/release.log"
           if ! timeout -k 20s 14m ./build.sh --release | tee "$log"; then
             phase=$(grep -E '^([1-4]/4  |Sources: |Inputs: |Package: )' "$log" | tail -1 || true)
             echo "::error::Release failed during: ${phase:-source downloads}"
             exit 1
           fi
+          ccache -s
 
-      - name: Verify the packaged kernel, notices and source checksum
+      - name: Verify signatures, rebuild kit and test BIOS, UEFI, Secure Boot, TLS and WPA2
+        shell: bash
         run: |
-          package="$RUNNER_TEMP/package"
-          unzip build/MiniLinux-WiFi-x86_64.zip -d "$package"
-          (cd "$package" && sha256sum -c SHA256SUMS)
-          (cd build && sha256sum -c "$package/SOURCES.sha256")
-          xorriso -osirrox on -indev "$package/MiniLinux.iso" \
-            -extract /boot/linux "$RUNNER_TEMP/linux" \
-            -extract /NOTICE.txt "$RUNNER_TEMP/NOTICE.txt" \
-            -extract /LICENSES.txt "$RUNNER_TEMP/LICENSES.txt" \
-            -extract /BUILD.txt "$RUNNER_TEMP/BUILD.txt" \
-            -extract /SOURCES.sha256 "$RUNNER_TEMP/SOURCES.sha256"
-          cmp build/bzImage "$RUNNER_TEMP/linux"
-          cmp mini/NOTICE.txt "$package/NOTICE.txt"
-          for doc in NOTICE.txt LICENSES.txt BUILD.txt SOURCES.sha256; do
-            cmp "$package/$doc" "$RUNNER_TEMP/$doc"
-          done
-          supplicant=(.cache/mini/hostap-*/wpa_supplicant/wpa_supplicant)
-          "${supplicant[0]}" -v | grep -F 'libnl-tiny: Copyright'
+          ./mini/check-release.sh
+          ccache -s
 
-      - name: Rebuild from the source kit with a separately unpacked libnl-tiny
+      - name: Hash tested downloads and ISO
+        id: digests
+        working-directory: build
         run: |
-          tar -xzf build/MiniLinux-Sources.tar.gz -C "$RUNNER_TEMP"
-          kit="$RUNNER_TEMP/MiniLinux-Sources"
-          cmp "$kit/configs/linux.config" .cache/mini/linux/.config
-          cmp "$kit/configs/busybox.config" .cache/mini/busybox-*/.config
-          cmp "$kit/configs/wpa.config" mini/wpa.config
-          cmp "$kit/BUILD.txt" "$RUNNER_TEMP/package/BUILD.txt"
-          cd "$kit/linux"
-          (cd .cache/mini && sha256sum -c inputs.sha256)
-          mkdir .cache/mini/libnl-tiny
-          tar -xzf .cache/mini/libnl-tiny.tar.gz --strip-components=1 -C .cache/mini/libnl-tiny
-          ./build.sh --iso
-
-      - name: Boot optical disc in QEMU (BIOS, packaged launcher)
-        run: python3 mini/smoke.py --package "$RUNNER_TEMP/package"
-
-      - name: Boot optical disc in QEMU (UEFI)
-        run: python3 mini/smoke.py --package "$RUNNER_TEMP/package" --uefi
-
-      - name: Boot the same ISO as a USB drive (BIOS)
-        run: python3 mini/smoke.py --package "$RUNNER_TEMP/package" --usb
-
-      - name: Boot the same ISO as a USB drive (UEFI)
-        run: python3 mini/smoke.py --package "$RUNNER_TEMP/package" --usb --uefi
-
-      - name: Test the direct kernel launcher in QEMU
-        run: python3 mini/smoke.py
-
-      - name: Test the desktop without a network card
-        run: python3 mini/smoke.py --offline
-
-      - name: Test WPA2, physical keyboard and adapter switching with virtual radios
-        run: ./mini/smoke-wifi.sh
+          {
+            echo 'subjects<<EOF'
+            sha256sum MiniLinux.iso MiniLinux-Sources.tar.gz MiniLinux-WiFi-x86_64.zip
+            echo EOF
+          } >> "$GITHUB_OUTPUT"
 
       - name: Upload the matching sources before publishing any binaries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -117,3 +113,23 @@ jobs:
           path: build/MiniLinux-WiFi-x86_64.zip
           archive: false
           if-no-files-found: error
+
+  provenance:
+    name: Attest the master build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      # A separate runner with no checkout or build tools, never a PR job.
+      - name: Import the tested checksums
+        env:
+          SUBJECTS: ${{ needs.build.outputs.subjects }}
+        run: printf '%s\n' "$SUBJECTS" > subjects.sha256
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: subjects.sha256
+          create-storage-record: false

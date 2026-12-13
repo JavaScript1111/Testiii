@@ -3,12 +3,16 @@
 import argparse
 import json
 import os
+import ssl
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from select import select
 from shutil import copyfile
 from socket import AF_UNIX, socket
-from subprocess import PIPE, STDOUT, Popen
+from subprocess import DEVNULL, PIPE, STDOUT, Popen, run
 from tempfile import TemporaryDirectory
+from threading import Thread
 from time import monotonic, sleep
 
 from PIL import Image
@@ -20,20 +24,109 @@ PAPER = (244, 244, 244)
 WHITE = (255, 255, 255)
 
 
-def console(vm, command=None):
-    if command:
-        vm.stdin.write(command + b'\n')
-        vm.stdin.flush()
+def read_until(vm, marker, timeout):
     output = b''
-    end = monotonic() + 30
-    while b'# ' not in output:
+    end = monotonic() + timeout
+    while marker not in output:
         if not select([vm.stdout], [], [], max(0, end - monotonic()))[0]:
             raise TimeoutError(output.decode(errors='replace'))
         chunk = os.read(vm.stdout.fileno(), 4096)
         if not chunk:
             raise RuntimeError(output.decode(errors='replace'))
         output += chunk
-    return output
+    return output.replace(b'\r', b'')
+
+
+def console(vm, command):
+    vm.stdin.write(command + b'\n')
+    vm.stdin.flush()
+    return read_until(vm, b'guest$ ', 30)
+
+
+def guest_console(vm, args):
+    banner = read_until(vm, b'Please press Enter to activate this console.', 75)
+    if args.secure_boot and b'Mini Linux | UEFI Secure Boot enabled' not in banner:
+        raise RuntimeError('Kernel did not confirm Secure Boot')
+    console(vm, b'')
+    output = console(vm, b'id -u; id -g; id -G; grep ^CapEff /proc/self/status; '
+                     b'[ -w . ] && [ ! -w /etc ] && [ ! -w /run ] && [ ! -r /root ]; echo rc=$?')
+    if (b'\n1000\n1000\n1000\n' not in output or b'CapEff:\t0000000000000000' not in output
+            or b'\nrc=0\n' not in output):
+        raise RuntimeError(output.decode(errors='replace'))
+    if not args.wifi:
+        output = console(vm, b'[ -d /run/wpa ] && [ ! -x /run/wpa ]; echo rc=$?')
+        if b'\nrc=0\n' not in output:
+            raise RuntimeError('Guest can access the private supplicant directory')
+
+
+@contextmanager
+def gateway(body, tls=None):
+    # QEMU user networking maps the guest gateway to the host loopback. Serve
+    # fixed test data only; never expose the checkout or use a public server.
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == '/redirect':
+                self.send_response(302)
+                self.send_header('Location', 'http://10.0.2.2/')
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    with HTTPServer(('127.0.0.1', 0), Handler) as server:
+        if tls:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(*tls)
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+        thread = Thread(target=server.serve_forever, args=(0.05,), daemon=True)
+        thread.start()
+        try:
+            yield f'10.0.2.2:{server.server_port}'.encode()
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def check_tls(vm):
+    output = console(vm, b'openssl version -d; openssl x509 -noout -in /usr/lib/ssl/cert.pem; echo rc=$?')
+    if b'OPENSSLDIR: "/usr/lib/ssl"' not in output or b'\nrc=0\n' not in output:
+        raise RuntimeError('Missing OpenSSL or default CA file')
+    # Use a temporary trust anchor only for individual invocations, never
+    # change the guest trust store. Test the real helper inside the initramfs.
+    with TemporaryDirectory() as tmp:
+        cert, keyfile = Path(tmp) / 'crt', Path(tmp) / 'key'
+        for address in ('10.0.2.2', '192.0.2.1'):
+            run(['openssl', 'req', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256',
+                 '-nodes', '-x509', '-days', '1', '-subj', '/CN=Mini test only',
+                 '-addext', 'subjectAltName=IP:' + address, '-keyout', keyfile, '-out', cert],
+                check=True, stderr=DEVNULL)
+            with gateway(cert.read_bytes()) as host:
+                output = console(vm, b'wget -T 5 -qO cert.pem http://' + host + b'/; echo rc=$?')
+                if b'\nrc=0\n' not in output:
+                    raise RuntimeError('Could not transfer the temporary test certificate')
+            with gateway(b'verified peer\n', (cert, keyfile)) as host:
+                get = b'wget -T 5 -qO - https://' + host + b'/'
+                trusted = b'SSL_CERT_FILE=$HOME/cert.pem ' + get
+                result = b'; echo rc=$?'
+                output = console(vm, get + result)
+                if b'\nrc=0\n' in output or b'verified peer' in output:
+                    raise RuntimeError('wget accepted an untrusted certificate')
+                output = console(vm, trusted + result)
+                if address == '10.0.2.2':
+                    if b'verified peer\nrc=0\n' not in output:
+                        raise RuntimeError(output.decode(errors='replace'))
+                    output = console(vm, trusted + b'redirect' + result)
+                    if b'refusing HTTPS downgrade' not in output or b'\nrc=0\n' in output:
+                        raise RuntimeError('wget did not reject a TLS downgrade')
+                elif b'\nrc=0\n' in output or b'verified peer' in output:
+                    raise RuntimeError('wget accepted the wrong identity')
+    console(vm, b'rm cert.pem')
+    print('OK: trusted TLS, untrusted CA, identity mismatch and downgrade')
 
 
 def qmp(stream, cmd, **args):
@@ -225,14 +318,19 @@ def online(vm, stream, ppm, folder, args):
     if args.wifi:
         wifi_login(vm, stream, ppm, folder, args.dual)
     output = console(vm, b'while [ ! -s /run/lease ]; do sleep 1; done; ip -4 addr; '
-                     b'ip route; cat /etc/resolv.conf; ping -c 1 -W 2 10.0.2.2')
+                     b'ip route; cat /etc/resolv.conf')
     interface = b'wlan0' if args.wifi else b'eth0'
     for expected in (b'inet 10.0.2.15/24', b'default via 10.0.2.2 dev ' + interface,
-                     b'nameserver 10.0.2.3', b'bytes from 10.0.2.2'):
+                     b'nameserver 10.0.2.3'):
         if expected not in output:
             raise RuntimeError(output.decode(errors='replace'))
+    # No raw sockets or setuid ping. Exercise the configured gateway over TCP.
+    with gateway(b'gateway OK\n') as host:
+        if b'gateway OK' not in console(vm, b'wget -T 5 -qO - http://' + host + b'/'):
+            raise RuntimeError('No TCP route to the gateway')
     connected(stream, ppm, not args.wifi)
     if not args.package and not args.wifi:
+        check_tls(vm)
         # No radio: physical input still works, but cannot fake a connection.
         manual_form(stream, ppm, False)
         key(stream, 'f9')
@@ -260,7 +358,7 @@ def online(vm, stream, ppm, folder, args):
             raise RuntimeError('Stale Wi-Fi lease after disconnect')
 
 
-def media_command(tmp, package, uefi, usb):
+def media_command(tmp, package, uefi, usb, secure_boot):
     iso = package / 'MiniLinux.iso'
     if not iso.is_file() or (package / 'bzImage').exists():
         raise RuntimeError('Expected the extracted ZIP with a standalone MiniLinux.iso')
@@ -271,9 +369,21 @@ def media_command(tmp, package, uefi, usb):
     cmd = ['qemu-system-x86_64', '-nodefaults', '-machine', 'q35', '-m', '256M',
            '-device', 'VGA', '-nic', 'user,model=e1000,ipv6=off', '-serial', 'stdio']
     if uefi:
-        firmware = Path('/usr/share/OVMF')
-        copyfile(firmware / 'OVMF_VARS_4M.fd', f'{tmp}/vars.fd')
-        cmd += ['-drive', f'if=pflash,format=raw,readonly=on,file={firmware}/OVMF_CODE_4M.fd',
+        firmware = Path(os.environ.get('OVMF_DIR', '/usr/share/OVMF'))
+        code = firmware / 'OVMF_CODE_4M.fd'
+        template = firmware / 'OVMF_VARS_4M.fd'
+        if secure_boot:
+            # Private, disposable platform keys. Only the packaged certificate
+            # goes into db. Never touch EFI variables on the build machine.
+            code = firmware / 'OVMF_CODE_4M.secboot.fd'
+            run(['virt-fw-vars', '--input', template, '--output', f'{tmp}/vars.fd',
+                 '--enroll-generate', 'Mini Linux OVMF test', '--microsoft-db', 'none',
+                 '--microsoft-kek', 'none', '--add-db', '0e367ca7-0027-492c-a988-d07a33bcdb18',
+                 package / 'SECURE-BOOT.pem', '--secure-boot'], check=True)
+            cmd += ['-machine', 'smm=on', '-global', 'driver=cfi.pflash01,property=secure,value=on']
+        else:
+            copyfile(template, f'{tmp}/vars.fd')
+        cmd += ['-drive', f'if=pflash,format=raw,readonly=on,file={code}',
                 '-drive', f'if=pflash,format=raw,file={tmp}/vars.fd']
     if usb:
         # Expose the exact same bytes as a USB disk, not a USB CD-ROM.
@@ -295,17 +405,17 @@ def smoke(tmp, args):
         # One NIC is the AP's bridge port, the second is the client's eth0.
         cmd += ['-nic', 'user,model=virtio-net-pci,ipv6=off']
     elif wifi:
-        cmd += ['-append', 'quiet console=ttyS0,115200 vga=0x343']
+        cmd += ['-append', 'vga=0x343']
     if args.package:
-        cmd = media_command(tmp, args.package, args.uefi, args.usb)
+        cmd = media_command(tmp, args.package, args.uefi, args.usb, args.secure_boot)
     monitor = f'{tmp}/qmp'
     ppm = f'{tmp}/screen.ppm'
     start = monotonic()
     vm = Popen([*cmd, '-display', 'none', '-qmp', f'unix:{monitor},server=on,wait=off'],
                stdin=PIPE, stdout=PIPE, stderr=STDOUT)
     try:
-        console(vm)
-        print(f'QEMU start to shell: {monotonic() - start:.2f}s')
+        guest_console(vm, args)
+        print(f'QEMU start to guest console: {monotonic() - start:.2f}s')
         with socket(AF_UNIX) as sock:
             sock.settimeout(10)
             sock.connect(monitor)
@@ -352,11 +462,14 @@ if __name__ == '__main__':
     parser.add_argument('--dual', action='store_true', help='also provide a client Ethernet NIC')
     parser.add_argument('--usb', action='store_true', help='boot the ISO as a raw USB drive')
     parser.add_argument('--uefi', action='store_true', help='boot with OVMF instead of SeaBIOS')
+    parser.add_argument('--secure-boot', action='store_true', help='require Secure Boot in OVMF')
     args = parser.parse_args()
+    if args.secure_boot:
+        args.uefi = True
     if args.dual and not args.wifi:
         parser.error('--dual requires --wifi')
     if (args.usb or args.uefi) and not args.package:
-        parser.error('--usb and --uefi require --package')
+        parser.error('--usb, --uefi and --secure-boot require --package')
     with TemporaryDirectory() as directory:
         smoke(directory, args)
     if args.offline:

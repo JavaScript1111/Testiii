@@ -12,7 +12,9 @@ cache=$kit/linux/.cache/mini
 mkdir -p "$kit"/{configs,deb-src}
 git diff --quiet HEAD --
 cp mini/SOURCES.txt "$kit/README.txt"
-cp "$work/zip"/{BUILD,LICENSES,NOTICE}.txt "$kit/"
+cp "$work/zip"/{BUILD,LICENSES,NOTICE,RELEASE}.txt "$kit/"
+if [[ -f $work/zip/SECURE-BOOT.pem ]]; then cp "$work/zip/SECURE-BOOT.pem" "$kit/"; fi
+cp .cache/mini/mozilla.list "$kit/configs/"
 cp .cache/mini/linux/.config "$kit/configs/linux.config"
 cp .cache/mini/linux/rootfs.list "$kit/configs/"
 cp "$bb/.config" "$kit/configs/busybox.config"
@@ -31,7 +33,24 @@ mkdir -p "$cache"
 	sha256sum -c inputs.sha256
 )
 
-# GRUB's BIOS and EFI modules may come from different source packages.
+# Cross-check both original Qualcomm notices and presence of the eCos
+# sources. The upstream tag uses Latin-1, linux-firmware uses UTF-8.
+python3 - "$cache" <<'PY_FIRMWARE'
+from pathlib import Path
+import sys
+import tarfile
+
+cache = Path(sys.argv[1])
+notice = (cache / 'firmware/LICENCE.open-ath9k-htc-firmware').read_text(encoding='utf-8')
+with tarfile.open(cache / 'open-ath9k-htc-firmware-1.4.0.tar.gz') as archive:
+    root = archive.getnames()[0]
+    for name in ('LICENCE.TXT', 'NOTICE.TXT'):
+        if archive.extractfile(f'{root}/{name}').read().decode('latin-1').strip() not in notice:
+            sys.exit(f'Firmware notice mismatch: {name}')
+    if len([n for n in archive.getnames() if n.endswith('cmnos_printf.c')]) != 3:
+        sys.exit('Missing eCos printf sources')
+PY_FIRMWARE
+
 # Require the *installed* source versions, including distribution patches;
 # a link to a newer upstream release is not a substitute.
 echo 'Sources: distribution packages'
@@ -58,5 +77,7 @@ for file in "$kit"/**/*; do
 	relative=${file#"$work"/}
 	extra+=("--prefix=${relative%/*}/" "--add-file=$file")
 done
+compress=(gzip -n -4)
+if command -v pigz >/dev/null; then compress=(pigz -n -4 -p "${JOBS:-$(nproc)}"); fi
 git archive --format=tar "${extra[@]}" --prefix=MiniLinux-Sources/linux/ HEAD |
-	gzip -n -4 > "$work/MiniLinux-Sources.tar.gz"
+	"${compress[@]}" > "$work/MiniLinux-Sources.tar.gz"

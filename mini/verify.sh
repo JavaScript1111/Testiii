@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Check a signed --release build before testing or signing the download set.
+set -euo pipefail
+cd "$(dirname "$(realpath "$0")")/.."
+package=$(realpath -m "${1:?Specify a new extraction directory}")
+mkdir "$package"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+unzip -q build/MiniLinux-WiFi-x86_64.zip -d "$package"
+(cd "$package" && sha256sum -c SHA256SUMS)
+(cd build && sha256sum MiniLinux-Sources.tar.gz) | cmp - "$package/SOURCES.sha256"
+cmp build/MiniLinux.iso "$package/MiniLinux.iso"
+cmp mini/NOTICE.txt "$package/NOTICE.txt"
+cmp mini/RELEASE.txt "$package/RELEASE.txt"
+
+# Check the actual FAT partition, not a second file alongside the boot path.
+extract=(-extract /efi.img "$tmp/efi.img")
+docs=(README.txt NOTICE.txt RELEASE.txt LICENSES.txt BUILD.txt SOURCES.sha256 SECURE-BOOT.pem)
+for doc in "${docs[@]}"; do extract+=(-extract "/$doc" "$tmp/$doc"); done
+xorriso -osirrox on -indev "$package/MiniLinux.iso" "${extract[@]}"
+for doc in "${docs[@]}"; do cmp "$package/$doc" "$tmp/$doc"; done
+mcopy -i "$tmp/efi.img" ::/EFI/BOOT/BOOTX64.EFI "$tmp/boot.efi"
+cmp build/BOOTX64.EFI "$tmp/boot.efi"
+sbverify --cert "$package/SECURE-BOOT.pem" "$tmp/boot.efi"
+
+# Compare to the direct kernel too. In PE32+ signing updates only the
+# checksum and certificate directory in the original bytes. Then check that
+# a bit change in the payload invalidates the signature.
+python3 - "$tmp/boot.efi" <<'PY'
+from pathlib import Path
+import sys
+
+image = Path(sys.argv[1])
+data = bytearray(image.read_bytes())
+kernel = Path('build/bzImage').read_bytes()
+header = int.from_bytes(kernel[60:64], 'little') + 24
+original = data[:len(kernel)]
+for start, size in ((header + 64, 4), (header + 144, 8)):
+    original[start:start + size] = kernel[start:start + size]
+if original != kernel:
+    sys.exit('EFI payload differs from the built kernel')
+data[len(data) // 2] ^= 1
+image.write_bytes(data)
+PY
+if sbverify --cert "$package/SECURE-BOOT.pem" "$tmp/boot.efi"; then
+	echo 'Signature check accepted a modified kernel' >&2
+	exit 1
+fi

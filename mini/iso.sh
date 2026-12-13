@@ -12,12 +12,11 @@ bb=$2
 hostap=$3
 glfw=$4
 cache=$PWD/.cache/mini
-for platform in i386-pc x86_64-efi; do
-	if [[ ! -f /usr/lib/grub/$platform/normal.mod ]]; then
-		echo "Нет модулей GRUB для $platform. Установите grub-pc-bin и grub-efi-amd64-bin." >&2
-		exit 1
-	fi
-done
+grubdir=/usr/lib/grub/i386-pc
+if [[ ! -f $grubdir/normal.mod ]]; then
+	echo 'Нет модулей GRUB для BIOS. Установите grub-pc-bin.' >&2
+	exit 1
+fi
 
 echo 'Package: notices and build information'
 work=$(mktemp -d "$PWD/build/.iso.XXXXXX")
@@ -25,17 +24,32 @@ trap 'rm -rf "$work"' EXIT
 cdroot=$work/cd
 pkg=$work/zip
 archive=MiniLinux-WiFi-x86_64.zip
-docs=(README.txt NOTICE.txt LICENSES.txt BUILD.txt)
+docs=(README.txt NOTICE.txt LICENSES.txt BUILD.txt RELEASE.txt)
 mkdir -p "$cdroot/boot/grub" "$pkg"
-cp build/bzImage "$cdroot/boot/linux"
 grub-script-check mini/grub.cfg
 cp mini/grub.cfg "$cdroot/boot/grub/grub.cfg"
 cp -p build/run "$pkg/"
-cp mini/NOTICE.txt "$pkg/"
+cp mini/{NOTICE,RELEASE}.txt "$pkg/"
 sed '/^Linux kernel$/,$d' README > "$pkg/README.txt"
 
-grub=(grub-common grub-pc-bin grub-efi-amd64-bin)
-packages=("${grub[@]}" musl-dev fonts-dejavu-core)
+# UEFI loads the PE kernel itself. There is no unsigned EFI GRUB, external
+# kernel configuration or second copy of the kernel on the disc.
+efi=$work/BOOTX64.EFI
+if [[ -n ${MINI_EFI_KEY:-} ]]; then
+	# Re-encode just the public certificate, even if the input PEM was a bundle.
+	openssl x509 -in "$MINI_EFI_CERT" -out "$pkg/SECURE-BOOT.pem"
+	sbsign --key "$MINI_EFI_KEY" --cert "$pkg/SECURE-BOOT.pem" --output "$efi" build/bzImage
+	sbverify --cert "$pkg/SECURE-BOOT.pem" "$efi"
+	docs+=(SECURE-BOOT.pem)
+else
+	cp build/bzImage "$efi"
+fi
+unset MINI_EFI_KEY MINI_EFI_CERT
+
+grub=(grub-common grub-pc-bin)
+ssl=$(dpkg-query -S /usr/lib/x86_64-linux-gnu/libssl.so.3 | cut -d: -f1)
+tls=(openssl "$ssl" libc6 ca-certificates)
+packages=("${grub[@]}" musl-dev fonts-dejavu-core "${tls[@]}")
 libgcc=libgcc-$(gcc -dumpversion)-dev
 repo=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-JavaScript1111/Testiii}
 {
@@ -51,6 +65,17 @@ repo=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-JavaScript111
 	else
 		echo 'Local build without source archive; retain the tree and dependencies.'
 	fi
+	if [[ -s $pkg/SECURE-BOOT.pem ]]; then
+		if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+			echo 'UEFI: disposable CI test signature. Do NOT enroll on real machines.'
+		else
+			echo 'UEFI: operator-signed EFI stub. Requires trust in the firmware db.'
+		fi
+		openssl x509 -in "$pkg/SECURE-BOOT.pem" -noout -fingerprint -sha256
+	else
+		echo 'UEFI: unsigned. Not for Secure Boot.'
+	fi
+	(cd "$work" && sha256sum BOOTX64.EFI)
 	printf 'Linux: %s\n' "$(<"$cache/linux/include/config/kernel.release")"
 	grub-mkrescue --version
 	printf '\nBinary package / version / source package / source version:\n'
@@ -58,6 +83,10 @@ repo=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-JavaScript111
 		"${packages[@]}" "$libgcc" linux-libc-dev
 	printf '\nInputs, relative to .cache/mini/ (SHA-256):\n'
 	cat "$cache/inputs.sha256"
+	printf '\nOpenSSL runtime and Mozilla CA bundle (SHA-256):\n'
+	sha256sum /usr/bin/openssl /lib64/ld-linux-x86-64.so.2 \
+		/lib/x86_64-linux-gnu/{libc.so.6,libcrypto.so.3,libssl.so.3}
+	(cd "$cache" && sha256sum cert.pem mozilla.list)
 } > "$pkg/BUILD.txt"
 
 {
@@ -65,6 +94,8 @@ repo=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-JavaScript111
 	cat COPYING LICENSES/exceptions/Linux-syscall-note LICENSES/preferred/GPL-2.0
 	printf '\n=== BusyBox ===\n'
 	cat "$bb/AUTHORS" "$bb/LICENSE"
+	printf '\n=== BusyBox setuidgid: runit/chpst.c and libpwdgrp/uidgid_get.c ===\n'
+	sed -n '1,/^\*\//p' "$bb/runit/chpst.c"
 	printf '\n=== GLFW ===\n'
 	cat "$glfw/LICENSE.md"
 	printf '\n=== wpa_supplicant and libwpa_client ===\n'
@@ -80,7 +111,7 @@ repo=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-JavaScript111
 		printf '\n=== %s ===\n' "${file##*/}"
 		cat "$file"
 	done
-	for package in musl fonts-dejavu-core "$libgcc" "${grub[@]}"; do
+	for package in musl fonts-dejavu-core "$libgcc" "${grub[@]}" "${tls[@]}"; do
 		printf '\n=== %s ===\n' "$package"
 		file=/usr/share/doc/$package/copyright
 		if [[ $package == grub-*-bin ]] &&
@@ -90,11 +121,15 @@ repo=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-JavaScript111
 			cat "$file"
 		fi
 	done
+	printf '\n=== Apache License, Version 2.0 ===\n'
+	cat /usr/share/common-licenses/Apache-2.0
+	printf '\n=== Mozilla Public License, Version 2.0 ===\n'
+	cat /usr/share/common-licenses/MPL-2.0
 	printf '\n=== GNU GPL version 3 ===\n'
 	cat /usr/share/common-licenses/GPL-3
 } > "$pkg/LICENSES.txt"
 
-outputs=("$pkg/MiniLinux.iso" "$work/$archive")
+outputs=("$pkg/MiniLinux.iso" "$work/$archive" "$efi")
 if [[ $mode == --release ]]; then
 	./mini/sources.sh "$work" "$bb" "$hostap" "${packages[@]}"
 	(cd "$work" && sha256sum MiniLinux-Sources.tar.gz) > "$pkg/SOURCES.sha256"
@@ -106,13 +141,18 @@ for doc in "${docs[@]}"; do
 	cp "$pkg/$doc" "$cdroot/"
 done
 
-# GRUB's rescue image includes El Torito entries, a hybrid MBR and an EFI
-# partition. Its startup config loads the partition maps from partmap.lst.
-echo 'Package: GRUB and ZIP'
-modules='normal linux boot all_video configfile echo test iso9660 fat search'
-parts=$(cat /usr/lib/grub/i386-pc/partmap.lst)
-grub-mkrescue -o "$pkg/MiniLinux.iso" --fonts='' --themes='' --locales='' \
-	--install-modules="$modules $parts" -volid MINI_LINUX "$cdroot"
+# Make only the legacy El Torito entry and hybrid MBR with GRUB. The same
+# FAT image serves as both UEFI optical boot image and USB system partition.
+echo 'Package: BIOS GRUB, EFI stub and ZIP'
+esp=$cdroot/efi.img
+mformat -i "$esp" -C -T 32768 ::
+mmd -i "$esp" ::/EFI ::/EFI/BOOT
+mcopy -i "$esp" "$efi" ::/EFI/BOOT/BOOTX64.EFI
+modules='normal linux boot all_video configfile echo test iso9660 fat search loopback'
+parts=$(cat "$grubdir/partmap.lst")
+grub-mkrescue -d "$grubdir" -o "$pkg/MiniLinux.iso" --fonts='' --themes='' --locales='' \
+	--install-modules="$modules $parts" -volid MINI_LINUX \
+	--efi-boot efi.img -efi-boot-part --efi-boot-image "$cdroot"
 
 # The source kit has its own checksum. The boot ZIP can be verified on its own.
 (

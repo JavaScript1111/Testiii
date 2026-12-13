@@ -10,4 +10,7 @@ if [ -d /sys/class/net/eth0 ]; then
 fi
 # The panel's network worker owns the only DHCP client and the Wi-Fi radio.
 
-echo 'Mini Linux | ip addr, ip route, nslookup, wget, poweroff'
+if dmesg | grep -Fq 'Secure boot enabled'; then
+	echo 'Mini Linux | UEFI Secure Boot enabled'
+fi
+echo 'Mini Linux | guest console: ip addr, ip route, nslookup, wget | F10: power off'

@@ -20,9 +20,26 @@ if [[ $(uname -sm) != 'Linux x86_64' ]]; then
 	echo 'Для сборки нужен Linux x86-64.' >&2
 	exit 1
 fi
-tools=(gcc ar make bc flex bison lz4 curl musl-gcc python3 patch timeout)
+tools=(gcc ar make bc flex bison lz4 curl musl-gcc python3 patch timeout dpkg-query openssl)
 if [[ -n $mode ]]; then
-	tools+=(grub-mkrescue grub-script-check xorriso mformat mcopy zip dpkg-query)
+	tools+=(grub-mkrescue grub-script-check xorriso mformat mmd mcopy zip)
+fi
+# Signing is opt-in. Never let a partial configuration produce an unsigned
+# release, and keep the key outside the checkout and out of child builds.
+efi_key=${MINI_EFI_KEY:-}
+efi_cert=${MINI_EFI_CERT:-}
+if [[ -v MINI_EFI_KEY || -v MINI_EFI_CERT ]]; then
+	if [[ -z $mode || ! -f $efi_key || ! -f $efi_cert ]]; then
+		echo 'Нужны --iso/--release, MINI_EFI_KEY и MINI_EFI_CERT.' >&2
+		exit 1
+	fi
+	efi_key=$(realpath "$efi_key")
+	if [[ $efi_key == "$root/"* ]]; then
+		echo 'Храните ключ вне репозитория.' >&2
+		exit 1
+	fi
+	unset MINI_EFI_KEY MINI_EFI_CERT
+	tools+=(sbsign sbverify)
 fi
 if [[ $mode == --release ]]; then
 	tools+=(git apt-get)
@@ -43,9 +60,11 @@ if [[ $mode == --release ]]; then
 	fi
 fi
 mkdir -p "$out" "$kernel"
+# Share content-addressed objects between clean trees, never the build tree.
+if [[ -n ${CCACHE_DIR:-} ]]; then export CCACHE_BASEDIR=$root; fi
 python3 mini/assets.py > "$work/assets.h"
 
-# Cache the exact source releases, not host executables or shared libraries.
+# Cache the exact upstream archives and firmware.
 inputs=()
 download() {
 	local file=$1 hash=$2 url
@@ -96,7 +115,10 @@ glfw=$work/glfw-3.4
 uapi=(-idirafter /usr/include -idirafter /usr/include/"$(gcc -print-multiarch)")
 
 echo '1/4  BusyBox'
-if [[ ! -x $bb/busybox || $script -nt $bb/busybox ]]; then
+if ! grep -Fq 'refusing HTTPS downgrade' "$bb/networking/wget.c"; then
+	patch --forward --fuzz=0 -d "$bb" -p1 < mini/wget-tls.diff
+fi
+if [[ ! -x $bb/busybox || $script -nt $bb/busybox || $bb/networking/wget.c -nt $bb/busybox ]]; then
 	make -s -C "$bb" allnoconfig >/dev/null
 	scripts/config --file "$bb/.config" \
 		-e STATIC -e BUSYBOX -e SHOW_USAGE -e FEATURE_VERBOSE_USAGE \
@@ -111,11 +133,16 @@ if [[ ! -x $bb/busybox || $script -nt $bb/busybox ]]; then
 		-e FEATURE_PIDFILE --set-str PID_FILE_PATH /run \
 		-e UDHCPC --set-val UDHCP_DEBUG 1 -e FEATURE_UDHCPC_SANITIZEOPT \
 		--set-str UDHCPC_DEFAULT_INTERFACE eth0 --set-str UDHCPC_DEFAULT_SCRIPT /etc/dhcp \
-		-e PING -e FEATURE_FANCY_PING \
-		-e NSLOOKUP -e FEATURE_NSLOOKUP_BIG -e WGET -e FEATURE_WGET_TIMEOUT -e FEATURE_WGET_HTTPS
+		-e ID -e SETUIDGID -e GREP \
+		-e NSLOOKUP -e FEATURE_NSLOOKUP_BIG -e WGET -e FEATURE_WGET_TIMEOUT \
+		-e FEATURE_WGET_OPENSSL -d FEATURE_WGET_HTTPS -d FEATURE_WGET_LONG_OPTIONS
 	make -s -C "$bb" oldconfig </dev/null >/dev/null
 	make -s -C "$bb" -j"$jobs" CC=musl-gcc EXTRA_CFLAGS="${uapi[*]}" busybox
 fi
+
+# Reject a stale configuration that would silently fall back to unverified TLS.
+grep -Fxq 'CONFIG_FEATURE_WGET_OPENSSL=y' "$bb/.config"
+grep -Fxq '# CONFIG_FEATURE_WGET_HTTPS is not set' "$bb/.config"
 
 echo '2/4  Wi-Fi (wpa_supplicant)'
 # LGPL 2.1 §6: show the library's copyright alongside the program's own.
@@ -141,11 +168,27 @@ musl-gcc -O2 -static -s -DNDEBUG -ffunction-sections -fdata-sections -Wl,--gc-se
 	"$glfw"/src/{null_init,null_monitor,null_window,null_joystick,posix_module,posix_thread,posix_time}.c \
 	-pthread -lm -ldl -o "$work/panel"
 
+# Use only enabled Mozilla roots supplied by the distribution. Never import
+# the builder's local trust anchors, OpenSSL config or private key directory.
+dpkg-query -L ca-certificates | sed -n 's|^/usr/share/ca-certificates/\(mozilla/.*\.crt\)$|\1|p' |
+	grep -Fx -f /etc/ca-certificates.conf | LC_ALL=C sort > "$work/mozilla.list"
+while read -r cert; do
+	cat "/usr/share/ca-certificates/$cert"
+done < "$work/mozilla.list" > "$work/cert.pem"
+openssl x509 -in "$work/cert.pem" -noout
+
 # Kbuild generates the initramfs (including /dev/console) without root or cpio.
 cat > "$kernel/rootfs.list" <<EOF
 dir /bin 0755 0 0
 dir /etc 0755 0 0
+dir /home 0755 0 0
+dir /home/guest 0700 1000 1000
+dir /usr 0755 0 0
+dir /usr/lib 0755 0 0
+dir /usr/lib/ssl 0755 0 0
+dir /lib64 0755 0 0
 dir /lib 0755 0 0
+dir /lib/x86_64-linux-gnu 0755 0 0
 dir /lib/firmware 0755 0 0
 dir /lib/firmware/ath9k_htc 0755 0 0
 dir /lib/firmware/rtlwifi 0755 0 0
@@ -165,10 +208,20 @@ file /etc/Linux-syscall-note $root/LICENSES/exceptions/Linux-syscall-note 0644 0
 file /etc/LGPL-2.1 $root/LICENSES/preferred/LGPL-2.1 0644 0 0
 file /etc/inittab $root/mini/inittab 0644 0 0
 file /etc/boot $root/mini/boot 0755 0 0
+file /etc/console $root/mini/console 0755 0 0
+file /usr/lib/ssl/cert.pem $work/cert.pem 0644 0 0
+file /bin/openssl /usr/bin/openssl 0755 0 0
+file /lib64/ld-linux-x86-64.so.2 /lib64/ld-linux-x86-64.so.2 0755 0 0
 file /etc/dhcp $root/mini/dhcp 0755 0 0
 file /bin/panel $work/panel 0755 0 0
 file /bin/wpa_supplicant $wpa/wpa_supplicant 0755 0 0
 EOF
+# Debian/Ubuntu OpenSSL 3 is a separate program, not linked into BusyBox.
+# Whitelist its runtime instead of copying arbitrary ldd output.
+for lib in libc.so.6 libcrypto.so.3 libssl.so.3; do
+	path=/lib/x86_64-linux-gnu/$lib
+	echo "file $path $path 0755 0 0" >> "$kernel/rootfs.list"
+done
 "$bb/busybox" --list | sed 's|^.*$|slink /bin/& busybox 0777 0 0|' >> "$kernel/rootfs.list"
 
 # Include only the firmware used by the supported USB devices, plus its notices.
@@ -213,6 +266,6 @@ if [[ $mode == --release ]]; then
 fi
 if [[ -n $mode ]]; then
 	printf '%s\n' "${inputs[@]}" > "$work/inputs.sha256"
-	./mini/iso.sh "$mode" "$bb" "$hostap" "$glfw"
+	MINI_EFI_KEY=$efi_key MINI_EFI_CERT=$efi_cert ./mini/iso.sh "$mode" "$bb" "$hostap" "$glfw"
 fi
 echo 'Запуск: ./build/run'

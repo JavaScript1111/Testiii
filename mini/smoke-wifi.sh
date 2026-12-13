@@ -56,7 +56,10 @@ cat > "$lab/inittab" <<'EOF_INIT'
 ::sysinit:/etc/radios
 EOF_INIT
 grep -v '^::sysinit:' mini/inittab >> "$lab/inittab"
-grep -v '^file /etc/inittab ' "$kernel/rootfs.list" > "$lab/files"
+# Only this disposable lab grants the guest group access to the test
+# supplicant socket. Inherit its group via setgid on the directory.
+sed -e '/^file \/etc\/inittab /d' -e 's|^dir /run/wpa .*|dir /run/wpa 2750 0 1000|' \
+	"$kernel/rootfs.list" > "$lab/files"
 cat >> "$lab/files" <<EOF_LIST
 file /etc/inittab $lab/inittab 0644 0 0
 file /etc/radios $lab/radios 0755 0 0
