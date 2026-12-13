@@ -1,0 +1,42 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+#ifndef MINI_APPS_H
+#define MINI_APPS_H
+
+#include "draw.h"
+
+/* Window content sizes; mouse coordinates are relative to that content. */
+#define GAME_W 510
+#define GAME_H 360
+#define TERM_W 644
+#define TERM_H 426
+#define FILES_W 656
+#define FILES_H 406
+
+void snake_open(void);
+void snake_pause(void);
+void snake_key(int key);
+void snake_click(int x, int y);
+bool snake_step(void);
+double snake_wait(void);
+void snake_draw(struct rect area);
+
+void terminal_open(void);
+void terminal_close(void);
+int terminal_fd(void);
+bool terminal_read(void);
+void terminal_key(int key, int mods);
+void terminal_char(wchar_t ch);
+void terminal_scroll(int lines);
+void terminal_draw(struct rect area, bool russian);
+
+void files_open(void);
+void files_close(void);
+int files_fd(void);
+bool files_read(void);
+bool files_key(int key);
+void files_char(wchar_t ch);
+void files_click(int x, int y);
+void files_scroll(int lines);
+void files_draw(struct rect area, bool russian);
+
+#endif

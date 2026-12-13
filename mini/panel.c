@@ -256,8 +256,8 @@ static void type_char(unsigned int code)
 
 static void on_char(GLFWwindow *window, unsigned int code)
 {
-	/* evdev supplies the US key positions. Translate only the SSID; the
-	 * password field always receives the literal US ASCII characters.
+	/* evdev supplies US key positions. Translate text entry in the desktop
+	 * and the SSID, but never change a Wi-Fi password or a control chord.
 	 */
 	static const wchar_t us[] =
 		L"`qwertyuiop[]asdfghjkl;'zxcvbnm,./~QWERTYUIOP{}ASDFGHJKL:\"ZXCVBNM<>?";
@@ -265,15 +265,18 @@ static void on_char(GLFWwindow *window, unsigned int code)
 		L"ёйцукенгшщзхъфывапролджэячсмитьбю.ЁЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮ,";
 
 	_Static_assert(ARRAY_SIZE(us) == ARRAY_SIZE(ru), "layout mismatch");
-	if (page != LOGIN || submitting)
+	if (page != DESKTOP && (page != LOGIN || submitting))
 		return;
-	if (edit_name && russian) {
+	if (page == DESKTOP ? desktop_russian() : edit_name && russian) {
 		const wchar_t *key = wcschr(us, code);
 
 		if (key)
 			code = ru[key - us];
 	}
-	type_char(code);
+	if (page == DESKTOP)
+		desktop_char(code);
+	else
+		type_char(code);
 }
 
 static void desktop_action(GLFWwindow *window, enum desktop_action action)
@@ -290,8 +293,6 @@ static void activate(GLFWwindow *window, int key)
 		glfwSetWindowShouldClose(window, GLFW_TRUE);
 	} else if (offlining) {
 		return;
-	} else if (page == DESKTOP) {
-		desktop_action(window, desktop_key(key));
 	} else if (key == GLFW_KEY_ESCAPE) {
 		if (submitting)
 			command(GO_OFFLINE);
@@ -342,8 +343,21 @@ static void activate(GLFWwindow *window, int key)
 
 static void on_key(GLFWwindow *window, int key, int scancode, int action, int mods)
 {
-	if (action == GLFW_PRESS || (action == GLFW_REPEAT && key == GLFW_KEY_BACKSPACE))
+	bool repeat = key == GLFW_KEY_BACKSPACE || key == GLFW_KEY_UP || key == GLFW_KEY_DOWN ||
+		      key == GLFW_KEY_LEFT || key == GLFW_KEY_RIGHT || key == GLFW_KEY_DELETE;
+
+	if (action != GLFW_PRESS && !(repeat && action == GLFW_REPEAT))
+		return;
+	if (page == DESKTOP && key != GLFW_KEY_F10)
+		desktop_action(window, desktop_key(key, mods));
+	else
 		activate(window, key);
+}
+
+static void on_scroll(GLFWwindow *window, double x, double y)
+{
+	if (page == DESKTOP && y)
+		desktop_scroll(y > 0 ? 3 : -3);
 }
 
 static int row_under_pointer(void)
@@ -868,11 +882,16 @@ int main(void)
 	glfwSetKeyCallback(window, on_key);
 	glfwSetCursorPosCallback(window, on_move);
 	glfwSetMouseButtonCallback(window, on_click);
+	glfwSetScrollCallback(window, on_scroll);
 	while (!glfwWindowShouldClose(window)) {
+		double timeout;
+
 		update_network();
+		timeout = desktop_update();
 		draw();
-		glfwWaitEventsTimeout(1.0);
+		glfwWaitEventsTimeout(timeout);
 	}
+	desktop_shutdown();
 	forget_password();
 	close(channel);
 	glfwTerminate();

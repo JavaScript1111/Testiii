@@ -10,7 +10,7 @@
 #define PAPER 0xf4f4f4
 #define MIST  0xe8e8e8
 #define EDGE  0xd2d2d2
-#define GRAY  0x484848
+#define GRAY  0x3b3b3b
 #define INK   0x161616
 #define BLUE  0x1559dc
 #define RED   0xb92738
@@ -26,11 +26,15 @@ static inline bool contains(struct rect r, int x, int y)
 	return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
 }
 
-enum face { SMALL, BODY, BOLD, TITLE };
+enum face { DETAIL, CAPTION, MONO, SMALL, BODY, BOLD, TITLE };
+enum artwork {
+	ART_COMPUTER, ART_NETWORK, ART_APPEARANCE, ART_FILES, ART_TERMINAL, ART_SNAKE,
+	ART_DOCUMENT
+};
+enum art_size { SMALL_ICON, LARGE_ICON, ORIGINAL_ICON };
 enum icon {
 	NO_ICON = -1, MARK, POWER, REFRESH, RADIO, ETHERNET, TIMER, DOWN, UP, FORWARD,
-	BACK, PLUS, EYE, HIDE, POINTER, GLOBE, DISCONNECTED, MONITOR, WORLD, PALETTE,
-	PC_BIG, WORLD_BIG, PALETTE_BIG, CLOSE, MINIMIZE
+	BACK, PLUS, EYE, HIDE, POINTER, GLOBE, DISCONNECTED, CLOSE, MINIMIZE, DUPLICATE, CUT, PASTE
 };
 
 /* Drawing uses layout units, with text and icons centered vertically. */
@@ -38,6 +42,8 @@ void box(struct rect r, int radius, uint32_t color);
 void border(struct rect r, int radius, int inset, uint32_t edge, uint32_t inside);
 void gradient(struct rect r, const uint32_t colors[3]);
 void icon(enum icon id, int cx, int cy, uint32_t color);
+void artwork(enum artwork id, int cx, int cy, enum art_size size);
+void cell(int x, int cy, int column, wchar_t ch, uint32_t color, bool caret);
 void text(enum face face, int x, int cy, uint32_t color, const wchar_t *fmt, ...);
 int text_width(enum face face, const wchar_t *s);
 void center(enum face face, struct rect r, uint32_t color, const wchar_t *label);

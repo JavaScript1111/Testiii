@@ -4,10 +4,16 @@
 
 #include "network.h"
 #include <sys/utsname.h>
+#include <wchar.h>
 
 enum desktop_action { DESK_NONE, DESK_NETWORK, DESK_POWER };
 
-enum desktop_action desktop_key(int key);
+enum desktop_action desktop_key(int key, int mods);
+bool desktop_russian(void);
+void desktop_char(wchar_t code);
+void desktop_scroll(int steps);
+double desktop_update(void);
+void desktop_shutdown(void);
 enum desktop_action desktop_click(int x, int y, bool pressed);
 void desktop_move(int x, int y);
 void desktop_draw(const struct network *net, const struct utsname *system, bool full);

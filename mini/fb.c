@@ -34,6 +34,12 @@ static void keyboard(unsigned int code, int value)
 		[KEY_ESC] = GLFW_KEY_ESCAPE,
 		[KEY_TAB] = GLFW_KEY_TAB,
 		[KEY_BACKSPACE] = GLFW_KEY_BACKSPACE,
+		[KEY_HOME] = GLFW_KEY_HOME,
+		[KEY_END] = GLFW_KEY_END,
+		[KEY_INSERT] = GLFW_KEY_INSERT,
+		[KEY_DELETE] = GLFW_KEY_DELETE,
+		[KEY_PAGEUP] = GLFW_KEY_PAGE_UP,
+		[KEY_PAGEDOWN] = GLFW_KEY_PAGE_DOWN,
 		[KEY_UP] = GLFW_KEY_UP,
 		[KEY_DOWN] = GLFW_KEY_DOWN,
 		[KEY_LEFT] = GLFW_KEY_LEFT,
@@ -60,23 +66,37 @@ static void keyboard(unsigned int code, int value)
 		[KEY_SPACE] = "  ",
 		[KEY_KP7] = "77", "88", "99", "--", "44", "55", "66", "++", "11", "22", "33", "00", "..",
 	};
-	static int left_shift, right_shift, caps;
-	int shift;
+	static int left_shift, right_shift, left_ctrl, right_ctrl, caps;
+	int shift, mods;
 
 	if (code == KEY_LEFTSHIFT)
 		left_shift = value;
 	if (code == KEY_RIGHTSHIFT)
 		right_shift = value;
+	if (code == KEY_LEFTCTRL)
+		left_ctrl = value;
+	if (code == KEY_RIGHTCTRL)
+		right_ctrl = value;
 	if (code == KEY_CAPSLOCK && value == 1)
 		caps = !caps;
 	shift = left_shift || right_shift;
+	mods = shift ? GLFW_MOD_SHIFT : 0;
+	if (left_ctrl || right_ctrl)
+		mods |= GLFW_MOD_CONTROL;
 	if (code < ARRAY_SIZE(keys) && keys[code]) {
 		_glfwInputKey(screen, keys[code], (int)code, value ? GLFW_PRESS : GLFW_RELEASE,
-			      shift ? GLFW_MOD_SHIFT : 0);
-	} else if (value && code < ARRAY_SIZE(map) && map[code][0]) {
-		if (caps && map[code][0] >= 'a' && map[code][0] <= 'z')
-			shift = !shift;
-		_glfwInputChar(screen, (unsigned char)map[code][shift], 0, GLFW_TRUE);
+			      mods);
+	} else if (code < ARRAY_SIZE(map) && map[code][0]) {
+		bool letter = map[code][0] >= 'a' && map[code][0] <= 'z';
+
+		if (letter && (!value || (mods & GLFW_MOD_CONTROL))) {
+			_glfwInputKey(screen, map[code][1], (int)code,
+				      value ? GLFW_PRESS : GLFW_RELEASE, mods);
+		} else if (value && !(mods & GLFW_MOD_CONTROL)) {
+			if (caps && letter)
+				shift = !shift;
+			_glfwInputChar(screen, (unsigned char)map[code][shift], mods, GLFW_TRUE);
+		}
 	}
 }
 
@@ -87,10 +107,19 @@ struct pointer_state {
 };
 
 static struct pointer_state devices[8];
-/* The last fd wakes GLFW on a network notification, not a timer. */
-static struct pollfd inputs[ARRAY_SIZE(devices) + 1] = {
-	[0 ... ARRAY_SIZE(devices)] = { .fd = -1, .events = POLLIN },
+/* The main loop drains service notifications and PTY output, including
+ * while a window is minimized. No periodic polling for a shell prompt.
+ */
+enum { NET_FD = ARRAY_SIZE(devices), TERM_FD, FILES_FD, FD_COUNT };
+static struct pollfd inputs[FD_COUNT] = {
+	[0 ... FD_COUNT - 1] = { .fd = -1, .events = POLLIN },
 };
+
+void fb_watch(int terminal, int files)
+{
+	inputs[TERM_FD].fd = terminal;
+	inputs[FILES_FD].fd = files;
+}
 
 static int position(const struct input_absinfo *axis, int value, int size)
 {
@@ -116,6 +145,8 @@ static void dispatch(struct pointer_state *dev, const struct input_event *ev)
 		else
 			return;
 		dev->moved = true;
+	} else if (ev->type == EV_REL && ev->code == REL_WHEEL) {
+		_glfwInputScroll(screen, 0, ev->value);
 	} else if (ev->type == EV_REL) {
 		if (ev->code == REL_X)
 			cursor_x += ev->value;
@@ -170,8 +201,8 @@ static void wait_events(double timeout)
 	}
 	if (poll(inputs, ARRAY_SIZE(inputs), (int)(timeout * 1000) + 1) <= 0)
 		return;
-	if (inputs[ARRAY_SIZE(devices)].revents & (POLLHUP | POLLERR))
-		inputs[ARRAY_SIZE(devices)].fd = -1;
+	if (inputs[NET_FD].revents & (POLLHUP | POLLERR))
+		inputs[NET_FD].fd = -1;
 	for (size_t i = 0; i < ARRAY_SIZE(devices); i++) {
 		ssize_t n;
 
@@ -239,7 +270,7 @@ bool fb_attach(GLFWwindow *window, int wake_fd)
 	glfwSetWindowSize(window, fb_width, fb_height);
 	cursor_x = fb_width / 2;
 	cursor_y = fb_height / 2;
-	inputs[ARRAY_SIZE(devices)].fd = wake_fd;
+	inputs[NET_FD].fd = wake_fd;
 	_glfw.platform.waitEventsTimeout = wait_events;
 	return true;
 }

@@ -17,6 +17,7 @@
 extern int fb_width, fb_height;
 
 bool fb_attach(GLFWwindow *window, int wake_fd);
+void fb_watch(int terminal, int files);
 void fb_present(const uint32_t frame[][MAX_WIDTH], int x, int y, int w, int h);
 
 #endif

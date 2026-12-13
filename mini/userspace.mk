@@ -8,7 +8,7 @@ endif
 
 rules := $(lastword $(MAKEFILE_LIST)) build.sh
 obj := $(WORK)/obj
-ui := panel desktop draw fb network wifi
+ui := panel desktop draw fb network wifi guest terminal snake files
 backend := context init input monitor platform vulkan window egl_context osmesa_context \
 	null_init null_monitor null_window null_joystick posix_module posix_thread posix_time
 panel_objs := $(ui:%=$(obj)/%.o) $(backend:%=$(obj)/glfw-%.o)
@@ -19,6 +19,9 @@ panel_flags := -O2 -DNDEBUG -pthread -I$(GLFW)/include -I$(GLFW)/src -I$(WORK) -
 
 $(WORK)/panel: $(panel_objs) $(HOSTAP)/wpa_supplicant/libwpa_client.a
 	musl-gcc -static -s -Wl,--gc-sections $^ -pthread -lm -ldl -o $@
+
+$(WORK)/fileops: $(obj)/fileops.o
+	musl-gcc -static -s -Wl,--gc-sections $^ -o $@
 
 $(NL)/libnl-tiny.a: $(nl_objs)
 	rm -f $@
@@ -36,4 +39,4 @@ $(obj)/glfw-%.o: $(GLFW)/src/%.c $(rules) | $(obj)
 $(obj)/%.o: mini/%.c $(rules) | $(obj)
 	$(compile) $(panel_flags)
 
--include $(panel_objs:.o=.d) $(nl_objs:.o=.d)
+-include $(panel_objs:.o=.d) $(nl_objs:.o=.d) $(obj)/fileops.d

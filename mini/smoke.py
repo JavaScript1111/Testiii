@@ -5,6 +5,7 @@ import json
 import os
 import ssl
 from contextlib import contextmanager
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from select import select
@@ -21,6 +22,7 @@ from PIL import Image
 BLUE = (21, 89, 220)
 INK = (22, 22, 22)
 PAPER = (244, 244, 244)
+RED = (185, 39, 56)
 WHITE = (255, 255, 255)
 
 
@@ -191,16 +193,17 @@ def connected(stream, ppm, wired):
 
 def desktop(stream, ppm):
     return wait_for_screen(stream, ppm, 'desktop, gradient and taskbar',
-                           lambda im: im.getpixel((390, 558)) == PAPER and
+                           lambda im: im.getpixel((144, 544)) == PAPER and
                            im.getpixel((710, 40))[2] > 220 and
                            im.getpixel((300, 505))[2] < 180 and
-                           im.getpixel((196, 250))[2] > im.getpixel((196, 250))[0])
+                           im.getpixel((510, 245))[2] > 200 > im.getpixel((510, 245))[0] and
+                           im.getpixel((214, 400))[2] > im.getpixel((214, 400))[0])
 
 
 def desktop_controls(stream, ppm):
     click(stream, 56, 570)
     wait_for_screen(stream, ppm, 'Start menu', lambda im: im.getpixel((20, 268)) == WHITE)
-    click(stream, 114, 324)
+    click(stream, 114, 202)
 
     def window():
         wait_for_screen(stream, ppm, 'system window',
@@ -224,6 +227,191 @@ def desktop_controls(stream, ppm):
     key(stream, 'right')  # Wrap back to the first wallpaper.
     key(stream, 'esc')
     desktop(stream, ppm)
+
+
+def check_artwork(vm, stream, ppm):
+    # The PNGs in the live filesystem must match the actual build inputs.
+    output = console(vm, b'sha256sum /usr/share/icons/mini/*.png')
+    for name in ('computer', 'network', 'appearance', 'files', 'terminal', 'snake', 'document'):
+        path = Path(__file__).with_name('icons') / (name + '.png')
+        expected = f'{sha256(path.read_bytes()).hexdigest()}  /usr/share/icons/mini/{path.name}'
+        if expected.encode() not in output:
+            raise RuntimeError(f'Missing or changed icon: {path.name}')
+
+    # Each application needs its own full-color icon on the neutral taskbar.
+    def colorful(image, center):
+        tile = image.crop((center - 16, 553, center + 16, 585))
+        return sum(max(rgb) - min(rgb) > 50 for rgb in tile.getdata()) > 35
+
+    wait_for_screen(stream, ppm, 'color application icons',
+                    lambda im: all(colorful(im, 174 + 51 * i) for i in range(6)))
+
+
+def check_apps(vm, stream, ppm):
+    def screen(state, matches):
+        wait_for_screen(stream, ppm, state, matches)
+
+    def prompt(y):
+        screen('guest PTY prompt', lambda im: im.getpixel((640, 100)) == (14, 24, 42)
+               and (116, 246, 190) in im.crop((230, y - 6, 275, y + 6)).getdata())
+
+    def type_keys(text):
+        keys = {'>': ('shift', 'dot'), ';': ('semicolon',), ' ': ('spc',), '\n': ('ret',)}
+        for ch in text:
+            key(stream, *keys.get(ch, (ch,)))
+
+    def require(command):
+        output = console(vm, command + b'; echo rc=$?')
+        if b'\nrc=0\n' not in output:
+            raise RuntimeError(output.decode(errors='replace'))
+
+    def check_file(name):
+        data = console(vm, b'cat ' + name)
+        if (b'uid=1000(guest) gid=1000(guest)' not in data or b'\n/dev/pts/' not in data
+                or '\nмир\n'.encode() not in data):
+            raise RuntimeError(data.decode(errors='replace'))
+
+    # Both consoles and Files must see exactly the same bytes, not simulated
+    # output. Type into the graphical terminal, verify via the serial shell.
+    click(stream, 212, 174)
+    prompt(131)
+    type_keys('id>u;tty>>u\necho ')
+    key(stream, 'f8')
+    type_keys('vbh')  # мир
+    key(stream, 'f8')
+    type_keys('>>u\n')
+    prompt(171)
+    check_file(b'u')
+    click(stream, 710, 44)  # Minimize without hanging up the shell.
+    desktop(stream, ppm)
+
+    selected = (227, 239, 255)
+
+    def row():
+        screen('first file selected', lambda im: im.getpixel((580, 177)) == selected)
+
+    def place(y):
+        click(stream, 194, y)
+        screen('folder selection', lambda im: im.getpixel((301, y)) == selected)
+
+    def rejected():
+        screen('operation rejected', lambda im: RED in im.crop((222, 286, 700, 315)).getdata())
+
+    key(stream, 'f1')
+    row()
+    key(stream, 'end')
+    key(stream, 'ret')
+    screen('text preview', lambda im: im.getpixel((368, 316)) == PAPER and
+           INK in im.crop((164, 142, 250, 158)).getdata())
+    key(stream, 'esc')
+    key(stream, 'ctrl', 'c')
+    place(199)  # Documents
+    key(stream, 'ctrl', 'v')
+    key(stream, 'ret')
+    row()
+    check_file(b'Documents/u')
+    key(stream, 'ctrl', 'v')
+    key(stream, 'ret')
+    rejected()  # No implicit replacement.
+    key(stream, 'esc')
+    click(stream, 656, 100)  # Cut, change directory and paste with a new name.
+    place(242)
+    click(stream, 708, 100)
+    type_keys('v\n')
+    row()
+    check_file(b'Downloads/v')
+    key(stream, 'f4')
+    type_keys('w\n')
+    row()
+    key(stream, 'delete')
+    screen('confirm deletion', lambda im: im.getpixel((498, 343)) == RED)
+    check_file(b'Downloads/w')  # No deletion before confirmation.
+    key(stream, 'ret')
+    screen('empty folder', lambda im: im.getpixel((301, 242)) == selected and
+           im.getpixel((580, 177)) == WHITE)
+    require(b'[ ! -e Documents/u ] && [ ! -e Downloads/v ] && [ ! -e Downloads/w ]')
+    key(stream, 'ctrl', 'n')
+    type_keys('d\n')
+    row()
+    key(stream, 'ret')
+    screen('new folder', lambda im: im.getpixel((301, 242)) == PAPER and
+           im.getpixel((580, 177)) == WHITE)
+    key(stream, 'insert')
+    type_keys('a\n')
+    row()
+    require(b'[ -f Downloads/d/a ]')
+    key(stream, 'backspace')
+    screen('return to parent', lambda im: im.getpixel((301, 242)) == selected)
+    key(stream, 'delete')
+    key(stream, 'ret')
+    rejected()  # Removing a non-empty directory is not recursive.
+    key(stream, 'esc')
+    place(328)  # The file worker must not be able to create files in /etc.
+    key(stream, 'insert')
+    type_keys('x\n')
+    rejected()
+    require(b'[ -f Downloads/d/a ] && [ ! -e /etc/x ] && ln -s /etc/passwd z')
+    key(stream, 'esc')
+    place(156)
+    key(stream, 'end')
+    key(stream, 'ret')
+    screen('link not followed', lambda im: RED in im.crop((156, 396, 542, 420)).getdata())
+    place(285)
+    key(stream, 'end')  # Scroll to the seventh system PNG (terminal.png).
+    key(stream, 'ret')
+    screen('PNG preview', lambda im: im.getpixel((468, 260))[0] < 60 and
+           im.getpixel((469, 305))[2] < 90)
+    key(stream, 'esc')
+    key(stream, 'esc')
+    desktop(stream, ppm)
+    click(stream, 378, 570)
+    prompt(171)
+    type_keys('sleep 30\n')
+    key(stream, 'ctrl', 'c')
+    type_keys('exit\n')
+    screen('shell exit', lambda im: RED in im.crop((159, 459, 653, 488)).getdata())
+    key(stream, 'ret')
+    prompt(131)
+    key(stream, 'esc')
+    desktop(stream, ppm)
+    require(b'[ ! -e /dev/pts/0 ]')
+    if b'/bin/fileops' in console(vm, b'ps'):
+        raise RuntimeError('Files worker still running after closing its window')
+    print('OK: PNGs, guest PTY, UTF-8, shared files, previews, copy, move, delete and denials')
+
+
+def check_snake(stream, ppm):
+    head = (181, 252, 70)
+
+    def score():
+        with Image.open(ppm) as image:
+            panel = image.resize((800, 600), Image.Resampling.NEAREST)
+            return panel.crop((640, 154, 767, 198)).tobytes()
+
+    key(stream, 'f3')
+    wait_for_screen(stream, ppm, 'Snake board and apple',
+                    lambda im: im.getpixel((485, 285)) == head and
+                    im.getpixel((557, 286)) == (255, 70, 85))
+    zero = score()
+    click(stream, 707, 404)
+    key(stream, 'spc')
+    wait_for_screen(stream, ppm, 'paused game',
+                    lambda im: im.getpixel((639, 400)) == BLUE and
+                    WHITE in im.crop((644, 396, 660, 415)).getdata())
+    key(stream, 'ret')  # Continue straight, collect the apple and hit the wall.
+    wait_for_screen(stream, ppm, 'Snake game over',
+                    lambda im: im.getpixel((610, 285)) == head and im.getpixel((639, 400)) == RED)
+    if score() == zero:
+        raise RuntimeError('Apple did not change the score')
+    key(stream, 'ret')
+    key(stream, 'up')
+    wait_for_screen(stream, ppm, 'restart and turn',
+                    lambda im: head in im.crop((478, 132, 620, 274)).getdata())
+    if score() != zero:
+        raise RuntimeError('Score was not cleared on restart')
+    key(stream, 'esc')
+    desktop(stream, ppm)
+    print('OK: Snake, pause, score, collision, restart and turn')
 
 
 def check_offline(vm):
@@ -281,7 +469,7 @@ def wifi_login(vm, stream, ppm, lab, dual):
     masked(stream, ppm, 9)
     key(stream, 'ret')
     wait_for_screen(stream, ppm, 'wrong password',
-                    lambda im: (185, 39, 56) in im.crop((104, 372, 696, 432)).getdata())
+                    lambda im: RED in im.crop((104, 372, 696, 432)).getdata())
     output = console(vm, b'ls /run; ip route; wpa_cli -p /run/wpa -i wlan0 status')
     if any(s in output for s in (b'COMPLETED', b'udhcpc.pid', b'default via')):
         raise RuntimeError('Authentication failure did not block access')
@@ -434,8 +622,12 @@ def smoke(tmp, args):
                         key(stream, 'f7')
                     desktop(stream, ppm)
                     check_offline(vm)
-                    if args.offline:
+                    if args.offline or width == 800:
+                        # Test the two native layouts without booting extra guests.
+                        check_artwork(vm, stream, ppm)
                         desktop_controls(stream, ppm)
+                        check_apps(vm, stream, ppm)
+                        check_snake(stream, ppm)
                     elif not wifi:
                         # Re-open settings. Only an explicit request can restart DHCP.
                         click(stream, 567, 571)

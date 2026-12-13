@@ -10,6 +10,15 @@ struct glyph {
 	const char *alpha;
 };
 
+struct sprite {
+	int side;
+	const char *rgba;
+};
+
+struct artwork_set {
+	struct sprite icons[2][2], original;
+};
+
 #include "assets.h"
 
 static uint32_t frame[MAX_HEIGHT][MAX_WIDTH];
@@ -138,18 +147,55 @@ void icon(enum icon id, int cx, int cy, uint32_t color)
 	paint(g, px(cx) - g->width / 2, px(cy) - g->height / 2, color);
 }
 
+/* Both sizes are native RGBA, even at the fractional 1024/800 scale. */
+void artwork(enum artwork id, int cx, int cy, enum art_size size)
+{
+	const struct sprite *image = size == ORIGINAL_ICON ? &sprites[id].original :
+		&sprites[id].icons[fb_width == MAX_WIDTH][size];
+	const unsigned char *src = (const unsigned char *)image->rgba;
+	int x = px(cx) - image->side / 2, y = px(cy) - image->side / 2;
+
+	for (int i = 0; i < image->side; i++) {
+		for (int j = 0; j < image->side; j++, src += 4) {
+			uint32_t *p, rgb;
+
+			if (!src[3] || (unsigned int)(x + j) >= (unsigned int)fb_width ||
+			    (unsigned int)(y + i) >= (unsigned int)fb_height)
+				continue;
+			p = &frame[y + i][x + j];
+			rgb = (src[0] << 16) | (src[1] << 8) | src[2];
+			*p = blend(*p, neutral(rgb), src[3]);
+		}
+	}
+}
+
 static const struct glyph *letter(enum face face, wchar_t ch)
 {
-	/* ASCII, the contiguous Russian alphabet, then the two letters Yo. */
 	const struct glyph *font = fonts[face][fb_width == MAX_WIDTH];
+	const wchar_t *extra;
 
 	if (ch >= 32 && ch <= 126)
 		return &font[ch - 32];
 	if (ch >= L'А' && ch <= L'я')
 		return &font[95 + ch - L'А'];
-	if (ch == L'Ё' || ch == L'ё')
-		return &font[159 + (ch == L'ё')];
+	extra = wcschr(extras, ch);
+	if (extra && ch)
+		return &font[159 + (extra - extras)];
 	return &font['?' - 32];
+}
+
+/* Place an entire row on a fixed grid in physical pixels. */
+void cell(int x, int cy, int column, wchar_t ch, uint32_t color, bool caret)
+{
+	const struct glyph *g = letter(MONO, ch);
+	int w = letter(MONO, L'0')->advance;
+
+	x = px(x) + column * w;
+	cy = px(cy);
+	if (caret)
+		fill(RECT(x, cy - px(9), w, px(18)), 0, 0x74f6be);
+	if (ch && ch != L' ')
+		paint(g, x, cy, caret ? INK : color);
 }
 
 static int measure(enum face face, const wchar_t *s)
@@ -197,12 +243,15 @@ void center(enum face face, struct rect r, uint32_t color, const wchar_t *label)
 /* Keep the caret in view when typing, but elide the end of long list entries. */
 void value(enum face face, int x, int cy, int width, uint32_t color, const char *s, bool editing)
 {
-	wchar_t buf[68], *start = buf;
+	wchar_t buf[516], *start = buf;
 	size_t n = mbstowcs(buf, s, ARRAY_SIZE(buf));
 	int end, w;
 
-	if (n >= ARRAY_SIZE(buf) - 3)
-		return;
+	if (n >= ARRAY_SIZE(buf) - 3) {
+		/* A directory may also contain a name which is not valid UTF-8. */
+		n = 1;
+		wcscpy(buf, L"?");
+	}
 	w = measure(face, buf);
 	if (editing) {
 		while (w > px(width - 4))

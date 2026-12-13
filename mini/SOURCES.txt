@@ -13,6 +13,10 @@ MiniLinux-Sources.tar.gz выполните sha256sum -c /путь/из/ZIP/SOUR
   порядок публикации. Если есть SECURE-BOOT.pem, это только открытый сертификат.
 * linux/ — снимок Git: ядро с оригинальными уведомлениями, конфигурация,
   программы, исходники графики, сборка, патчи и тесты Mini Linux.
+  Из каталога linux/ команда python3 mini/icons.py заново рисует значки
+  в mini/icons/ (необязательно, заменяет PNG). При обычной сборке
+  mini/assets.py читает эти PNG и растеризует DejaVu Sans, Sans Bold
+  и Sans Mono. Для замены значка сохраните его имя и формат RGBA 192×192.
 * linux/.cache/mini/ — проверенные исходные архивы BusyBox, GLFW, hostap,
   libnl-tiny и open-ath9k-htc-firmware 1.4.0 (включая части eCos).
   В firmware/ лежат неизменённые двоичные прошивки и их LICENCE.*.

@@ -139,7 +139,13 @@ if [[ ! -x $bb/busybox || $script -nt $bb/busybox || $bb/networking/wget.c -nt $
 		-e ASH_ECHO -e ASH_PRINTF -e ASH_TEST -e FEATURE_SH_EXTRA_QUIET \
 		-e FEATURE_EDITING -e FEATURE_EDITING_FANCY_PROMPT --set-val FEATURE_EDITING_MAX_LEN 512 \
 		--set-val FEATURE_EDITING_HISTORY 16 -e FEATURE_TAB_COMPLETION \
-		-e CAT -e LS -e RM -e MV -e PS -e UNAME -e DMESG -e FREE -e SLEEP \
+		-e UNICODE_SUPPORT --set-val LAST_SUPPORTED_WCHAR 1105 \
+		-e CAT -e LS -e FEATURE_LS_SORTFILES -e FEATURE_LS_WIDTH \
+		-e FEATURE_LS_FILETYPES -e FEATURE_LS_USERNAME \
+		-e RM -e MV -e CP -e LN -e TOUCH -e MKDIR -e RMDIR \
+		-e HEAD -e TAIL -e WC -e SEQ -e SORT -e ENV \
+		-e TTY -e CLEAR -e WHOAMI -e FALSE -e DATE -e SHA256SUM -e ASH_HELP \
+		-e PS -e UNAME -e DMESG -e FREE -e SLEEP \
 		-e IP -e FEATURE_IP_ADDRESS -e FEATURE_IP_LINK -e FEATURE_IP_ROUTE \
 		-e FEATURE_PIDFILE --set-str PID_FILE_PATH /run \
 		-e UDHCPC --set-val UDHCP_DEBUG 1 -e FEATURE_UDHCPC_SANITIZEOPT \
@@ -174,7 +180,7 @@ CFLAGS="${flags[*]}" make -s -C "$wpa" -j"$jobs" CC=musl-gcc PKG_CONFIG=true \
 	LDFLAGS="-static -s -Wl,--gc-sections -L$nl" QUIET=1 wpa_supplicant libwpa_client.a
 
 echo '3/4  GLFW'
-"${userspace[@]}" "$work/panel"
+"${userspace[@]}" "$work/panel" "$work/fileops"
 
 # Use only enabled Mozilla roots supplied by the distribution. Never import
 # the builder's local trust anchors, OpenSSL config or private key directory.
@@ -193,7 +199,13 @@ dir /bin 0755 0 0
 dir /etc 0755 0 0
 dir /home 0755 0 0
 dir /home/guest 0700 1000 1000
+dir /home/guest/Documents 0700 1000 1000
+dir /home/guest/Downloads 0700 1000 1000
+file /home/guest/Welcome.txt $root/mini/Welcome.txt 0600 1000 1000
 dir /usr 0755 0 0
+dir /usr/share 0755 0 0
+dir /usr/share/icons 0755 0 0
+dir /usr/share/icons/mini 0755 0 0
 dir /usr/lib 0755 0 0
 dir /usr/lib/ssl 0755 0 0
 dir /lib64 0755 0 0
@@ -216,6 +228,8 @@ file /etc/NOTICE.txt $root/mini/NOTICE.txt 0644 0 0
 file /etc/GPL-2.0 $root/LICENSES/preferred/GPL-2.0 0644 0 0
 file /etc/Linux-syscall-note $root/LICENSES/exceptions/Linux-syscall-note 0644 0 0
 file /etc/LGPL-2.1 $root/LICENSES/preferred/LGPL-2.1 0644 0 0
+file /etc/passwd $root/mini/passwd 0644 0 0
+file /etc/group $root/mini/group 0644 0 0
 file /etc/inittab $root/mini/inittab 0644 0 0
 file /etc/boot $root/mini/boot 0755 0 0
 file /etc/console $root/mini/console 0755 0 0
@@ -224,6 +238,7 @@ file /bin/openssl /usr/bin/openssl 0755 0 0
 file /lib64/ld-linux-x86-64.so.2 /lib64/ld-linux-x86-64.so.2 0755 0 0
 file /etc/dhcp $root/mini/dhcp 0755 0 0
 file /bin/panel $work/panel 0755 0 0
+file /bin/fileops $work/fileops 0755 0 0
 file /bin/wpa_supplicant $wpa/wpa_supplicant 0755 0 0
 EOF
 # Debian/Ubuntu OpenSSL 3 is a separate program, not linked into BusyBox.
@@ -231,6 +246,9 @@ EOF
 for lib in libc.so.6 libcrypto.so.3 libssl.so.3; do
 	path=/lib/x86_64-linux-gnu/$lib
 	echo "file $path $path 0755 0 0" >> "$list"
+done
+for icon in computer network appearance files terminal snake document; do
+	echo "file /usr/share/icons/mini/$icon.png $root/mini/icons/$icon.png 0644 0 0" >> "$list"
 done
 "$bb/busybox" --list | sed 's|^.*$|slink /bin/& busybox 0777 0 0|' >> "$list"
 

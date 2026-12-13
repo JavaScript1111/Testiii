@@ -23,7 +23,10 @@ countries. Указание авторства не передаёт прав н
 ----------
 
 * Собственные программы Mini Linux, конфигурация, скрипты и сборка —
-  GPL-2.0-only по их меткам SPDX. Это не лицензия на весь состав ISO.
+  GPL-2.0-only по их меткам SPDX. К этому же проекту относятся «Файлы»,
+  «Терминал», «Змейка», Welcome.txt и значки /usr/share/icons/mini/.
+  PNG созданы программно, их исходник — mini/icons.py (GPL-2.0-only).
+  Это не лицензия на весь состав ISO.
 * BusyBox — GPL-2.0-only. Изменения networking/wget.c от 12.12.2026
   (mini/wget-tls.diff): проверка IPv4 без порта, запрет понижения защиты
   HTTPS и передачи HTTPS через простой HTTP-прокси. Для setuidgid сохранено
@@ -40,7 +43,7 @@ countries. Указание авторства не передаёт прав н
 * GLFW — zlib, Marcus Geelnard и Camilla Löwy. Системная библиотека musl —
   MIT и уведомления отдельных файлов. Для частей среды исполнения GCC
   см. GCC Runtime Library Exception. Растровые символы получены из DejaVu
-  Sans и Sans Bold; сохранены уведомления Bitstream Vera и DejaVu.
+  Sans, Sans Bold и Sans Mono; сохранены уведомления Bitstream Vera и DejaVu.
 * wpa_supplicant и libwpa_client — BSD-3-Clause, Jouni Malinen и другие
   участники. Патч mini/wpa-notice.diff под той же лицензией добавляет
   только указание на библиотеку в выводе версии и справки.

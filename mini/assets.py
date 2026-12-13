@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Rasterize text at each display's native size, not by scaling the screen."""
 from math import cos, pi, sin
+from pathlib import Path
+
 from PIL import Image, ImageDraw, ImageFont
 
 
 WIDTHS = (800, 1024)
-CODES = [*range(32, 127), *range(0x410, 0x450), 0x401, 0x451]
+EXTRA = 'Ёё«»—–…°©®№←↑→↓·•×'
+CODES = [*range(32, 127), *range(0x410, 0x450), *map(ord, EXTRA)]
 
 
 # Tighten the coverage ramp, not the outlines. Preserve antialiasing on
@@ -14,18 +17,22 @@ def coverage(low, high):
     return bytes(min(255, max(0, round((a - low) * 255 / (high - low)))) for a in range(256))
 
 
-TEXT = coverage(32, 212)
-ART = coverage(12, 241)
+TEXT = coverage(36, 188)
+ART = coverage(22, 222)
+
+
+def literal(data):
+    return r'\x' + data.hex(' ').replace(' ', r'\x') if data else ''
 
 
 def mask(image, lut, dx=0, dy=0, advance=0):
     w, h = image.size
-    data = ''.join(f'\\x{a:02x}' for a in bytes(image).translate(lut))
+    data = literal(bytes(image).translate(lut))
     return f'{{{w},{h},{dx},{dy},{advance},"{data}"}}'
 
 
-def font(name, size, bold=False):
-    path = 'DejaVuSans-Bold.ttf' if bold else 'DejaVuSans.ttf'
+def font(name, size, variant=''):
+    path = f'DejaVuSans{variant}.ttf'
     print(f'[{name}] = {{')
     for width in WIDTHS:
         face = ImageFont.truetype(path, round(size * width / 800),
@@ -49,11 +56,15 @@ def icon(name, image, scale=1):
     print('},')
 
 
+print(f'static const wchar_t extras[] = L"{EXTRA}";')
 print('static const struct glyph fonts[][2][%d] = {' % len(CODES))
-font('SMALL', 17)
+font('DETAIL', 16)
+font('CAPTION', 17, '-Bold')
+font('MONO', 16.5, 'Mono')
+font('SMALL', 18)
 font('BODY', 20)
-font('BOLD', 20, True)
-font('TITLE', 31, True)
+font('BOLD', 20, '-Bold')
+font('TITLE', 32, '-Bold')
 print('};')
 
 # Draw at 4x for antialiased edges. Coordinates below are in quarter pixels.
@@ -131,36 +142,15 @@ image = Image.new('L', (68, 88))
 ImageDraw.Draw(image).polygon([(3, 2), (61, 55), (32, 55), (10, 81)], 255)
 icon('pointer', image)
 
-# The same artwork at desktop and menu sizes, rasterized from the original.
-image = Image.new('L', (224, 224))
-draw = ImageDraw.Draw(image)
-draw.rounded_rectangle((6, 20, 218, 163), radius=22, outline=255, width=14)
-draw.line((112, 161, 112, 198), 255, 14)
-draw.rounded_rectangle((58, 193, 166, 206), radius=6, fill=255)
-for x, y in [(61, 81), (92, 57), (123, 67)]:
-    draw.polygon([(x, 124), (x + 19, y), (x + 45, y), (x + 26, 124)], 255)
-icon('pc_big', image)
-icon('monitor', image, .5)
-
 image = Image.new('L', (224, 224))
 draw = ImageDraw.Draw(image)
 draw.ellipse((7, 7, 217, 217), outline=255, width=14)
 draw.ellipse((61, 8, 163, 216), outline=255, width=13)
 for y in (78, 146):
     draw.line((20, y, 204, y), 255, 13)
-icon('world_big', image)
-icon('world', image, .5)
 draw.line((12, 12, 212, 212), 0, 45)
 draw.line((9, 9, 215, 215), 255, 17)
 icon('disconnected', image, 4 / 7)
-
-image = Image.new('L', (224, 224))
-draw = ImageDraw.Draw(image)
-draw.rounded_rectangle((7, 21, 217, 203), radius=26, outline=255, width=14)
-draw.ellipse((49, 59, 87, 97), fill=255)
-draw.line([(15, 167), (65, 128), (94, 149), (151, 86), (209, 148)], 255, 14, joint='curve')
-icon('palette_big', image)
-icon('palette', image, .5)
 
 image = Image.new('L', (88, 88))
 draw = ImageDraw.Draw(image)
@@ -171,6 +161,28 @@ icon('close', image)
 image = Image.new('L', (88, 88))
 ImageDraw.Draw(image).line((12, 46, 76, 46), 255, 9)
 icon('minimize', image)
+
+# File clipboard tools.
+image = Image.new('L', (96, 96))
+draw = ImageDraw.Draw(image)
+draw.rounded_rectangle((10, 9, 65, 65), radius=9, outline=255, width=8)
+draw.rounded_rectangle((31, 30, 86, 87), radius=9, fill=0, outline=255, width=8)
+icon('duplicate', image)
+
+image = Image.new('L', (96, 96))
+draw = ImageDraw.Draw(image)
+for x, other in [(25, 71), (71, 25)]:
+    draw.ellipse((x-15, 56, x+15, 86), outline=255, width=8)
+    draw.line((x+5 if x == 25 else x-5, 59, other, 8), 255, 9)
+icon('cut', image)
+
+image = Image.new('L', (96, 96))
+draw = ImageDraw.Draw(image)
+draw.rounded_rectangle((14, 16, 82, 89), radius=11, outline=255, width=8)
+draw.rounded_rectangle((28, 5, 68, 33), radius=8, fill=0, outline=255, width=8)
+for y in (48, 65):
+    draw.line((33, y, 63, y), 255, 7)
+icon('paste', image)
 
 # Tilted meridians, parallels and a satellite orbit.
 image = Image.new('L', (1120, 800))
@@ -193,4 +205,24 @@ for x, y in [(126, 225), (948, 606), (998, 132), (288, 706)]:
     draw.polygon([(x + (24 if i % 2 == 0 else 6) * cos(i*pi/4),
                    y + (24 if i % 2 == 0 else 6) * sin(i*pi/4)) for i in range(8)], 212)
 icon('globe', image, .7)
+print('};')
+
+# Decode transparent PNGs only at build time. Pillow resamples RGBA in
+# premultiplied form, so transparent edges do not get a dark fringe.
+print('static const struct artwork_set sprites[] = {')
+for name in ('computer', 'network', 'appearance', 'files', 'terminal', 'snake', 'document'):
+    with Image.open(Path(__file__).parent / 'icons' / (name + '.png')) as source:
+        if source.mode != 'RGBA' or source.size != (192, 192):
+            raise ValueError(f'Expected a 192x192 RGBA icon: {name}')
+        print(f'[ART_{name.upper()}] = {{ .icons = {{')
+        for width in WIDTHS:
+            print('{')
+            for logical in (34, 72):
+                side = round(logical * width / 800)
+                image = source.resize((side, side), Image.Resampling.LANCZOS)
+                data = literal(image.tobytes())
+                print(f'{{{side},"{data}"}},')
+            print('},')
+        # One full-resolution preview, shared by both native modes in Files.
+        print('}, .original = {%d,"%s"}},' % (source.width, literal(source.tobytes())))
 print('};')
