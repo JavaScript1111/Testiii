@@ -14,7 +14,8 @@ from socket import AF_UNIX, socket
 from subprocess import DEVNULL, PIPE, STDOUT, Popen, run
 from tempfile import TemporaryDirectory
 from threading import Thread
-from time import monotonic, sleep
+from time import monotonic, sleep, time
+from traceback import extract_tb
 
 from PIL import Image
 
@@ -107,10 +108,15 @@ def check_tls(vm):
                  '-nodes', '-x509', '-days', '1', '-subj', '/CN=Mini test only',
                  '-addext', 'subjectAltName=IP:' + address, '-keyout', keyfile, '-out', cert],
                 check=True, stderr=DEVNULL)
+            issued = int(time())
             with gateway(cert.read_bytes()) as host:
                 output = console(vm, b'wget -T 5 -qO cert.pem http://' + host + b'/; echo rc=$?')
                 if b'\nrc=0\n' not in output:
                     raise RuntimeError('Could not transfer the temporary test certificate')
+            # OpenSSL sets notBefore on the host. The emulated RTC can lag by
+            # a few seconds. Even negative tests must use a time-valid cert.
+            # Bound the wait with the normal serial console timeout.
+            console(vm, f'until [ "$(date +%s)" -ge {issued} ]; do sleep 1; done'.encode())
             with gateway(b'verified peer\n', (cert, keyfile)) as host:
                 get = b'wget -T 5 -qO - https://' + host + b'/'
                 trusted = b'SSL_CERT_FILE=$HOME/cert.pem ' + get
@@ -663,7 +669,19 @@ if __name__ == '__main__':
     if (args.usb or args.uefi) and not args.package:
         parser.error('--usb, --uefi and --secure-boot require --package')
     with TemporaryDirectory() as directory:
-        smoke(directory, args)
+        try:
+            smoke(directory, args)
+        except Exception as exc:
+            if os.environ.get('GITHUB_ACTIONS') == 'true':
+                # Several boots share one check. Annotate the failing path,
+                # never interpolate raw guest output into workflow commands.
+                case = ', '.join(k for k, v in vars(args).items() if v) or 'Ethernet'
+                tb = extract_tb(exc.__traceback__)
+                frames = [f for f in tb if f.filename == tb[0].filename]
+                trace = ' -> '.join(f'{f.name}:{f.lineno}' for f in frames)
+                print(f'::error file={__file__},line={frames[-1].lineno}::'
+                      f'QEMU ({case}): {type(exc).__name__} in {trace}')
+            raise
     if args.offline:
         mode = 'No NIC, Start menu, window controls, themes'
     else:
