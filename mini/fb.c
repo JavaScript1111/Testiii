@@ -110,15 +110,14 @@ static struct pointer_state devices[8];
 /* The main loop drains service notifications and PTY output, including
  * while a window is minimized. No periodic polling for a shell prompt.
  */
-enum { NET_FD = ARRAY_SIZE(devices), TERM_FD, FILES_FD, FD_COUNT };
+enum { NET_FD = ARRAY_SIZE(devices), APP_FD, FD_COUNT = APP_FD + WATCH_COUNT };
 static struct pollfd inputs[FD_COUNT] = {
 	[0 ... FD_COUNT - 1] = { .fd = -1, .events = POLLIN },
 };
 
-void fb_watch(int terminal, int files)
+void fb_watch(enum watch source, int fd)
 {
-	inputs[TERM_FD].fd = terminal;
-	inputs[FILES_FD].fd = files;
+	inputs[APP_FD + source].fd = fd;
 }
 
 static int position(const struct input_absinfo *axis, int value, int size)

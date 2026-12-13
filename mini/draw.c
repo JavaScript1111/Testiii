@@ -193,9 +193,9 @@ void cell(int x, int cy, int column, wchar_t ch, uint32_t color, bool caret)
 	x = px(x) + column * w;
 	cy = px(cy);
 	if (caret)
-		fill(RECT(x, cy - px(9), w, px(18)), 0, 0x74f6be);
+		fill(RECT(x, cy - px(9), w, px(18)), 0, WHITE);
 	if (ch && ch != L' ')
-		paint(g, x, cy, caret ? INK : color);
+		paint(g, x, cy, caret ? BLACK : color);
 }
 
 static int measure(enum face face, const wchar_t *s)
@@ -284,7 +284,7 @@ void cursor(int x, int y)
 {
 	const struct glyph *g = &icons[POINTER][fb_width == MAX_WIDTH];
 	uint32_t saved[32][32];
-	int w = g->width + 1, h = g->height + 1;
+	int w = g->width, h = g->height;
 
 	if (x < 0 || y < 0 || x >= fb_width || y >= fb_height ||
 	    w > (int)ARRAY_SIZE(saved[0]) || h > (int)ARRAY_SIZE(saved))
@@ -301,8 +301,8 @@ void cursor(int x, int y)
 	repaint_pointer = false;
 	for (int i = 0; i < h; i++)
 		memcpy(saved[i], &frame[y + i][x], w * sizeof(uint32_t));
-	paint(g, x + 1, y + 1, WHITE);
-	paint(g, x, y, 0x0a0a0a);
+	paint(g, x, y, BLACK);
+	paint(&icons[POINTER_FILL][fb_width == MAX_WIDTH], x, y, WHITE);
 	fb_present(frame, x, y, w, h);
 	for (int i = 0; i < h; i++)
 		memcpy(&frame[y + i][x], saved[i], w * sizeof(uint32_t));

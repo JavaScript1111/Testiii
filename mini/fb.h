@@ -16,8 +16,10 @@
 
 extern int fb_width, fb_height;
 
+enum watch { WATCH_PTY, WATCH_SHELL, WATCH_REQUEST, WATCH_AUTH, WATCH_FILES, WATCH_COUNT };
+
 bool fb_attach(GLFWwindow *window, int wake_fd);
-void fb_watch(int terminal, int files);
+void fb_watch(enum watch source, int fd);
 void fb_present(const uint32_t frame[][MAX_WIDTH], int x, int y, int w, int h);
 
 #endif

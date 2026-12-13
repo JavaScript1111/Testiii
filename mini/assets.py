@@ -138,9 +138,24 @@ draw.line((13, 13, 99, 99), 0, 20)
 draw.line((13, 13, 99, 99), 255, 9)
 icon('hide', image)
 
-image = Image.new('L', (68, 88))
-ImageDraw.Draw(image).polygon([(3, 2), (61, 55), (32, 55), (10, 81)], 255)
+# Two masks with a shared tip/hotspot: white arrow and a continuous black
+# outline, including the notch and tail. Neither uses a shifted shadow.
+image = Image.new('L', (80, 100))
+ImageDraw.Draw(image).polygon([(0, 0), (76, 62), (45, 62), (57, 89),
+                               (36, 99), (24, 70), (0, 92)], 255)
 icon('pointer', image)
+image = Image.new('L', image.size)
+ImageDraw.Draw(image).polygon([(6, 12), (59, 56), (36, 56), (49, 86),
+                               (39, 91), (26, 60), (6, 78)], 255)
+icon('pointer_fill', image)
+
+image = Image.new('L', (96, 96))
+draw = ImageDraw.Draw(image)
+draw.rounded_rectangle((26, 6, 70, 71), radius=21, outline=255, width=9)
+draw.rounded_rectangle((11, 41, 85, 91), radius=10, fill=255)
+draw.ellipse((41, 54, 55, 68), fill=0)
+draw.rectangle((45, 60, 51, 78), fill=0)
+icon('lock', image)
 
 image = Image.new('L', (224, 224))
 draw = ImageDraw.Draw(image)

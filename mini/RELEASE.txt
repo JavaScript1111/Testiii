@@ -29,6 +29,8 @@ SOURCES.sha256 из ZIP. Внутри комплекта см. README.txt и deb
    программирования, иконки и растеризованные DejaVu. Проверьте mini/icons/,
    mini/icons.py и mini/assets.py вместе с отрисовкой интерфейса и игры
    в mini/draw.c, desktop.c, panel.c, files.c, terminal.c и snake.c.
+   Проверьте также переводы в mini/messages.def, обе памятки Welcome
+   и переключение прав в mini/auth.c, mini/session.c и mini/su.
    Сохраните исходные уведомления. Удостоверять право на вклад может человек,
    не автоматическая сборка. Не заявляйте исключительных прав на чужое ПО.
 3. Прошивки. Для Realtek RTL8188EU и Ralink/MediaTek MT7601U оставьте двоичные

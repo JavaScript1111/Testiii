@@ -1,0 +1,25 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Request a trusted local dialog. This script has no special privileges,
+# never reads a password and does not execute a caller-supplied command.
+set -eu
+case "$*" in
+	''|root|-|'- root') ;;
+	*)
+		case "${LANG:-}" in
+			ru*) echo 'Использование: su [-] [root]' >&2 ;;
+			*) echo 'Usage: su [-] [root]' >&2 ;;
+		esac
+		exit 2 ;;
+esac
+if [ "$(id -u)" = 0 ]; then
+	case "${LANG:-}" in
+		ru*) echo 'Уже root. Для выхода введите exit.' ;;
+		*) echo 'Already root. Type exit to return to guest.' ;;
+	esac
+	exit 0
+fi
+case "$(tty)" in
+	/dev/pts/*) printf s >&3 ;;
+	*) echo 'Root access is only available in the graphical terminal (F2, F6).' >&2; exit 1 ;;
+esac

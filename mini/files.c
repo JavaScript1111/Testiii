@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Desktop browser. All directory operations go to a separate guest process. */
+/* Desktop browser. All directory operations go to a separate per-session process. */
 #include "apps.h"
 #include "fileops.h"
-#include "guest.h"
+#include "session.h"
+#include "desktop.h"
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
@@ -10,22 +11,23 @@
 #include <sys/socket.h>
 
 #define HOME "/home/guest"
+#define ADMIN "/root"
 #define ICONS "/usr/share/icons/mini"
 #define ROWS 6
 #define LINES 14
 #define HIGHLIGHT 0xe3efff
 
 static const struct {
-	const wchar_t *label;
-	const char *path;
+	enum message label;
+	const char *path[2];
 	enum artwork image;
 } places[] = {
-	{ L"Домой", HOME, ART_FILES },
-	{ L"Документы", HOME "/Documents", ART_DOCUMENT },
-	{ L"Загрузки", HOME "/Downloads", ART_FILES },
-	{ L"Иконки", ICONS, ART_APPEARANCE },
-	{ L"Система", "/etc", ART_DOCUMENT },
-	{ L"Корень", "/", ART_COMPUTER },
+	{ UI_HOME, { HOME, ADMIN }, ART_FILES },
+	{ UI_DOCUMENTS, { HOME "/Documents", ADMIN "/Documents" }, ART_DOCUMENT },
+	{ UI_DOWNLOADS, { HOME "/Downloads", ADMIN "/Downloads" }, ART_FILES },
+	{ UI_ICONS, { ICONS }, ART_APPEARANCE },
+	{ UI_SYSTEM, { "/etc" }, ART_DOCUMENT },
+	{ UI_ROOT_DIR, { "/" }, ART_COMPUTER },
 };
 static const char *const pictures[] = {
 	[ART_COMPUTER] = "computer.png", [ART_NETWORK] = "network.png",
@@ -35,14 +37,14 @@ static const char *const pictures[] = {
 };
 static const struct {
 	struct rect r;
-	const wchar_t *label;
+	enum message label;
 	int key;
 } actions[] = {
-	{ { 16, 358, 109, 38 }, L"+ Папка", GLFW_KEY_N },
-	{ { 132, 358, 100, 38 }, L"+ Файл", GLFW_KEY_INSERT },
-	{ { 239, 358, 164, 38 }, L"Переименовать", GLFW_KEY_F4 },
-	{ { 410, 358, 105, 38 }, L"Удалить", GLFW_KEY_DELETE },
-	{ { 522, 358, 118, 38 }, L"Открыть", GLFW_KEY_ENTER },
+	{ { 16, 358, 109, 38 }, UI_ADD_FOLDER, GLFW_KEY_N },
+	{ { 132, 358, 100, 38 }, UI_ADD_FILE, GLFW_KEY_INSERT },
+	{ { 239, 358, 164, 38 }, UI_RENAME, GLFW_KEY_F4 },
+	{ { 410, 358, 105, 38 }, UI_DELETE, GLFW_KEY_DELETE },
+	{ { 522, 358, 118, 38 }, UI_OPEN_FILE, GLFW_KEY_ENTER },
 };
 static const struct {
 	struct rect r;
@@ -56,7 +58,7 @@ static const struct {
 static const struct rect up = { 14, 10, 44, 42 }, reload = { 598, 10, 44, 42 };
 static const struct rect cancel = { 132, 260, 160, 46 }, confirm = { 343, 260, 181, 46 };
 
-static struct guest helper = { .fd = -1 };
+static struct session helper = SESSION_INIT;
 static struct file_request request;
 static struct {
 	enum file_action action;
@@ -72,22 +74,29 @@ static wchar_t lines[256][60];
 static int count, offset, picture;
 static bool clipped;
 
+static const char *place_path(size_t i)
+{
+	if (desktop_root() && places[i].path[1])
+		return places[i].path[1];
+	return places[i].path[0];
+}
+
 static const wchar_t *message(int err)
 {
 	switch (err) {
 	case EPERM:
-	case EACCES: return L"Недостаточно прав.";
-	case EEXIST: return L"Это имя уже занято.";
-	case ENOTEMPTY: return L"Сначала освободите папку.";
-	case ENOENT: return L"Объект не найден. Обновите список.";
-	case ENAMETOOLONG: return L"Слишком длинное имя или путь.";
-	case EFBIG: return L"Копирование: не более 8 МиБ.";
-	case ENOSPC: return L"Недостаточно места.";
-	case ENOEXEC: return L"Не текстовый файл.";
+	case EACCES: return tr(UI_DENIED);
+	case EEXIST: return tr(UI_EXISTS);
+	case ENOTEMPTY: return tr(UI_NOT_EMPTY);
+	case ENOENT: return tr(UI_NOT_FOUND);
+	case ENAMETOOLONG: return tr(UI_TOO_LONG);
+	case EFBIG: return tr(UI_TOO_BIG);
+	case ENOSPC: return tr(UI_NO_SPACE);
+	case ENOEXEC: return tr(UI_NOT_TEXT);
 	case EXDEV:
-	case ELOOP: return L"Служебные тома и ссылки недоступны.";
-	case EINVAL: return L"Проверьте имя файла или папки.";
-	default: return L"Не удалось выполнить операцию.";
+	case ELOOP: return tr(UI_NO_LINKS);
+	case EINVAL: return tr(UI_INVALID_NAME);
+	default: return tr(UI_FAILED);
 	}
 }
 
@@ -124,14 +133,14 @@ static void select_item(int index)
 static void send_request(void)
 {
 	error = NULL;
-	if (helper.fd < 0 && !guest_start(&helper, NULL)) {
-		error = L"Ошибка запуска «Файлов».";
+	if (helper.fd < 0 && !session_start(&helper, NULL, desktop_root())) {
+		error = tr(UI_FILES_FAILED);
 		return;
 	}
 	pending = send(helper.fd, &request, sizeof(request), MSG_NOSIGNAL) == sizeof(request);
 	if (!pending) {
-		guest_stop(&helper);
-		error = L"Нет ответа. Нажмите F5.";
+		session_stop(&helper);
+		error = tr(UI_NO_REPLY);
 	}
 }
 
@@ -163,18 +172,22 @@ static void parent_dir(void)
 void files_open(void)
 {
 	if (!path[0])
-		memcpy(path, HOME, sizeof(HOME));
+		snprintf(path, sizeof(path), "%s", place_path(0));
 	if (view == LIST && !pending)
 		navigate(path, current() ? current()->name : NULL);
 }
 
 void files_close(void)
 {
-	guest_stop(&helper);
+	session_stop(&helper);
 	pending = false;
 	view = LIST;
-	first = selected = 0;
-	path[0] = 0;
+	first = selected = count = offset = 0;
+	picture = -1;
+	clipped = replace = false;
+	error = NULL;
+	explicit_bzero(path, sizeof(path));
+	explicit_bzero(&request, sizeof(request));
 	explicit_bzero(&clipboard, sizeof(clipboard));
 	explicit_bzero(&folder, sizeof(folder));
 	explicit_bzero(lines, sizeof(lines));
@@ -236,13 +249,13 @@ bool files_read(void)
 		return false;
 	/* Reap a dead idle worker; start a new one on the next action. */
 	if (!pending) {
-		guest_stop(&helper);
+		session_stop(&helper);
 		return false;
 	}
 	pending = false;
 	if (n != sizeof(reply) || reply.count < 0 || reply.count > MAX_ENTRIES) {
-		guest_stop(&helper);
-		error = L"Нет ответа. Нажмите F5.";
+		session_stop(&helper);
+		error = tr(UI_NO_REPLY);
 	} else if (reply.error) {
 		error = message(reply.error);
 	} else if (request.action == PREVIEW) {
@@ -322,7 +335,7 @@ static bool editing(void)
 static void remember(const struct entry *item, int key)
 {
 	if (key == GLFW_KEY_C && item->type != REGULAR) {
-		error = L"Можно копировать только файлы.";
+		error = tr(UI_COPY_FILE_ONLY);
 		return;
 	}
 	error = NULL;
@@ -340,7 +353,7 @@ void files_char(wchar_t ch)
 	if (pending || !editing() || ch < 32)
 		return;
 	if (ch == '/') {
-		error = L"Символ / недопустим в имени.";
+		error = tr(UI_SLASH);
 		return;
 	}
 	n = wcrtomb(bytes, ch, &state);
@@ -385,7 +398,7 @@ bool files_key(int key)
 	} else if (view != LIST && view != PREVIEW) {
 		if (key == GLFW_KEY_ENTER) {
 			if (editing() && !request.name[0])
-				error = L"Введите имя.";
+				error = tr(UI_NEED_NAME);
 			else
 				send_request();
 		} else if (editing() && key == GLFW_KEY_BACKSPACE) {
@@ -457,7 +470,7 @@ void files_click(int x, int y)
 		}
 		for (size_t i = 0; i < ARRAY_SIZE(places); i++) {
 			if (contains(place(i), x, y)) {
-				navigate(places[i].path, NULL);
+				navigate(place_path(i), NULL);
 				return;
 			}
 		}
@@ -506,7 +519,7 @@ static void draw_item(struct rect area, int i)
 	artwork(art, r.x + 21, cy, SMALL_ICON);
 	value(SMALL, r.x + 45, cy, 278, INK, item->name, false);
 	if (item->type == REGULAR) {
-		static const wchar_t *const units[] = { L"Б", L"КиБ", L"МиБ", L"ГиБ" };
+		static const enum message units[] = { UI_BYTE, UI_KIB, UI_MIB, UI_GIB };
 		long long size = item->bytes;
 		size_t unit = 0;
 
@@ -514,10 +527,10 @@ static void draw_item(struct rect area, int i)
 			size /= 1024;
 			unit++;
 		}
-		text(DETAIL, r.x + 332, cy, GRAY, L"%lld %ls", size, units[unit]);
+		text(DETAIL, r.x + 332, cy, GRAY, L"%lld %ls", size, tr(units[unit]));
 	} else {
 		text(DETAIL, r.x + 332, cy, GRAY,
-		     item->type == FOLDER ? L"Папка" : L"Ссылка");
+		     item->type == FOLDER ? tr(UI_FOLDER) : tr(UI_LINK));
 	}
 	icon(FORWARD, r.x + 436, cy, BLUE);
 }
@@ -539,19 +552,19 @@ static void draw_list(struct rect area)
 	box(at(area, RECT(14, 65, 158, 258)), 9, PAPER);
 	for (size_t i = 0; i < ARRAY_SIZE(places); i++) {
 		struct rect r = at(area, place(i));
-		bool here = !strcmp(places[i].path, path);
+		bool here = !strcmp(place_path(i), path);
 
 		if (here)
 			box(r, 8, HIGHLIGHT);
 		artwork(places[i].image, r.x + 21, r.y + 20, SMALL_ICON);
-		text(DETAIL, r.x + 44, r.y + 20, here ? BLUE : INK, L"%ls", places[i].label);
+		text(DETAIL, r.x + 44, r.y + 20, here ? BLUE : INK, L"%ls", tr(places[i].label));
 	}
-	text(DETAIL, x + 227, y + 72, GRAY, L"Имя");
-	text(DETAIL, x + 514, y + 72, GRAY, L"Размер");
+	text(DETAIL, x + 227, y + 72, GRAY, tr(UI_NAME));
+	text(DETAIL, x + 514, y + 72, GRAY, tr(UI_SIZE));
 	for (int i = 0; i < ROWS && first + i < folder.count; i++)
 		draw_item(area, i);
 	if (!folder.count)
-		center(BODY, at(area, RECT(182, 140, 450, 100)), GRAY, L"Папка пуста");
+		center(BODY, at(area, RECT(182, 140, 450, 100)), GRAY, tr(UI_EMPTY));
 	if (folder.count > ROWS) {
 		int top = 87 + first * 234 / folder.count;
 
@@ -561,15 +574,12 @@ static void draw_list(struct rect area)
 		text(DETAIL, x + 16, y + 339, RED, L"%ls", error);
 	else if (clipboard.action != LIST) {
 		text(DETAIL, x + 16, y + 339, BLUE, L"%ls · Ctrl+V",
-		     clipboard.action == COPY ? L"Копия" : L"Перенос");
+		     clipboard.action == COPY ? tr(UI_COPY) : tr(UI_MOVE));
 		value(DETAIL, x + 177, y + 339, 450, GRAY, clipboard.name, false);
 	} else if (folder.truncated)
-		text(DETAIL, x + 16, y + 339, GRAY,
-		     L"Показаны первые %d объектов", folder.count);
+		text(DETAIL, x + 16, y + 339, GRAY, tr(UI_FIRST_ITEMS), folder.count);
 	else
-		text(DETAIL, x + 16, y + 339, GRAY,
-		     L"Объектов: %d     Enter: открыть     F5: обновить",
-		     folder.count);
+		text(DETAIL, x + 16, y + 339, GRAY, tr(UI_ITEM_COUNT), folder.count);
 	for (size_t i = 0; i < ARRAY_SIZE(actions); i++) {
 		struct rect r = at(area, actions[i].r);
 		bool active = i < 2 || folder.count;
@@ -577,7 +587,7 @@ static void draw_list(struct rect area)
 		uint32_t fg = actions[i].key == GLFW_KEY_DELETE ? RED : INK;
 
 		box(r, 9, primary ? BLUE : PAPER);
-		center(DETAIL, r, primary ? WHITE : active ? fg : 0x767676, actions[i].label);
+		center(DETAIL, r, primary ? WHITE : active ? fg : 0x767676, tr(actions[i].label));
 	}
 }
 
@@ -593,30 +603,30 @@ static void draw_preview(struct rect area)
 		for (int j = 0; j < LINES && j + offset < count; j++)
 			for (size_t i = 0; i < ARRAY_SIZE(lines[0]); i++)
 				cell(x + 24, y + 81 + 20 * j, i, lines[offset + j][i], INK, false);
-		text(DETAIL, x + 180, y + 382, GRAY, L"Строка %d / %d    %ls",
-		     offset + 1, count, clipped ? L"Только начало" : L"PgUp / PgDn");
+		text(DETAIL, x + 180, y + 382, GRAY, tr(UI_LINE),
+		     offset + 1, count, clipped ? tr(UI_TRUNCATED) : L"PgUp / PgDn");
 	}
-	text(DETAIL, x + 16, y + 382, BLUE, L"Esc: к папке");
+	text(DETAIL, x + 16, y + 382, BLUE, tr(UI_TO_FOLDER));
 }
 
 static void draw_dialog(struct rect area, bool russian)
 {
-	static const wchar_t *const titles[] = {
-		[NEW_DIR] = L"Новая папка", [NEW_FILE] = L"Новый файл",
-		[RENAME] = L"Переименовать", [UNLINK] = L"Удалить файл?",
-		[COPY] = L"Создать копию", [MOVE] = L"Переместить",
-		[REMOVE_DIR] = L"Удалить пустую папку?"
+	static const enum message titles[] = {
+		[NEW_DIR] = UI_NEW_FOLDER, [NEW_FILE] = UI_NEW_FILE,
+		[RENAME] = UI_RENAME, [UNLINK] = UI_DELETE_FILE,
+		[COPY] = UI_CREATE_COPY, [MOVE] = UI_MOVE_ITEM,
+		[REMOVE_DIR] = UI_DELETE_FOLDER
 	};
-	const wchar_t *label = view == RENAME ? L"Сохранить" : L"Создать";
+	const wchar_t *label = view == RENAME ? tr(UI_SAVE) : tr(UI_CREATE);
 	struct rect button = at(area, confirm);
 	int x = area.x, y = area.y;
 
 	if (view == COPY || view == MOVE)
-		label = L"Вставить";
+		label = tr(UI_PASTE);
 	box(at(area, RECT(56, 82, 544, 264)), 15, PAPER);
-	text(BOLD, x + 82, y + 121, INK, L"%ls", titles[view]);
+	text(BOLD, x + 82, y + 121, INK, L"%ls", tr(titles[view]));
 	if (editing()) {
-		text(DETAIL, x + 494, y + 121, GRAY, russian ? L"РУ  F8" : L"EN  F8");
+		text(DETAIL, x + 494, y + 121, GRAY, russian ? tr(UI_RU_KEYS) : L"EN  F8");
 		border(at(area, RECT(82, 151, 492, 53)), 9, 2, BLUE, WHITE);
 		value(BODY, x + 95, y + 177, 460, replace ? BLUE : INK, request.name, true);
 	} else {
@@ -625,14 +635,13 @@ static void draw_dialog(struct rect area, bool russian)
 	if (error)
 		text(DETAIL, x + 82, y + 229, RED, L"%ls", error);
 	else if (!editing())
-		text(DETAIL, x + 82, y + 229, RED, L"Без возможности отмены.");
+		text(DETAIL, x + 82, y + 229, RED, tr(UI_NO_UNDO));
 	else if (replace)
-		text(DETAIL, x + 82, y + 229, GRAY,
-		     L"Начните ввод, чтобы заменить имя.");
+		text(DETAIL, x + 82, y + 229, GRAY, tr(UI_REPLACE_HINT));
 	box(at(area, cancel), 9, WHITE);
-	center(SMALL, at(area, cancel), INK, L"Отмена");
+	center(SMALL, at(area, cancel), INK, tr(UI_CANCEL));
 	box(button, 9, editing() ? BLUE : RED);
-	center(SMALL, button, WHITE, editing() ? label : L"Удалить");
+	center(SMALL, button, WHITE, editing() ? label : tr(UI_DELETE));
 }
 
 void files_draw(struct rect area, bool russian)

@@ -201,7 +201,6 @@ dir /home 0755 0 0
 dir /home/guest 0700 1000 1000
 dir /home/guest/Documents 0700 1000 1000
 dir /home/guest/Downloads 0700 1000 1000
-file /home/guest/Welcome.txt $root/mini/Welcome.txt 0600 1000 1000
 dir /usr 0755 0 0
 dir /usr/share 0755 0 0
 dir /usr/share/icons 0755 0 0
@@ -218,9 +217,14 @@ dir /dev 0755 0 0
 dir /proc 0755 0 0
 dir /sys 0755 0 0
 dir /run 0755 0 0
+dir /run/start 0700 0 0
+file /run/start/en.txt $root/mini/Welcome.txt 0600 1000 1000
+file /run/start/ru.txt $root/mini/Welcome.ru.txt 0600 1000 1000
 dir /run/wpa 0700 0 0
 dir /tmp 1777 0 0
 dir /root 0700 0 0
+dir /root/Documents 0700 0 0
+dir /root/Downloads 0700 0 0
 nod /dev/console 0600 0 0 c 5 1
 file /bin/busybox $bb/busybox 0755 0 0
 slink /init /bin/busybox 0777 0 0
@@ -233,6 +237,7 @@ file /etc/group $root/mini/group 0644 0 0
 file /etc/inittab $root/mini/inittab 0644 0 0
 file /etc/boot $root/mini/boot 0755 0 0
 file /etc/console $root/mini/console 0755 0 0
+file /bin/su $root/mini/su 0755 0 0
 file /usr/lib/ssl/cert.pem $work/cert.pem 0644 0 0
 file /bin/openssl /usr/bin/openssl 0755 0 0
 file /lib64/ld-linux-x86-64.so.2 /lib64/ld-linux-x86-64.so.2 0755 0 0

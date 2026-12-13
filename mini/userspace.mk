@@ -8,7 +8,7 @@ endif
 
 rules := $(lastword $(MAKEFILE_LIST)) build.sh
 obj := $(WORK)/obj
-ui := panel desktop draw fb network wifi guest terminal snake files
+ui := panel language desktop draw fb network wifi session auth terminal snake files
 backend := context init input monitor platform vulkan window egl_context osmesa_context \
 	null_init null_monitor null_window null_joystick posix_module posix_thread posix_time
 panel_objs := $(ui:%=$(obj)/%.o) $(backend:%=$(obj)/glfw-%.o)

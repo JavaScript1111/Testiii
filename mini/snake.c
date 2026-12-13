@@ -214,13 +214,13 @@ static void board(int x, int y)
 
 void snake_draw(struct rect area)
 {
-	static const wchar_t *const labels[] = {
-		L"Новая игра", L"В игре", L"Пауза",
-		L"Конец игры", L"Победа!"
+	static const enum message labels[] = {
+		UI_NEW_GAME, UI_PLAYING, UI_PAUSED,
+		UI_LOST, UI_WON
 	};
-	static const wchar_t *const actions[] = {
-		L"Играть", L"Пауза", L"Продолжить",
-		L"Ещё раз", L"Ещё раз"
+	static const enum message actions[] = {
+		UI_PLAY, UI_PAUSE, UI_RESUME,
+		UI_RETRY, UI_RETRY
 	};
 	static const wchar_t *const keys[] = { L"↑", L"→", L"↓", L"←" };
 	int x = area.x, y = area.y;
@@ -230,12 +230,12 @@ void snake_draw(struct rect area)
 	/* Reset the text and antialiased corners even on a partial redraw. */
 	box(RECT(x + 10, y + 8, GAME_W - 16, GAME_H - 18), 0, WHITE);
 	board(x + 18, y + 18);
-	center(CAPTION, RECT(r.x, y + 12, r.w, 28), GRAY, L"Счёт");
+	center(CAPTION, RECT(r.x, y + 12, r.w, 28), GRAY, tr(UI_SCORE));
 	swprintf(number, ARRAY_SIZE(number), L"%d", score());
 	center(TITLE, RECT(r.x, y + 42, r.w, 42), INK, number);
-	swprintf(number, ARRAY_SIZE(number), L"Рекорд: %d", best);
+	swprintf(number, ARRAY_SIZE(number), tr(UI_BEST), best);
 	center(DETAIL, RECT(r.x, y + 85, r.w, 28), GRAY, number);
-	center(CAPTION, RECT(r.x, y + 118, r.w, 30), state == LOST ? RED : BLUE, labels[state]);
+	center(CAPTION, RECT(r.x, y + 118, r.w, 30), state == LOST ? RED : BLUE, tr(labels[state]));
 	for (size_t i = 0; i < ARRAY_SIZE(arrows); i++) {
 		struct rect a = arrows[i];
 
@@ -245,6 +245,6 @@ void snake_draw(struct rect area)
 		center(BOLD, a, INK, keys[i]);
 	}
 	box(r, 10, state == LOST ? RED : BLUE);
-	center(CAPTION, r, WHITE, actions[state]);
-	center(DETAIL, RECT(r.x, y + 319, r.w, 28), GRAY, L"Пробел / Enter");
+	center(CAPTION, r, WHITE, tr(actions[state]));
+	center(DETAIL, RECT(r.x, y + 319, r.w, 28), GRAY, tr(UI_SPACE));
 }

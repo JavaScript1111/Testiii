@@ -1,16 +1,20 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
-# Both launchers run this after setuidgid drops supplementary groups and UID.
+# Both launchers have already selected an identity using setuidgid.
 set -eu
 umask 077
 export HOME=/home/guest USER=guest LOGNAME=guest PS1='guest$ '
-cd "$HOME"
-# Keep the serial prompt plain. Only the graphical terminal interprets SGR.
 case "$(tty)" in
 	/dev/pts/*)
-		export TERM=vt100 LANG=C.UTF-8
-		printf '\033[96mMini Linux\033[0m   /   BusyBox ash   /   %s\n\n' "$(uname -r)"
-		PS1='\[\033[92m\]guest\[\033[0m\]:\[\033[96m\]\w\[\033[0m\]$ '
+		export TERM=vt100 LANG="${LANG:-en_US.UTF-8}"
+		printf 'Mini Linux   /   BusyBox ash   /   %s\n\n' "$(uname -r)"
+		if [ "$(id -u)" = 0 ]; then
+			export HOME=/root USER=root LOGNAME=root
+			PS1='root:\w# '
+		else
+			PS1='guest:\w$ '
+		fi
 		;;
 esac
+cd "$HOME"
 exec /bin/sh -i

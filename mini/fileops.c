@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Files' unprivileged helper. Only the worker resolves user-controlled paths. */
+/* Files' session helper. Only the worker resolves user-controlled paths. */
 #define _GNU_SOURCE
 #include "fileops.h"
 #include <dirent.h>
@@ -230,12 +230,18 @@ static int request(const struct file_request *req, struct file_reply *out)
 	return error;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
 	struct file_request req;
 	struct file_reply out;
+	uid_t uid = 1000;
 
-	if (getuid() != 1000 || geteuid() != 1000 || getgid() != 1000)
+	/* The flag checks the launcher's choice. It cannot change identity. */
+	if (argc == 2 && !strcmp(argv[1], "--root"))
+		uid = 0;
+	else if (argc != 1)
+		return 1;
+	if (getuid() != uid || geteuid() != uid || getgid() != uid || getegid() != uid)
 		return 1;
 	while (recv(STDIN_FILENO, &req, sizeof(req), 0) == sizeof(req)) {
 		memset(&out, 0, sizeof(out));

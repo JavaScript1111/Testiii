@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from secrets import token_hex
 from select import select
 from shutil import copyfile
 from socket import AF_UNIX, socket
@@ -20,7 +21,9 @@ from traceback import extract_tb
 from PIL import Image
 
 
+BLACK = (0, 0, 0)
 BLUE = (21, 89, 220)
+HIGHLIGHT = (227, 239, 255)
 INK = (22, 22, 22)
 PAPER = (244, 244, 244)
 RED = (185, 39, 56)
@@ -46,6 +49,12 @@ def console(vm, command):
     return read_until(vm, b'guest$ ', 30)
 
 
+def require(vm, command):
+    output = console(vm, command + b'; echo rc=$?')
+    if b'\nrc=0\n' not in output:
+        raise RuntimeError(output.decode(errors='replace'))
+
+
 def guest_console(vm, args):
     banner = read_until(vm, b'Please press Enter to activate this console.', 75)
     if args.secure_boot and b'Mini Linux | UEFI Secure Boot enabled' not in banner:
@@ -56,6 +65,7 @@ def guest_console(vm, args):
     if (b'\n1000\n1000\n1000\n' not in output or b'CapEff:\t0000000000000000' not in output
             or b'\nrc=0\n' not in output):
         raise RuntimeError(output.decode(errors='replace'))
+    require(vm, b'! su && ! fileops --root && [ ! -w /sys/fs/cgroup/terminal/cgroup.kill ]')
     if not args.wifi:
         output = console(vm, b'[ -d /run/wpa ] && [ ! -x /run/wpa ]; echo rc=$?')
         if b'\nrc=0\n' not in output:
@@ -153,10 +163,24 @@ def key(stream, *codes):
     sleep(0.09)  # Let the emulated keyboard release the keys before the next chord.
 
 
-def click(stream, x, y):
+def type_keys(stream, text):
+    keys = {'>': ('shift', 'dot'), ';': ('semicolon',), ' ': ('spc',), '\n': ('ret',),
+            '&': ('shift', '7'), '/': ('slash',), '!': ('shift', '1'), '$': ('shift', '4')}
+    for ch in text:
+        if ch.isupper():
+            key(stream, 'shift', ch.lower())
+        else:
+            key(stream, *keys.get(ch, (ch,)))
+
+
+def pointer(x, y):
     # VirtIO tablet positions are relative to the whole display, in 0..32767.
-    events = [{'type': 'abs', 'data': {'axis': axis, 'value': round(p * 32767 / size)}}
-              for axis, p, size in [('x', x, 800), ('y', y, 600)]]
+    return [{'type': 'abs', 'data': {'axis': axis, 'value': round(p * 32767 / size)}}
+            for axis, p, size in [('x', x, 800), ('y', y, 600)]]
+
+
+def click(stream, x, y):
+    events = pointer(x, y)
     for down in (True, False):
         events.append({'type': 'btn', 'data': {'button': 'left', 'down': down}})
         qmp(stream, 'input-send-event', events=events)
@@ -188,6 +212,39 @@ def home(stream, ppm):
     return wait_for_screen(stream, ppm, 'connection choices',
                            lambda im: im.getpixel((40, 258)) == INK and
                            im.getpixel((58, 212)) == INK and im.getpixel((608, 87)) == WHITE)
+
+
+def choose_language(vm, stream, ppm, args):
+    def screen(state, matches):
+        return wait_for_screen(stream, ppm, state, matches)
+
+    width = screen('English selected by default',
+                   lambda im: im.getpixel((160, 276)) == WHITE and
+                   im.getpixel((195, 271)) == BLUE and im.getpixel((195, 362)) == PAPER)
+    russian = args.usb or (args.wifi and not args.dual)
+    if args.offline:
+        # Move on the blue surface first, away from its text and other icons.
+        qmp(stream, 'input-send-event', events=pointer(422, 305))
+        screen('white pointer with a black outline',
+               lambda im: {BLACK, WHITE}.issubset(im.crop((416, 300, 450, 334)).getdata()))
+        click(stream, 348, 285)
+    elif args.package:
+        key(stream, '2' if russian else '1')
+    else:
+        if russian:
+            key(stream, 'down')
+            screen('Russian selected', lambda im: im.getpixel((195, 362)) == BLUE)
+        key(stream, 'ret')
+    home(stream, ppm)
+    # The Russian heading for Offline extends farther right than the English one.
+    screen('localized network page',
+           lambda im: (INK in im.crop((666, 128, 752, 150)).getdata()) == russian)
+    welcome = Path(__file__).with_name('Welcome.ru.txt' if russian else 'Welcome.txt')
+    digest = sha256(welcome.read_bytes()).hexdigest().encode()
+    if digest not in console(vm, b'sha256sum Welcome.txt'):
+        raise RuntimeError('Wrong localized Welcome.txt')
+    print('OK: language selector and', 'Russian' if russian else 'English', 'desktop guide')
+    return width, b'ru_RU.UTF-8' if russian else b'en_US.UTF-8'
 
 
 def connected(stream, ppm, wired):
@@ -253,52 +310,45 @@ def check_artwork(vm, stream, ppm):
                     lambda im: all(colorful(im, 174 + 51 * i) for i in range(6)))
 
 
-def check_apps(vm, stream, ppm):
+def prompt(stream, ppm, y=131, root=False):
+    badge = RED if root else PAPER
+    cursor = 245 if root else 255
+    wait_for_screen(stream, ppm, ('root' if root else 'guest') + ' PTY prompt',
+                    lambda im: im.getpixel((688, 550)) == im.getpixel((663, 33)) == badge and
+                    im.getpixel((760, 105)) == BLACK and im.getpixel((cursor, y)) == WHITE)
+
+
+def check_apps(vm, stream, ppm, lang):
     def screen(state, matches):
         wait_for_screen(stream, ppm, state, matches)
-
-    def prompt(y):
-        screen('guest PTY prompt', lambda im: im.getpixel((640, 100)) == (14, 24, 42)
-               and (116, 246, 190) in im.crop((230, y - 6, 275, y + 6)).getdata())
-
-    def type_keys(text):
-        keys = {'>': ('shift', 'dot'), ';': ('semicolon',), ' ': ('spc',), '\n': ('ret',)}
-        for ch in text:
-            key(stream, *keys.get(ch, (ch,)))
-
-    def require(command):
-        output = console(vm, command + b'; echo rc=$?')
-        if b'\nrc=0\n' not in output:
-            raise RuntimeError(output.decode(errors='replace'))
 
     def check_file(name):
         data = console(vm, b'cat ' + name)
         if (b'uid=1000(guest) gid=1000(guest)' not in data or b'\n/dev/pts/' not in data
-                or '\nмир\n'.encode() not in data):
+                or lang + '\nмир\n'.encode() not in data):
             raise RuntimeError(data.decode(errors='replace'))
 
     # Both consoles and Files must see exactly the same bytes, not simulated
     # output. Type into the graphical terminal, verify via the serial shell.
     click(stream, 212, 174)
-    prompt(131)
-    type_keys('id>u;tty>>u\necho ')
+    prompt(stream, ppm)
+    screen('flat black terminal', lambda im: not im.crop((265, 145, 782, 447)).getbbox())
+    type_keys(stream, 'id>u;tty>>u;echo $LANG>>u\necho ')
     key(stream, 'f8')
-    type_keys('vbh')  # мир
+    type_keys(stream, 'vbh')  # мир
     key(stream, 'f8')
-    type_keys('>>u\n')
-    prompt(171)
+    type_keys(stream, '>>u\n')
+    prompt(stream, ppm, 171)
     check_file(b'u')
     click(stream, 710, 44)  # Minimize without hanging up the shell.
     desktop(stream, ppm)
 
-    selected = (227, 239, 255)
-
     def row():
-        screen('first file selected', lambda im: im.getpixel((580, 177)) == selected)
+        screen('first file selected', lambda im: im.getpixel((580, 177)) == HIGHLIGHT)
 
     def place(y):
         click(stream, 194, y)
-        screen('folder selection', lambda im: im.getpixel((301, y)) == selected)
+        screen('folder selection', lambda im: im.getpixel((301, y)) == HIGHLIGHT)
 
     def rejected():
         screen('operation rejected', lambda im: RED in im.crop((222, 286, 700, 315)).getdata())
@@ -323,40 +373,40 @@ def check_apps(vm, stream, ppm):
     click(stream, 656, 100)  # Cut, change directory and paste with a new name.
     place(242)
     click(stream, 708, 100)
-    type_keys('v\n')
+    type_keys(stream, 'v\n')
     row()
     check_file(b'Downloads/v')
     key(stream, 'f4')
-    type_keys('w\n')
+    type_keys(stream, 'w\n')
     row()
     key(stream, 'delete')
     screen('confirm deletion', lambda im: im.getpixel((498, 343)) == RED)
     check_file(b'Downloads/w')  # No deletion before confirmation.
     key(stream, 'ret')
-    screen('empty folder', lambda im: im.getpixel((301, 242)) == selected and
+    screen('empty folder', lambda im: im.getpixel((301, 242)) == HIGHLIGHT and
            im.getpixel((580, 177)) == WHITE)
-    require(b'[ ! -e Documents/u ] && [ ! -e Downloads/v ] && [ ! -e Downloads/w ]')
+    require(vm, b'[ ! -e Documents/u ] && [ ! -e Downloads/v ] && [ ! -e Downloads/w ]')
     key(stream, 'ctrl', 'n')
-    type_keys('d\n')
+    type_keys(stream, 'd\n')
     row()
     key(stream, 'ret')
     screen('new folder', lambda im: im.getpixel((301, 242)) == PAPER and
            im.getpixel((580, 177)) == WHITE)
     key(stream, 'insert')
-    type_keys('a\n')
+    type_keys(stream, 'a\n')
     row()
-    require(b'[ -f Downloads/d/a ]')
+    require(vm, b'[ -f Downloads/d/a ]')
     key(stream, 'backspace')
-    screen('return to parent', lambda im: im.getpixel((301, 242)) == selected)
+    screen('return to parent', lambda im: im.getpixel((301, 242)) == HIGHLIGHT)
     key(stream, 'delete')
     key(stream, 'ret')
     rejected()  # Removing a non-empty directory is not recursive.
     key(stream, 'esc')
     place(328)  # The file worker must not be able to create files in /etc.
     key(stream, 'insert')
-    type_keys('x\n')
+    type_keys(stream, 'x\n')
     rejected()
-    require(b'[ -f Downloads/d/a ] && [ ! -e /etc/x ] && ln -s /etc/passwd z')
+    require(vm, b'[ -f Downloads/d/a ] && [ ! -e /etc/x ] && ln -s /etc/passwd z')
     key(stream, 'esc')
     place(156)
     key(stream, 'end')
@@ -371,19 +421,118 @@ def check_apps(vm, stream, ppm):
     key(stream, 'esc')
     desktop(stream, ppm)
     click(stream, 378, 570)
-    prompt(171)
-    type_keys('sleep 30\n')
+    prompt(stream, ppm, 171)
+    type_keys(stream, 'sleep 30\n')
     key(stream, 'ctrl', 'c')
-    type_keys('exit\n')
+    type_keys(stream, 'exit\n')
     screen('shell exit', lambda im: RED in im.crop((159, 459, 653, 488)).getdata())
     key(stream, 'ret')
-    prompt(131)
+    prompt(stream, ppm)
     key(stream, 'esc')
     desktop(stream, ppm)
-    require(b'[ ! -e /dev/pts/0 ]')
+    require(vm, b'[ ! -e /dev/pts/0 ]')
     if b'/bin/fileops' in console(vm, b'ps'):
         raise RuntimeError('Files worker still running after closing its window')
     print('OK: PNGs, guest PTY, UTF-8, shared files, previews, copy, move, delete and denials')
+
+
+def check_access(vm, stream, ppm):
+    def screen(state, matches):
+        wait_for_screen(stream, ppm, state, matches)
+
+    def dialog(error=False):
+        screen('root password' + (' rejected' if error else ''),
+               lambda im: im.getpixel((151, 342)) == (RED if error else BLUE) and
+               im.getpixel((170, 337)) == BLUE and im.getpixel((518, 430)) == BLUE)
+
+    def processes(root, background=False):
+        # The shell and file worker may not finish exec in the same order.
+        user = b'root' if root else b'guest'
+        end = monotonic() + 5
+        while monotonic() < end:
+            rows = [line.split() for line in console(vm, b'ps').splitlines()]
+            shells = sorted(r[1] for r in rows if r[-2:] == [b'/bin/sh', b'-i'])
+            workers = [r[1] for r in rows if r[4:5] == [b'/bin/fileops']]
+            jobs = [r[1] for r in rows if r[-2:] == [b'sleep', b'73']]
+            if (shells == [b'guest', user] and workers == [user]
+                    and jobs == ([user] if background else [])):
+                return
+            sleep(0.1)
+        raise RuntimeError('Incorrect session identities or leftover jobs')
+
+    def files(root):
+        key(stream, 'f1')
+        screen('fresh home and empty clipboard',
+               lambda im: im.getpixel((300, 34)) == (RED if root else WHITE) and
+               im.getpixel((694, 105)) == PAPER and im.getpixel((301, 156)) == HIGHLIGHT and
+               im.getpixel((580, 177)) == HIGHLIGHT)
+        processes(root)
+        key(stream, 'ctrl', 'x')
+        screen('file clipboard', lambda im: im.getpixel((694, 105)) == HIGHLIGHT)
+
+    # The operator selects a new, disposable password at runtime, never via
+    # argv, a preinstalled account or a privileged test backdoor.
+    password = 'T!' + token_hex(4)
+    key(stream, 'f2')
+    prompt(stream, ppm)
+    files(False)
+    key(stream, 'f2')
+    key(stream, 'f6')
+    dialog()
+    key(stream, 'f9')  # No app shortcuts or shell input through the modal.
+    key(stream, 'ret')
+    dialog(error=True)
+    key(stream, 'esc')
+    prompt(stream, ppm)
+    type_keys(stream, 'su\n')
+    dialog()
+    type_keys(stream, password)
+    screen('masked root password',
+           lambda im: all(im.getpixel((171 + 7 * i, 342)) == INK for i in range(len(password))))
+    key(stream, 'ret')
+    dialog()
+    type_keys(stream, password + 'z\n')  # Confirmation does not match.
+    dialog(error=True)
+    processes(False)
+    type_keys(stream, password + '\n' + password + '\n')
+    prompt(stream, ppm, root=True)
+    files(True)
+    click(stream, 194, 328)  # /etc was not writable with the old worker.
+    screen('system directory', lambda im: im.getpixel((301, 328)) == HIGHLIGHT)
+    key(stream, 'insert')
+    type_keys(stream, 'admin\n')
+    screen('root file created', lambda im: im.getpixel((301, 328)) == HIGHLIGHT)
+    require(vm, b'[ -f /etc/admin ] && [ ! -w /etc/admin ] && [ "$(id -u)" = 1000 ]')
+    key(stream, 'f2')
+    prompt(stream, ppm, root=True)
+    type_keys(stream, 'umask 022;id>/etc/r;pwd>>/etc/r;sleep 73 &\n')
+    processes(True, background=True)
+    output = console(vm, b'cat /etc/r')
+    if b'uid=0(root) gid=0(root) groups=0(root)\n/root\n' not in output:
+        raise RuntimeError('The graphical shell did not become root in /root')
+    type_keys(stream, 'exit\n')
+    prompt(stream, ppm)
+    files(False)  # Neither the root worker, clipboard nor sleep may survive.
+    key(stream, 'f2')
+    key(stream, 'f8')  # Root passwords must still use US keys.
+    click(stream, 594, 40)
+    dialog()
+    type_keys(stream, password + 'z\n')
+    dialog(error=True)
+    processes(False)
+    console(vm, b'sleep 2')  # Failed authentication has a guest-side cooldown.
+    type_keys(stream, password + '\n')
+    prompt(stream, ppm, root=True)
+    processes(True)
+    key(stream, 'f6')
+    prompt(stream, ppm)
+    processes(False)
+    key(stream, 'esc')
+    key(stream, 'f1')
+    click(stream, 765, 45)  # Close Files, even if the refresh is still underway.
+    desktop(stream, ppm)
+    require(vm, b'[ ! -e /dev/pts/0 ] && [ ! -w /etc ]')
+    print('OK: su/F6, cancellation, mismatch, wrong password, root Files and PTY, guest logout')
 
 
 def check_snake(stream, ppm):
@@ -403,7 +552,7 @@ def check_snake(stream, ppm):
     key(stream, 'spc')
     wait_for_screen(stream, ppm, 'paused game',
                     lambda im: im.getpixel((639, 400)) == BLUE and
-                    WHITE in im.crop((644, 396, 660, 415)).getdata())
+                    WHITE in im.crop((656, 396, 672, 415)).getdata())
     key(stream, 'ret')  # Continue straight, collect the apple and hit the wall.
     wait_for_screen(stream, ppm, 'Snake game over',
                     lambda im: im.getpixel((610, 285)) == head and im.getpixel((639, 400)) == RED)
@@ -616,11 +765,16 @@ def smoke(tmp, args):
             with sock.makefile('rwb', buffering=0) as stream:
                 stream.readline()  # QMP greeting
                 qmp(stream, 'qmp_capabilities')
-                width = home(stream, ppm)
+                width, lang = choose_language(vm, stream, ppm, args)
                 if not args.package and width != (800 if wifi and not args.dual else 1024):
                     raise RuntimeError(f'Unexpected width: {width}')
                 if not args.offline:
                     online(vm, stream, ppm, folder, args)
+                if args.package and not args.uefi and not args.usb:
+                    # Also verify the privilege switch on the actual optical ISO.
+                    key(stream, 'esc')
+                    desktop(stream, ppm)
+                    check_access(vm, stream, ppm)
                 if not args.package:
                     if args.offline:
                         click(stream, 617, 127)
@@ -632,7 +786,8 @@ def smoke(tmp, args):
                         # Test the two native layouts without booting extra guests.
                         check_artwork(vm, stream, ppm)
                         desktop_controls(stream, ppm)
-                        check_apps(vm, stream, ppm)
+                        check_apps(vm, stream, ppm, lang)
+                        check_access(vm, stream, ppm)
                         check_snake(stream, ppm)
                     elif not wifi:
                         # Re-open settings. Only an explicit request can restart DHCP.

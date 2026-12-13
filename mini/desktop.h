@@ -10,9 +10,10 @@ enum desktop_action { DESK_NONE, DESK_NETWORK, DESK_POWER };
 
 enum desktop_action desktop_key(int key, int mods);
 bool desktop_russian(void);
+bool desktop_root(void);
 void desktop_char(wchar_t code);
 void desktop_scroll(int steps);
-double desktop_update(void);
+double desktop_update(bool visible);
 void desktop_shutdown(void);
 enum desktop_action desktop_click(int x, int y, bool pressed);
 void desktop_move(int x, int y);

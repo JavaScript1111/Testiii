@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* A bounded VT-style display for an actual interactive BusyBox ash session. */
 #include "apps.h"
-#include "guest.h"
+#include "session.h"
+#include "desktop.h"
 #include <errno.h>
 #include <limits.h>
 #include <string.h>
@@ -10,14 +11,13 @@
 #define COLS 60
 #define ROWS 18
 #define HISTORY 128
-#define SCREEN 0x0e182a
 
 struct character {
 	wchar_t ch;
 	uint32_t ink;
 };
 
-static struct guest shell = { .fd = -1 };
+static struct session shell = SESSION_INIT;
 static const wchar_t *notice;
 static struct {
 	struct character lines[ROWS + HISTORY][COLS];
@@ -199,18 +199,40 @@ void terminal_open(void)
 
 	memset(&vt, 0, sizeof(vt));
 	vt.ink = WHITE;
-	notice = guest_start(&shell, &tty) ? NULL : L"Ошибка запуска";
+	notice = session_start(&shell, &tty, desktop_root()) ? NULL : tr(UI_TERM_FAILED);
 }
 
 void terminal_close(void)
 {
-	guest_stop(&shell);
+	session_stop(&shell);
 	explicit_bzero(&vt, sizeof(vt));
 }
 
-int terminal_fd(void)
+bool terminal_active(void)
 {
-	return shell.fd;
+	return shell.fd >= 0;
+}
+
+void terminal_watch(void)
+{
+	fb_watch(WATCH_PTY, shell.fd);
+	fb_watch(WATCH_SHELL, shell.pidfd);
+	fb_watch(WATCH_REQUEST, shell.request);
+}
+
+bool terminal_requested(void)
+{
+	char buf[64];
+	ssize_t n;
+
+	if (shell.request < 0)
+		return false;
+	n = read(shell.request, buf, sizeof(buf));
+	if (!n) {
+		close(shell.request);
+		shell.request = -1;
+	}
+	return n > 0 && memchr(buf, 's', n);
 }
 
 bool terminal_read(void)
@@ -222,11 +244,11 @@ bool terminal_read(void)
 		return false;
 	/* Bound work per input cycle even for continuous output. */
 	n = read(shell.fd, buf, sizeof(buf));
-	if (n < 0 && (errno == EAGAIN || errno == EINTR))
+	if (n < 0 && (errno == EAGAIN || errno == EINTR) && !session_ended(&shell))
 		return false;
-	if (n <= 0) {
-		guest_stop(&shell);
-		notice = L"Сеанс завершён";
+	if (n <= 0 || (desktop_root() && session_ended(&shell))) {
+		session_stop(&shell);
+		notice = tr(UI_TERM_ENDED);
 	} else {
 		for (ssize_t i = 0; i < n; i++)
 			consume(buf[i]);
@@ -244,7 +266,7 @@ static void send_input(const char *data, size_t len)
 	if (shell.fd < 0)
 		return;
 	vt.offset = 0;
-	notice = write(shell.fd, data, len) == (ssize_t)len ? NULL : L"Ошибка ввода";
+	notice = write(shell.fd, data, len) == (ssize_t)len ? NULL : tr(UI_TERM_INPUT);
 }
 
 void terminal_char(wchar_t ch)
@@ -294,7 +316,7 @@ void terminal_draw(struct rect area, bool russian)
 	int x = area.x, y = area.y;
 	struct rect layout = RECT(x + TERM_W - 100, y + 390, 82, 28);
 
-	box(RECT(x + 1, y + 1, TERM_W - 2, 380), 0, SCREEN);
+	box(RECT(x + 1, y + 1, TERM_W - 2, 380), 0, BLACK);
 	for (int j = 0; j < ROWS; j++) {
 		const struct character *line = line_at(j - vt.offset);
 
@@ -309,15 +331,14 @@ void terminal_draw(struct rect area, bool russian)
 	if (vt.history) {
 		int top = (vt.history - vt.offset) * 320 / vt.history;
 
-		box(RECT(x + TERM_W - 9, y + 10 + top, 4, 40), 2, 0x7492be);
+		box(RECT(x + TERM_W - 9, y + 10 + top, 4, 40), 2, 0x909090);
 	}
 	box(RECT(x + 12, y + 383, TERM_W - 24, 38), 0, WHITE);
 	if (notice)
 		text(DETAIL, x + 18, y + 404, RED, L"%ls%ls", notice,
-		     shell.fd < 0 ? L". Enter: новый сеанс" : L"");
+		     shell.fd < 0 ? tr(UI_RESTART) : L"");
 	else
-		text(DETAIL, x + 18, y + 404, GRAY,
-		     L"Ctrl+C: прервать     PgUp / PgDn: прокрутка");
+		text(DETAIL, x + 18, y + 404, GRAY, tr(UI_TERM_HINT));
 	box(layout, 7, MIST);
-	center(DETAIL, layout, INK, russian ? L"РУ  F8" : L"EN  F8");
+	center(DETAIL, layout, INK, russian ? tr(UI_RU_KEYS) : L"EN  F8");
 }

@@ -23,11 +23,18 @@ static const struct rect add = { 24, 513, 370, 60 };
 static const struct rect prev = { 548, 513, 64, 60 }, next = { 712, 513, 64, 60 };
 static const struct rect method = { 478, 98, 218, 52 }, cancel = { 104, 446, 192, 54 };
 static const struct rect name_box = { 104, 181, 380, 84 }, security = { 496, 181, 200, 84 };
-static const struct rect language = { 390, 189, 82, 28 };
+static const struct rect layout = { 390, 189, 82, 28 };
 static const struct rect pass_box = { 104, 280, 592, 84 }, reveal = { 630, 281, 64, 82 };
 static const struct rect feedback = { 104, 372, 592, 60 }, join = { 437, 446, 259, 54 };
 
-enum page { HOME, NETWORKS, LOGIN, DESKTOP };
+static const struct rect language_power = { 539, 446, 94, 46 };
+static const struct rect choices[] = {
+	[ENGLISH] = { 176, 256, 448, 78 },
+	[RUSSIAN] = { 176, 350, 448, 78 },
+};
+static enum language selection;
+
+enum page { LANGUAGE, HOME, NETWORKS, LOGIN, DESKTOP };
 enum damage {
 	PAGE = 1, LINK = 2, COUNTERS = 4, SELECTION = 8,
 	NAME = 16, PASSWORD = 32, MESSAGE = 64, INPUT = 128, SEARCH = 256
@@ -81,6 +88,12 @@ static void change_page(enum page to)
 		desktop_started = true;
 	page = to;
 	dirty = PAGE;
+}
+
+static void choose(enum language lang)
+{
+	set_language(lang);
+	change_page(HOME);
 }
 
 static void refresh(void)
@@ -152,9 +165,9 @@ static void update_network(void)
 		if (net.radio.state == ASSOCIATED)
 			change_page(HOME);
 		else if (net.radio.state == WRONG_KEY)
-			error = L"Неверный пароль. Попробуйте ещё раз.";
+			error = tr(UI_WRONG_PASSWORD);
 		else if (radio_ready())
-			error = L"Проверьте имя сети и пароль.";
+			error = tr(UI_CHECK_DETAILS);
 	}
 }
 
@@ -182,14 +195,14 @@ static void submit(void)
 	dirty |= MESSAGE;
 	if (!chosen.ssid[0]) {
 		focus_name(true);
-		error = L"Введите имя сети.";
+		error = tr(UI_ENTER_SSID);
 	} else if (chosen.secured && strlen(password) < 8) {
 		focus_name(false);
-		error = L"Пароль WPA2: от 8 до 63 символов.";
+		error = tr(UI_WPA_LENGTH);
 	} else {
 		submitting = network_send(channel, JOIN_WIFI, &chosen, password, manual);
 		forget_password();
-		error = submitting ? NULL : L"Не удалось отправить запрос.";
+		error = submitting ? NULL : tr(UI_SEND_FAILED);
 		dirty |= NAME;
 	}
 }
@@ -241,7 +254,7 @@ static void type_char(unsigned int code)
 		return;
 	n = wcrtomb(bytes, (wchar_t)code, &state);
 	if (n == (size_t)-1 || len + n >= (edit_name ? sizeof(chosen.ssid) : sizeof(password))) {
-		error = edit_name ? L"Имя сети: до 32 байт." : L"Пароль: до 63 символов.";
+		error = edit_name ? tr(UI_SSID_LIMIT) : tr(UI_PASSWORD_LIMIT);
 		dirty |= MESSAGE;
 		return;
 	}
@@ -265,6 +278,11 @@ static void on_char(GLFWwindow *window, unsigned int code)
 		L"ёйцукенгшщзхъфывапролджэячсмитьбю.ЁЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮ,";
 
 	_Static_assert(ARRAY_SIZE(us) == ARRAY_SIZE(ru), "layout mismatch");
+	if (page == LANGUAGE) {
+		if (code == '1' || code == '2')
+			choose(code == '1' ? ENGLISH : RUSSIAN);
+		return;
+	}
 	if (page != DESKTOP && (page != LOGIN || submitting))
 		return;
 	if (page == DESKTOP ? desktop_russian() : edit_name && russian) {
@@ -291,6 +309,14 @@ static void activate(GLFWwindow *window, int key)
 {
 	if (key == GLFW_KEY_F10) {
 		glfwSetWindowShouldClose(window, GLFW_TRUE);
+	} else if (page == LANGUAGE) {
+		if (key == GLFW_KEY_ENTER)
+			choose(selection);
+		else if (key == GLFW_KEY_UP || key == GLFW_KEY_DOWN ||
+			 key == GLFW_KEY_LEFT || key == GLFW_KEY_RIGHT || key == GLFW_KEY_TAB) {
+			selection = selection == ENGLISH ? RUSSIAN : ENGLISH;
+			dirty = PAGE;
+		}
 	} else if (offlining) {
 		return;
 	} else if (key == GLFW_KEY_ESCAPE) {
@@ -420,7 +446,14 @@ static void on_click(GLFWwindow *window, int code, int action, int mods)
 	}
 	if (action != GLFW_PRESS)
 		return;
-	if (page == HOME) {
+	if (page == LANGUAGE) {
+		if (hit(choices[ENGLISH]))
+			choose(ENGLISH);
+		else if (hit(choices[RUSSIAN]))
+			choose(RUSSIAN);
+		else if (hit(language_power))
+			activate(window, GLFW_KEY_F10);
+	} else if (page == HOME) {
 		if (hit(adapter))
 			activate(window, GLFW_KEY_F1);
 		else if (hit(manual_wifi))
@@ -461,7 +494,7 @@ static void on_click(GLFWwindow *window, int code, int action, int mods)
 			activate(window, manual ? GLFW_KEY_F2 : GLFW_KEY_F3);
 		} else if (hit(join)) {
 			submit();
-		} else if (hit(language) && manual) {
+		} else if (hit(layout) && manual) {
 			edit_key(GLFW_KEY_F8);
 		} else if (hit(name_box)) {
 			focus_name(true);
@@ -489,51 +522,51 @@ static void choice(struct rect r, enum icon image, const wchar_t *title, const w
 
 static void draw_link(void)
 {
-	static const wchar_t *const notes[] = {
-		[IDLE] = L"Доступ в интернет не проверен",
-		[CHECKING] = L"Проверяем доступ к github.com...",
-		[REACHABLE] = L"Интернет доступен: github.com:443",
-		[DNS_FAILED] = L"DNS не смог найти github.com",
-		[TCP_FAILED] = L"Нет ответа от github.com:443",
-		[RENEWING] = L"Запрашиваем адрес у DHCP...",
-		[RENEWED] = L"Настройки DHCP обновлены",
-		[DHCP_FAILED] = L"Нет ответа DHCP. Обновите IP.",
+	static const enum message notes[] = {
+		[IDLE] = UI_UNCHECKED,
+		[CHECKING] = UI_CHECKING,
+		[REACHABLE] = UI_REACHABLE,
+		[DNS_FAILED] = UI_DNS_FAILED,
+		[TCP_FAILED] = UI_TCP_FAILED,
+		[RENEWING] = UI_RENEWING,
+		[RENEWED] = UI_RENEWED,
+		[DHCP_FAILED] = UI_DHCP_FAILED,
 	};
-	static const wchar_t *const labels[] = { L"IPv4-адрес", L"Шлюз", L"DNS-сервер" };
-	const wchar_t *headline = net.leased ? L"Сеть подключена" : L"Получение IP";
-	const wchar_t *note = notes[net.status];
+	static const enum message labels[] = { UI_IP, UI_GATEWAY, UI_DNS };
+	const wchar_t *headline = net.leased ? tr(UI_CONNECTED) : tr(UI_GETTING_IP);
+	const wchar_t *note = tr(notes[net.status]);
 	bool busy = net.status == CHECKING || net.status == RENEWING;
 	bool wired = net.ethernet && net.mode == NET_WIRED;
 	bool wireless = net.mode == NET_WIFI && net.carrier;
 	bool enter = (net.leased || desktop_started) && !offlining;
 
 	if (offlining) {
-		headline = L"Отключение сети";
-		note = L"Переходим в автономный режим...";
+		headline = tr(UI_DISCONNECTING);
+		note = tr(UI_GOING_OFFLINE);
 	} else if (net.mode == NET_OFFLINE) {
-		headline = L"Без интернета";
-		note = L"Чтобы подключиться, выберите сеть.";
+		headline = tr(UI_OFFLINE);
+		note = tr(UI_CHOOSE_NETWORK);
 	} else if (!net.carrier) {
-		headline = L"Нет подключения";
+		headline = tr(UI_NO_LINK);
 		if (net.radio.state == JOINING)
-			note = L"Восстанавливаем подключение...";
+			note = tr(UI_RECONNECTING);
 		else if (wired)
-			note = L"Проверьте соединение адаптера.";
+			note = tr(UI_CHECK_CABLE);
 		else if (radio_ready())
-			note = L"Выберите Wi-Fi или введите имя сети.";
+			note = tr(UI_SELECT_WIFI);
 		else
-			note = L"Для работы без интернета нажмите F7.";
+			note = tr(UI_PRESS_F7);
 	} else if (!net.leased) {
 		if (net.status == DHCP_FAILED)
-			headline = L"Нет IP-адреса";
+			headline = tr(UI_NO_ADDRESS);
 		else
-			note = L"Ожидаем ответа DHCP...";
+			note = tr(UI_WAIT_DHCP);
 	}
 	box(RECT(24, 74, 752, 420), 0, PAPER);
-	choice(adapter, ETHERNET, L"Через адаптер", net.ethernet ? L"Ethernet и DHCP" :
-	       L"Нет сетевой карты", L"F1", wired);
-	choice(manual_wifi, RADIO, L"Wi-Fi по паролю", L"Имя сети и пароль", L"F3", wireless);
-	choice(offline, DISCONNECTED, L"Без интернета", L"Автономный режим", L"F7",
+	choice(adapter, ETHERNET, tr(UI_ADAPTER), net.ethernet ? tr(UI_ETHERNET) :
+	       tr(UI_NO_ADAPTER), L"F1", wired);
+	choice(manual_wifi, RADIO, tr(UI_WIFI_PASSWORD), tr(UI_SSID_PASSWORD), L"F3", wireless);
+	choice(offline, DISCONNECTED, tr(UI_OFFLINE), tr(UI_OFFLINE_MODE), L"F7",
 	       net.mode == NET_OFFLINE);
 
 	box(RECT(24, 206, 752, 184), 18, INK);
@@ -542,18 +575,18 @@ static void draw_link(void)
 		text(SMALL, 47, 234, EDGE, L"Wi-Fi   /");
 		value(SMALL, 122, 234, 360, EDGE, net.radio.current.ssid, false);
 	} else {
-		text(SMALL, 47, 234, EDGE, wired ? L"Ethernet   /   eth0" : L"Состояние сети");
+		text(SMALL, 47, 234, EDGE, wired ? L"Ethernet   /   eth0" : tr(UI_STATUS));
 	}
 	text(TITLE, 45, 269, WHITE, L"%ls", headline);
 	text(BODY, 47, 303, MIST, L"%ls", note);
-	button(check, NO_ICON, L"Проверить", L"F5", WHITE, net.leased && !busy ? BLUE : GRAY);
-	button(scan, NO_ICON, L"Сети Wi-Fi", L"F2", INK, WHITE);
+	button(check, NO_ICON, tr(UI_CHECK), L"F5", WHITE, net.leased && !busy ? BLUE : GRAY);
+	button(scan, NO_ICON, tr(UI_SCAN), L"F2", INK, WHITE);
 	if (net.carrier && !busy)
-		button(renew, NO_ICON, L"Обновить IP", L"F6", INK, WHITE);
+		button(renew, NO_ICON, tr(UI_RENEW), L"F6", INK, WHITE);
 	else
-		button(renew, NO_ICON, L"Обновить IP", L"F6", WHITE, GRAY);
+		button(renew, NO_ICON, tr(UI_RENEW), L"F6", WHITE, GRAY);
 	if (wireless)
-		button(leave, NO_ICON, L"Отключить", L"F4", RED, WHITE);
+		button(leave, NO_ICON, tr(UI_DISCONNECT), L"F4", RED, WHITE);
 
 	box(RECT(24, 404, 752, 90), 16, WHITE);
 	for (int i = 0; i < 3; i++) {
@@ -561,17 +594,17 @@ static void draw_link(void)
 
 		if (i)
 			box(RECT(x - 25, 422, 1, 54), 0, EDGE);
-		text(SMALL, x, 432, GRAY, L"%ls", labels[i]);
+		text(SMALL, x, 432, GRAY, L"%ls", tr(labels[i]));
 		text(BOLD, x, 466, INK, L"%s", net.leased ? net.address[i] : "-");
 	}
 	box(proceed, 0, PAPER);
-	button(proceed, NO_ICON, desktop_started ? L"На рабочий стол" : L"Продолжить",
+	button(proceed, NO_ICON, desktop_started ? tr(UI_TO_DESKTOP) : tr(UI_CONTINUE),
 	       L"Enter", WHITE, enter ? BLUE : 0x707070);
 }
 
 static void transfer(int x, enum icon arrow, const wchar_t *label, unsigned long long bytes)
 {
-	static const wchar_t *const units[] = { L"Б", L"КБ", L"МБ", L"ГБ", L"ТБ" };
+	static const enum message units[] = { UI_BYTE, UI_KB, UI_MB, UI_GB, UI_TB };
 	double n = bytes;
 	int unit = 0;
 
@@ -582,7 +615,7 @@ static void transfer(int x, enum icon arrow, const wchar_t *label, unsigned long
 	box(RECT(x, 523, 48, 48), 24, MIST);
 	icon(arrow, x + 24, 547, BLUE);
 	text(SMALL, x + 62, 532, GRAY, L"%ls", label);
-	text(BOLD, x + 62, 562, INK, L"%.*f %ls", unit ? 1 : 0, n, units[unit]);
+	text(BOLD, x + 62, 562, INK, L"%.*f %ls", unit ? 1 : 0, n, tr(units[unit]));
 }
 
 static void draw_home(void)
@@ -595,8 +628,11 @@ static void draw_home(void)
 		icon(MARK, 42, 38, BLUE);
 		text(BOLD, 74, 38, INK, L"Mini Linux");
 		box(RECT(207, 27, 1, 22), 0, EDGE);
-		value(SMALL, 224, 39, 172, GRAY, system_name.release, false);
-		button(power, POWER, L"Выключить", NULL, INK, MIST);
+		if (desktop_root())
+			badge(RECT(224, 23, 70, 30), L"root", WHITE, RED);
+		else
+			value(SMALL, 224, 39, 172, GRAY, system_name.release, false);
+		button(power, POWER, tr(UI_SHUTDOWN), NULL, INK, MIST);
 	}
 	if ((dirty & PAGE) || last != t) {
 		last = t;
@@ -615,8 +651,8 @@ static void draw_home(void)
 	}
 	if (dirty & (PAGE | COUNTERS)) {
 		box(counters, 0, PAPER);
-		transfer(24, DOWN, L"Принято", net.rx);
-		transfer(258, UP, L"Отправлено", net.tx);
+		transfer(24, DOWN, tr(UI_RECEIVED), net.rx);
+		transfer(258, UP, tr(UI_SENT), net.tx);
 		if (!(dirty & PAGE))
 			present(counters);
 	}
@@ -640,8 +676,8 @@ static void draw_row(int index, bool partial)
 	value(BOLD, 107, y + 34, 358, INK, ap->ssid, false);
 	if (net.radio.state == ASSOCIATED && net.radio.current.secured == ap->secured &&
 	    !strcmp(ap->ssid, net.radio.current.ssid))
-		text(SMALL, 483, y + 34, 0x006948, L"Подключено");
-	text(SMALL, 623, y + 34, GRAY, ap->secured ? L"WPA2" : L"Открытая");
+		text(SMALL, 483, y + 34, 0x006948, tr(UI_ACTIVE));
+	text(SMALL, 623, y + 34, GRAY, ap->secured ? L"WPA2" : tr(UI_OPEN));
 	icon(FORWARD, 739, y + 34, BLUE);
 	if (partial)
 		present(r);
@@ -649,18 +685,18 @@ static void draw_row(int index, bool partial)
 
 static void draw_search(bool looking)
 {
-	const wchar_t *hint = L"Выберите сеть или введите её имя вручную.";
+	const wchar_t *hint = tr(UI_CHOOSE_WIFI);
 	struct rect message = RECT(24, 73, 752, 47);
 
 	box(message, 0, PAPER);
 	box(more, 0, PAPER);
-	button(more, REFRESH, L"Обновить", L"F5", !looking && radio_ready() ? BLUE : GRAY, MIST);
+	button(more, REFRESH, tr(UI_REFRESH), L"F5", !looking && radio_ready() ? BLUE : GRAY, MIST);
 	if (looking)
-		hint = L"Идёт поиск сетей...";
+		hint = tr(UI_SCANNING);
 	else if (net.radio.scan_failed)
-		hint = L"Не удалось обновить список. Нажмите F5.";
+		hint = tr(UI_REFRESH_FAILED);
 	else if (!radio_ready())
-		hint = L"Для поиска сетей нужен Wi-Fi-адаптер в самой системе.";
+		hint = tr(UI_SCAN_ADAPTER);
 	text(BODY, 26, 96, GRAY, L"%ls", hint);
 	if (!(dirty & PAGE)) {
 		present(more);
@@ -677,9 +713,11 @@ static void draw_networks(void)
 	struct rect list = RECT(24, 126, 752, 356), navigation = RECT(548, 513, 228, 60);
 
 	if (dirty & PAGE) {
-		button(back, BACK, L"Назад", NULL, INK, MIST);
-		text(TITLE, 192, 40, INK, L"Сети Wi-Fi");
-		button(add, PLUS, L"Ввести имя и пароль", L"F3", WHITE, BLUE);
+		button(back, BACK, tr(UI_BACK), NULL, INK, MIST);
+		text(TITLE, 192, 40, INK, tr(UI_WIFI_LIST));
+		if (desktop_root())
+			badge(RECT(478, 25, 60, 30), L"root", WHITE, RED);
+		button(add, PLUS, tr(UI_MANUAL_LOGIN), L"F3", WHITE, BLUE);
 	}
 	if (dirty & (PAGE | LINK | SEARCH))
 		draw_search(looking);
@@ -696,15 +734,15 @@ static void draw_networks(void)
 	box(list, 18, WHITE);
 	if (net.radio.state == NO_ADAPTER) {
 		icon(RADIO, 400, 215, BLUE);
-		center(BOLD, RECT(24, 245, 752, 46), INK, L"Нет Wi-Fi-адаптера");
+		center(BOLD, RECT(24, 245, 752, 46), INK, tr(UI_NO_WIFI));
 		center(BODY, RECT(24, 300, 752, 36), GRAY,
-		       L"Для NAT выберите подключение через адаптер на главной.");
+		       tr(UI_NAT_HINT));
 		center(BODY, RECT(24, 341, 752, 36), GRAY,
-		       L"Для Wi-Fi передайте в ВМ USB-адаптер через xHCI.");
+		       tr(UI_WIFI_HINT));
 	} else if (!net.radio.count) {
 		icon(RADIO, 400, 258, BLUE);
 		center(BOLD, RECT(24, 291, 752, 46), INK, net.radio.state == STARTING ?
-		       L"Включаем Wi-Fi..." : looking ? L"Ищем сети..." : L"Сети не найдены");
+		       tr(UI_WIFI_START) : looking ? tr(UI_SEARCH) : tr(UI_NO_NETWORKS));
 	}
 	for (int i = first; i < net.radio.count && i < first + ROWS; i++)
 		draw_row(i, false);
@@ -737,18 +775,19 @@ static void draw_name(void)
 	struct rect input = RECT(118, 221, 354, 34);
 
 	if (dirty & (PAGE | NAME)) {
-		field(name_box, focus, L"Имя сети (SSID)");
+		field(name_box, focus, tr(UI_SSID));
 		if (manual)
-			badge(language, russian ? L"РУ  F8" : L"EN  F8", INK, MIST);
+			badge(layout, russian ? tr(UI_RU_KEYS) : L"EN  F8", INK, MIST);
 	} else {
 		box(input, 0, WHITE);
 	}
 	if (!chosen.ssid[0])
-		text(BODY, 129, 238, GRAY, L"Введите название сети");
+		text(BODY, 129, 238, GRAY, tr(UI_NAME_HINT));
 	value(BOLD, 123, 238, 342, INK, chosen.ssid, focus);
 	if (dirty & PAGE) {
-		field(security, false, L"Защита");
-		text(BOLD, 515, 238, manual ? BLUE : INK, chosen.secured ? L"WPA2" : L"Без пароля");
+		field(security, false, tr(UI_SECURITY));
+		text(BOLD, 515, 238, manual ? BLUE : INK,
+		     chosen.secured ? L"WPA2" : tr(UI_NO_PASSWORD));
 		if (manual)
 			badge(RECT(646, 189, 38, 28), L"F9", INK, MIST);
 	} else {
@@ -763,17 +802,17 @@ static void draw_password(void)
 
 	if (!chosen.secured) {
 		box(pass_box, 13, 0xffefd1);
-		center(BODY, pass_box, 0x744109, L"Открытая сеть. Данные Wi-Fi не зашифрованы.");
+		center(BODY, pass_box, 0x744109, tr(UI_UNSECURED));
 		return;
 	}
 	if (dirty & (PAGE | PASSWORD)) {
-		field(pass_box, focus, L"Пароль");
+		field(pass_box, focus, tr(UI_PASSWORD));
 		icon(show ? HIDE : EYE, 662, 322, GRAY);
 	} else {
 		box(input, 0, WHITE);
 	}
 	if (!password[0] && !submitting)
-		text(BODY, 129, 337, GRAY, L"От 8 до 63 символов");
+		text(BODY, 129, 337, GRAY, tr(UI_PASSWORD_HINT));
 	if (show) {
 		value(BOLD, 123, 337, 504, INK, password, focus);
 	} else {
@@ -790,16 +829,16 @@ static void draw_password(void)
 
 static void draw_message(void)
 {
-	const wchar_t *hint = L"Профиль хранится только в памяти.";
+	const wchar_t *hint = tr(UI_PROFILE_MEMORY);
 	bool available = radio_ready() && !submitting;
 	uint32_t color = GRAY;
 
 	if (submitting)
-		hint = L"Подключаемся... Для отмены нажмите Esc.";
+		hint = tr(UI_ESC_CANCEL);
 	else if (net.radio.state == STARTING)
-		hint = L"Включаем Wi-Fi...";
+		hint = tr(UI_WIFI_START);
 	else if (!radio_ready())
-		hint = L"Для Wi-Fi подключите USB-адаптер.";
+		hint = tr(UI_PLUG_ADAPTER);
 	else if (error) {
 		hint = error;
 		color = RED;
@@ -807,20 +846,22 @@ static void draw_message(void)
 	box(feedback, 0, WHITE);
 	text(BODY, 106, 401, color, L"%ls", hint);
 	box(join, 0, WHITE);
-	button(join, NO_ICON, submitting ? L"Подключение..." : L"Подключиться", L"Enter",
+	button(join, NO_ICON, submitting ? tr(UI_CONNECTING) : tr(UI_CONNECT), L"Enter",
 	       WHITE, available ? BLUE : 0x707070);
 }
 
 static void draw_login(void)
 {
 	if (dirty & PAGE) {
+		if (desktop_root())
+			badge(RECT(656, 22, 70, 30), L"root", WHITE, RED);
 		box(RECT(72, 70, 656, 460), 20, WHITE);
 		icon(RADIO, 121, 124, BLUE);
-		text(TITLE, 154, 124, INK, manual && chosen.secured ? L"Wi-Fi по паролю" :
-		     L"Подключение");
-		button(method, NO_ICON, manual ? L"Сети Wi-Fi" : L"Ввести имя",
+		text(TITLE, 154, 124, INK, manual && chosen.secured ? tr(UI_WIFI_PASSWORD) :
+		     tr(UI_CONNECTION));
+		button(method, NO_ICON, manual ? tr(UI_WIFI_LIST) : tr(UI_MANUAL_NAME),
 		       manual ? L"F2" : L"F3", INK, MIST);
-		button(cancel, BACK, L"Назад", L"Esc", INK, MIST);
+		button(cancel, BACK, tr(UI_BACK), L"Esc", INK, MIST);
 	}
 	if ((dirty & (PAGE | NAME)) || (edit_name && (dirty & INPUT)))
 		draw_name();
@@ -835,6 +876,35 @@ static void draw_login(void)
 	}
 }
 
+/* The welcome screen is bilingual before there is an interface language. */
+static void draw_language(void)
+{
+	static const uint32_t ocean[] = { 0x101a46, 0x244fd7, 0x59e1ff };
+	static const wchar_t *const names[] = { L"English", L"Русский" };
+
+	gradient(RECT(0, 0, WIDTH, HEIGHT), ocean);
+	box(RECT(144, 87, 512, 426), 24, WHITE);
+	icon(MARK, 198, 136, BLUE);
+	text(BOLD, 229, 136, INK, L"Mini Linux");
+	text(TITLE, 176, 191, INK, L"Choose your language");
+	text(BODY, 177, 226, GRAY, L"Выберите язык системы");
+	for (size_t i = 0; i < ARRAY_SIZE(choices); i++) {
+		struct rect r = choices[i];
+		bool active = selection == i;
+		int cy = r.y + r.h / 2;
+
+		box(r, 15, active ? BLUE : PAPER);
+		badge(RECT(r.x + 18, cy - 18, 36, 36), i ? L"2" : L"1",
+		      active ? BLUE : INK, WHITE);
+		text(BOLD, r.x + 74, cy, active ? WHITE : INK, L"%ls", names[i]);
+		icon(FORWARD, r.x + r.w - 35, cy, active ? WHITE : GRAY);
+	}
+	text(SMALL, 178, 469, GRAY, L"↑  ↓     Enter");
+	box(language_power, 12, PAPER);
+	icon(POWER, 568, 469, GRAY);
+	text(DETAIL, 588, 469, GRAY, L"F10");
+}
+
 static void draw(void)
 {
 	if (page == DESKTOP) {
@@ -842,7 +912,10 @@ static void draw(void)
 	} else {
 		if (dirty & PAGE)
 			box(RECT(0, 0, WIDTH, HEIGHT), 0, PAPER);
-		if (page == HOME)
+		if (page == LANGUAGE) {
+			if (dirty & PAGE)
+				draw_language();
+		} else if (page == HOME)
 			draw_home();
 		else if (page == NETWORKS)
 			draw_networks();
@@ -884,10 +957,14 @@ int main(void)
 	glfwSetMouseButtonCallback(window, on_click);
 	glfwSetScrollCallback(window, on_scroll);
 	while (!glfwWindowShouldClose(window)) {
+		bool root = desktop_root();
 		double timeout;
 
 		update_network();
-		timeout = desktop_update();
+		timeout = desktop_update(page == DESKTOP);
+		/* The shell can exit while the network page is in front. */
+		if (root != desktop_root())
+			dirty |= PAGE;
 		draw();
 		glfwWaitEventsTimeout(timeout);
 	}

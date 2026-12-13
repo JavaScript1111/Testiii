@@ -3,9 +3,11 @@
 #define MINI_DRAW_H
 
 #include "fb.h"
+#include "language.h"
 #include <wchar.h>
 
 /* Neutral surfaces and type; reserve colour for icons, actions and feedback. */
+#define BLACK 0x000000
 #define WHITE 0xffffff
 #define PAPER 0xf4f4f4
 #define MIST  0xe8e8e8
@@ -34,7 +36,8 @@ enum artwork {
 enum art_size { SMALL_ICON, LARGE_ICON, ORIGINAL_ICON };
 enum icon {
 	NO_ICON = -1, MARK, POWER, REFRESH, RADIO, ETHERNET, TIMER, DOWN, UP, FORWARD,
-	BACK, PLUS, EYE, HIDE, POINTER, GLOBE, DISCONNECTED, CLOSE, MINIMIZE, DUPLICATE, CUT, PASTE
+	BACK, PLUS, EYE, HIDE, POINTER, POINTER_FILL, LOCK, GLOBE, DISCONNECTED, CLOSE, MINIMIZE,
+	DUPLICATE, CUT, PASTE
 };
 
 /* Drawing uses layout units, with text and icons centered vertically. */
