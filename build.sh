@@ -34,18 +34,28 @@ python3 mini/assets.py > "$work/assets.h"
 
 # Cache the exact source releases, not host executables or shared libraries.
 download() {
-	local file=$1 url=$2 hash=$3
-	if [[ ! -f $file ]] || ! echo "$hash  $file" | sha256sum --status -c -; then
-		echo "Загрузка ${file##*/}"
-		curl -fsSL --retry 2 -H 'Accept: application/vnd.github.raw+json' "$url" -o "$file.part"
-		echo "$hash  $file.part" | sha256sum --quiet -c -
-		mv "$file.part" "$file"
+	local file=$1 hash=$2 url
+	shift 2
+	if [[ -f $file ]] && echo "$hash  $file" | sha256sum --status -c -; then
+		return 0
 	fi
+	for url in "$@"; do
+		echo "Загрузка ${file##*/} с $url"
+		if curl -fsSL --connect-timeout 10 --max-time 90 --retry 2 \
+			-H 'Accept: application/vnd.github.raw+json' "$url" -o "$file.part" &&
+			echo "$hash  $file.part" | sha256sum --quiet -c -; then
+			mv "$file.part" "$file"
+			return 0
+		fi
+	done
+	rm -f "$file.part"
+	echo "Не удалось получить проверенный файл ${file##*/}" >&2
+	return 1
 }
 
 fetch() {
 	local name=$1 archive=$work/$1.tar.gz
-	download "$archive" "$2" "$3"
+	download "$archive" "$3" "$2"
 	if [[ ! -d $work/$name ]]; then
 		mkdir -p "$work/$name.tmp"
 		tar -xzf "$archive" -C "$work/$name.tmp" --strip-components=1
@@ -138,9 +148,12 @@ EOF
 
 # Include only the firmware used by the supported USB devices, plus its notices.
 firmware() {
-	local base=https://api.github.com/repos/wkennington/linux-firmware/contents
 	local file=$work/firmware/${1##*/}
-	download "$file" "$base/$1?ref=20190514" "$2"
+	# Hosted runners share an unauthenticated API quota. Pin both paths to
+	# the same firmware release and accept only the original SHA-256.
+	download "$file" "$2" \
+		"https://api.github.com/repos/wkennington/linux-firmware/contents/$1?ref=20190514" \
+		"https://github.com/wkennington/linux-firmware/raw/20190514/$1"
 	echo "file /lib/firmware/$1 $file 0644 0 0" >> "$kernel/rootfs.list"
 }
 mkdir -p "$work/firmware"
