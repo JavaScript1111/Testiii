@@ -77,9 +77,16 @@ jobs:
             -addext 'basicConstraints=critical,CA:FALSE' -addext 'keyUsage=digitalSignature' \
             -addext 'extendedKeyUsage=codeSigning' -keyout "$MINI_EFI_KEY" -out "$MINI_EFI_CERT"
           log="$RUNNER_TEMP/release.log"
-          if ! timeout -k 20s 14m ./build.sh --release | tee "$log"; then
+          if ! timeout -k 20s 14m ./build.sh --release 2>&1 | tee "$log"; then
             phase=$(grep -E '^([1-4]/4  |Sources: |Inputs: |Package: )' "$log" | tail -1 || true)
             echo "::error::Release failed during: ${phase:-source downloads}"
+            # Keep the first compiler, linker or make errors on the check itself.
+            # Escape workflow command data; do not annotate the whole build log.
+            awk '/: (fatal )?error: |: undefined reference to |^make(\[[0-9]+\])?: \*\*\*/ {
+              gsub(/%/, "%25"); gsub(/\r/, "%0D")
+              print "::error::" substr($0, 1, 512)
+              if (++n == 5) exit
+            }' "$log"
             exit 1
           fi
           ccache -s
