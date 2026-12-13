@@ -1,0 +1,29 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# udhcpc hook: publish only successfully configured leases to the panel.
+set -e
+: "${interface:?Missing DHCP interface}"
+case "$1" in
+	deconfig)
+		rm -f /run/lease
+		: > /etc/resolv.conf
+		ip -4 addr flush dev "$interface"
+		;;
+	bound|renew)
+		: "${ip:?Missing DHCP address}" "${router:=}" "${dns:=}"
+		gateway=${router%% *}
+		server=${dns%% *}
+		ip addr replace "$ip/${mask:-24}" dev "$interface"
+		if [ -n "$gateway" ]; then
+			ip route replace default via "$gateway" dev "$interface"
+		else
+			ip route del default dev "$interface" 2>/dev/null || :
+		fi
+		for ns in $dns; do
+			printf 'nameserver %s\n' "$ns"
+		done > /etc/resolv.new
+		mv /etc/resolv.new /etc/resolv.conf
+		printf '%s %s %s\n' "$ip" "${gateway:--}" "${server:--}" > /run/lease.new
+		mv /run/lease.new /run/lease
+		;;
+esac
