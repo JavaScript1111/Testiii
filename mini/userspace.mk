@@ -36,6 +36,18 @@ $(obj)/lua.o: $(lua)/lua.c $(rules) | $(obj)
 $(WORK)/lua: $(lua_objs)
 	musl-gcc -static -s -Wl,--gc-sections $^ -lm -o $@
 
+# Same controllers as the PE build, in a separate static x86-64 process.
+# Give each translation unit its own entry point, never link it into panel.
+controllers := $(patsubst mini/clients/%.c,$(obj)/controller-%.o,$(wildcard mini/clients/[A-Z]*.c))
+$(obj)/controller-%.o: mini/clients/%.c $(rules) | $(obj)
+	$(compile) -Os -I$(GLFW)/include -DMINI_NATIVE_CLIENT -Dupdate=update_$*
+
+$(obj)/deskapp.o: mini/clients/native.c $(WORK)/bundled.inc $(rules) | $(obj)
+	$(compile) -Os -I$(WORK)
+
+$(WORK)/deskapp: $(obj)/deskapp.o $(controllers)
+	musl-gcc -static -s -Wl,--gc-sections $^ -o $@
+
 $(WORK)/fileops $(WORK)/winapp: $(WORK)/%: $(obj)/%.o
 	musl-gcc -static -s -Wl,--gc-sections $^ -o $@
 
@@ -56,3 +68,4 @@ $(obj)/%.o: mini/%.c $(rules) | $(obj)
 	$(compile) $(panel_flags)
 
 -include $(panel_objs:.o=.d) $(nl_objs:.o=.d) $(obj)/fileops.d $(obj)/winapp.d $(lua_objs:.o=.d)
+-include $(obj)/deskapp.d $(controllers:.o=.d)

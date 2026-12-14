@@ -78,8 +78,8 @@ static void option(struct rect r, bool selected, enum message title, enum messag
 	uint32_t accent = cold ? RED : BLUE;
 	int x = r.x + 53, y = r.y;
 
-	border(r, 14, selected ? 2 : 1, selected ? accent : EDGE, WHITE);
-	border(RECT(r.x + 18, y + 17, 22, 22), 11, 2, selected ? accent : GRAY, WHITE);
+	border(r, 14, selected ? 2 : 1, selected ? accent : EDGE, PAPER);
+	border(RECT(r.x + 18, y + 17, 22, 22), 11, 2, selected ? accent : GRAY, PAPER);
 	if (selected)
 		box(RECT(r.x + 23, y + 22, 12, 12), 6, accent);
 	text(BOLD, x, y + 28, INK, tr(title));
@@ -95,8 +95,8 @@ void restart_draw(void)
 		role = UI_RESET_RAM;
 	color = role == UI_KEEP_GUEST ? INK : RED;
 	desktop_background();
-	box(RECT(98, 54, 604, 492), 24, WHITE);
-	box(RECT(130, 82, 50, 50), 13, 0xe3efff);
+	border(RECT(98, 54, 604, 492), 24, 1, EDGE, CARD);
+	box(RECT(130, 82, 50, 50), 13, HIGHLIGHT);
 	icon(REFRESH, 155, 107, BLUE);
 	text(TITLE, 196, 107, INK, tr(UI_REBOOT));
 	text(SMALL, 130, 151, GRAY, tr(UI_CLOSE_APPS));
@@ -115,7 +115,7 @@ void restart_draw(void)
 	}
 	box(cancel, 12, PAPER);
 	center(BODY, cancel, INK, tr(UI_CANCEL));
-	box(confirm, 12, cold ? RED : BLUE);
+	box(confirm, 12, cold ? DANGER : PRIMARY);
 	center(BOLD, confirm, WHITE, tr(UI_RESTART_NOW));
 	present(RECT(0, 0, WIDTH, HEIGHT));
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Mini desktop window service. Each system app is a separate Win32 process.
- * Its only connection to the panel is this private request/reply socket.
+/* Mini desktop window service. Each system app has its own process.
+ * A private request/reply socket carries events; stderr is diagnostic only.
  * Imported programs use winapp and a PTY, never this interface.
  */
 #define _GNU_SOURCE
@@ -12,9 +12,15 @@
 #include <stdio.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 
-static bool failed[APP_COUNT];
-static struct session clients[APP_COUNT] = { [0 ... APP_COUNT - 1] = SESSION_INIT };
+#define SETUP_FAILED 126
+
+static bool prefer_native;
+static struct client {
+	struct session child;
+	bool native, failed;
+} clients[APP_COUNT] = { [0 ... APP_COUNT - 1] = { .child = SESSION_INIT } };
 
 const char *client_path(enum item item)
 {
@@ -41,71 +47,131 @@ enum item client_find(const char *path, const char *name)
 	return NONE;
 }
 
+static int stop(enum item item, int error)
+{
+	struct client *app = &clients[item];
+	char detail[161] = { 0 };
+	int status;
+
+	fb_watch(WATCH_CLIENT + item, -1);
+	/* Keep diagnostics off the binary socket and never give a controller
+	 * the serial console. Log at most one printable line on failure. */
+	if (error && app->child.request >= 0) {
+		ssize_t n = read(app->child.request, detail, sizeof(detail) - 1);
+
+		for (ssize_t i = 0; i < n; i++)
+			if (detail[i] < ' ' || detail[i] > '~') {
+				detail[i] = 0;
+				break;
+			}
+	}
+	status = session_stop(&app->child);
+	app->failed = false;
+	if (error) {
+		fprintf(stderr, "Mini Linux | %s (%s): %s", client_path(item),
+			app->native ? "deskapp" : "wibo", strerror(error));
+		if (WIFSIGNALED(status))
+			fprintf(stderr, ", signal %d", WTERMSIG(status));
+		else if (WIFEXITED(status) && WEXITSTATUS(status))
+			fprintf(stderr, ", exit %d", WEXITSTATUS(status));
+		fprintf(stderr, "%s%s\n", *detail ? ": " : "", detail);
+	}
+	return status;
+}
+
 void client_close(enum item item)
 {
-	fb_watch(WATCH_CLIENT + item, -1);
-	session_stop(&clients[item]);
-	failed[item] = false;
+	stop(item, 0);
 }
 
 bool client_active(enum item item)
 {
-	return clients[item].pid > 0;
+	return clients[item].child.pid > 0;
 }
 
 /* No client packet is expected outside a synchronous exchange. A hangup
  * also wakes the panel for a paused game or a minimized terminal. */
 bool client_failed(enum item item)
 {
-	if (!failed[item] && (!client_active(item) || !fb_ready(WATCH_CLIENT + item)))
+	if (clients[item].failed)
+		clients[item].failed = false;
+	else if (client_active(item) && fb_ready(WATCH_CLIENT + item))
+		stop(item, EPIPE);
+	else
 		return false;
-	client_close(item);
 	return true;
 }
 
-static void run_client(int fd, const char *path)
+static void run_client(int fd, int diagnostics, const char *path, bool native)
 {
 	/* Neither the interactive guest nor root. Even a privileged terminal
 	 * has an unprivileged controller with no PTY, shell pipe or file FD.
 	 */
 	char *const env[] = { "PATH=/bin", "HOME=/", NULL };
+	const char *loader = native ? "/bin/deskapp" : "/bin/wibo";
 	gid_t id = 1001;
 	struct stat st;
 
-	if (dup2(fd, 0) < 0 || dup2(fd, 1) < 0 || dup2(fd, 2) < 0 ||
+	if (dup2(fd, 0) < 0 || dup2(fd, 1) < 0 || dup2(diagnostics, 2) < 0 ||
 	    syscall(SYS_close_range, 3, ~0U, 0) || prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) ||
 	    setgroups(1, &id) || setgid(id) || setuid(id) || chdir(APP_DIR))
-		_exit(126);
+		goto failed;
 	/* The path passed to wibo must not be replaceable by either guest or
 	 * the window clients. The live administrator controls system files.
 	 */
-	if (stat(".", &st) || st.st_uid || (st.st_mode & 022))
-		_exit(126);
+	if (stat(".", &st))
+		goto failed;
+	if (st.st_uid || (st.st_mode & 022))
+		goto invalid;
 	fd = live_open(AT_FDCWD, path, 0);
-	if (fd < 0 || fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_uid || (st.st_mode & 022) ||
+	if (fd < 0 || fstat(fd, &st))
+		goto failed;
+	if (!S_ISREG(st.st_mode) || st.st_uid || (st.st_mode & 022) ||
 	    pe_type(fd, st.st_size) != PE_CONSOLE)
-		_exit(126);
-	execle("/bin/wibo", "wibo", path, "--desktop", (char *)NULL, env);
-	_exit(126);
+		goto invalid;
+	/* Only deskapp needs the open image to verify the exact build. */
+	if (native && (dup2(fd, 3) < 0 || fcntl(3, F_SETFD, 0)))
+		goto failed;
+	execle(loader, native ? "deskapp" : "wibo", path, "--desktop", (char *)NULL, env);
+	perror(loader);
+	_exit(127);
+invalid:
+	errno = ENOEXEC;
+failed:
+	perror("desktop client setup");
+	_exit(SETUP_FAILED);
 }
 
-static bool start(enum item item)
+static bool start(enum item item, bool native)
 {
-	struct session *s = &clients[item];
-	int pair[2];
+	struct session *s = &clients[item].child;
+	int pair[2], diagnostics[2], error;
 
 	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair))
 		return false;
+	if (pipe2(diagnostics, O_CLOEXEC | O_NONBLOCK)) {
+		error = errno;
+		close(pair[0]);
+		close(pair[1]);
+		errno = error;
+		return false;
+	}
 	s->pid = fork();
 	if (!s->pid)
-		run_client(pair[1], client_path(item));
+		run_client(pair[1], diagnostics[1], client_path(item), native);
+	error = errno;
 	close(pair[1]);
+	close(diagnostics[1]);
 	if (s->pid < 0) {
 		close(pair[0]);
+		close(diagnostics[0]);
+		errno = error;
 		return false;
 	}
 	s->fd = pair[0];
-	failed[item] = false;
+	s->request = diagnostics[0];
+	clients[item].native = native;
+	clients[item].failed = false;
 	fb_watch(WATCH_CLIENT + item, s->fd);
 	return true;
 }
@@ -114,24 +180,70 @@ static bool start(enum item item)
  * display pixels, PTY output or animation frames. Bound the wait even if
  * a system file was replaced by root or an application stops responding.
  */
+static int exchange(enum item item, const struct app_event *event, struct app_reply *reply)
+{
+	struct pollfd p = { .fd = clients[item].child.fd, .events = POLLIN };
+	int timeout = event->kind == OPEN_WINDOW ? 1500 : 500;
+	double deadline = glfwGetTime() + timeout / 1000.0;
+	ssize_t n;
+
+	do {
+		n = send(p.fd, event, sizeof(*event), MSG_NOSIGNAL | MSG_DONTWAIT);
+	} while (n < 0 && errno == EINTR);
+	if (n != sizeof(*event))
+		return n < 0 ? errno : EIO;
+	while (poll(&p, 1, timeout) < 0) {
+		if (errno != EINTR)
+			return errno;
+		timeout = (deadline - glfwGetTime()) * 1000;
+		if (timeout <= 0)
+			return ETIMEDOUT;
+	}
+	if (!p.revents)
+		return ETIMEDOUT;
+	do {
+		n = recv(p.fd, reply, sizeof(*reply), MSG_TRUNC | MSG_DONTWAIT);
+	} while (n < 0 && errno == EINTR);
+	if (n <= 0)
+		return n < 0 ? errno : EPIPE;
+	if (n != sizeof(*reply))
+		return EMSGSIZE;
+	if (reply->version != CLIENT_VERSION || reply->item != (int)item)
+		return EPROTO;
+	return 0;
+}
+
 const struct app_reply *client_send(enum item item, struct app_event event)
 {
 	static struct app_reply replies[APP_COUNT];
 	struct app_reply *r = &replies[item];
-	struct pollfd p = { .events = POLLIN };
 	bool opening = event.kind == OPEN_WINDOW;
+	bool native = client_active(item) ? clients[item].native : prefer_native;
+	int error, status;
 
-	if (!client_active(item) && (!opening || !start(item)))
+	if (!opening && !client_active(item))
 		return NULL;
-	p.fd = clients[item].fd;
-	if (send(p.fd, &event, sizeof(event), MSG_NOSIGNAL | MSG_DONTWAIT) != sizeof(event) ||
-	    poll(&p, 1, opening ? 3000 : 500) != 1 ||
-	    recv(p.fd, r, sizeof(*r), MSG_TRUNC | MSG_DONTWAIT) != sizeof(*r) ||
-	    r->version != CLIENT_VERSION || r->item != (int)item) {
-		fprintf(stderr, "No valid reply from %s\n", client_path(item));
-		client_close(item);
-		failed[item] = true;
-		return NULL;
+	for (;;) {
+		if (!client_active(item) && !start(item, native)) {
+			perror(client_path(item));
+			break;
+		}
+		error = exchange(item, &event, r);
+		if (!error) {
+			if (native && !prefer_native) {
+				fprintf(stderr, "Mini Linux | desktop: native controllers active\n");
+				prefer_native = true;
+			}
+			return r;
+		}
+		status = stop(item, error);
+		/* Retry only a window's initial handshake, never a live command.
+		 * A setup/validation failure is not a Win32 compatibility issue.
+		 */
+		if (!opening || native || (WIFEXITED(status) && WEXITSTATUS(status) == SETUP_FAILED))
+			break;
+		native = true;
 	}
-	return r;
+	clients[item].failed = true;
+	return NULL;
 }

@@ -162,7 +162,7 @@ void studio_draw(struct rect area, bool partial, bool covered)
 	if (partial && !controls)
 		return;
 	controls = false;
-	box(RECT(x + 450, y + 12, 188, 340), 0, WHITE);
+	box(RECT(x + 450, y + 12, 188, 340), 0, CARD);
 	text(BOLD, x + 461, y + 34, INK, tr(UI_MODEL));
 	box(at(area, reset), 8, PAPER);
 	icon(REFRESH, x + 613, y + 35, BLUE);
@@ -170,7 +170,7 @@ void studio_draw(struct rect area, bool partial, bool covered)
 		bool active = camera.model == i;
 		struct rect button = at(area, choice(i));
 
-		box(button, 9, active ? BLUE : PAPER);
+		box(button, 9, active ? PRIMARY : PAPER);
 		text(DETAIL, x + 471, button.y + 20, active ? WHITE : GRAY, L"%d", i + 1);
 		text(SMALL, x + 495, button.y + 20, active ? WHITE : INK, tr(names[i]));
 	}
@@ -181,12 +181,12 @@ void studio_draw(struct rect area, bool partial, bool covered)
 	center(BOLD, at(area, plus), BLUE, L"+");
 	swprintf(percent, ARRAY_SIZE(percent), L"%d%%", camera.zoom);
 	center(DETAIL, RECT(x + 505, y + 237, 75, 40), INK, percent);
-	box(at(area, play), 10, camera.speed ? 0x162858 : BLUE);
+	box(at(area, play), 10, camera.speed ? HIGHLIGHT : PRIMARY);
 	center(SMALL, at(area, play), WHITE, tr(camera.speed ? UI_PAUSE : UI_ROTATE));
-	box(RECT(x + 16, y + 355, 612, 37), 0, WHITE);
+	box(RECT(x + 16, y + 355, 612, 37), 0, CARD);
 	r = RECT(x + 16, y + 357, 127, 32);
-	box(r, 8, accelerated ? 0xd4f6ed : 0xe3efff);
-	center(DETAIL, r, accelerated ? 0x09624e : BLUE,
+	box(r, 8, accelerated ? 0x153b32 : HIGHLIGHT);
+	center(DETAIL, r, accelerated ? SUCCESS : BLUE,
 	       accelerated ? L"VirGL · 3D" : L"CPU · 3D");
 	text(DETAIL, x + 157, y + 373, GRAY, tr(UI_VIEW_HINT));
 	if (partial) {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Built into the standalone Lua CLI, not linked into the privileged panel. */
 #include "canvas.h"
+#include "palette.h"
 #include <errno.h>
 #include <lua.h>
 #include <lauxlib.h>
@@ -49,7 +50,7 @@ static void widget(lua_State *state, struct widget *w)
 		memcpy(w->text, s, len);
 		lua_pop(state, 1);
 	}
-	w->color = number(state, field, w->type == LABEL ? 0x161616 : 0x1559dc);
+	w->color = number(state, field, w->type == LABEL ? INK : PRIMARY);
 }
 
 static int show(lua_State *state)

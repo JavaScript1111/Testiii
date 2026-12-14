@@ -40,6 +40,10 @@ cmake --build "$work/dll-build" -j "$jobs" --target msvcrt ucrtbase
 if ! grep -Fq -- '-Ttext-segment=' "$loader/CMakeLists.txt"; then
 	patch --forward --fuzz=0 -d "$loader" -p1 < mini/wibo.diff
 fi
+# A VM can advertise FSGSBASE in CPUID without enabling it for userspace.
+if ! grep -Fq 'getauxval(AT_HWCAP2)' "$loader/src/setup_linux.cpp"; then
+	patch --forward --fuzz=0 -d "$loader" -p1 < mini/wibo-fsgsbase.diff
+fi
 cmake -G Ninja -S "$loader" -B "$work/wibo-build" -DCMAKE_BUILD_TYPE=MinSizeRel \
 	-DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DWIBO_VERSION=1.2.0 \
 	-DWIBO_ENABLE_LTO=OFF -DWIBO_ENABLE_FIXTURE_TESTS=OFF -DWIBO_ENABLE_WINE_DLLS=OFF \
@@ -82,6 +86,19 @@ for src in mini/clients/[A-Z]*.c; do
 	clients+=("${name%.c}.exe")
 	win32 "${name%.c}" -I"$work/glfw-3.4/include" mini/clients/main.c "$src"
 done
+# Bind the native compatibility path to the exact eight PE images in this
+# build. No wildcard over cached binaries, user programs or arbitrary names.
+python3 - "$work" "${clients[@]}" > "$work/bundled.inc.new" <<'PY'
+from pathlib import Path
+import sys
+
+for name in sys.argv[2:]:
+    path = Path(sys.argv[1]) / name
+    image = ''.join(f'\\x{byte:02x}' for byte in path.read_bytes())
+    print(f'CLIENT({path.stem}, "{image}")')
+PY
+install -C -m 0644 "$work/bundled.inc.new" "$work/bundled.inc"
+rm "$work/bundled.inc.new"
 install -C -m 0644 mini/Calc.c "$work/Calc.c"
 
 # The same notices travel with the installed binaries and in the ISO/ZIP.
@@ -100,7 +117,7 @@ install -C -m 0644 mini/Calc.c "$work/Calc.c"
 	printf '\n=== LLVM compiler-rt (i386 builtins) ===\n'
 	cat "$work/compiler-rt/LICENSE.TXT"
 	printf '\n=== Mini Linux changes, 2026-12-12 ===\n'
-	sed -n '/^Mini Linux,/p' mini/wibo.diff mini/winedll.diff
+	sed -n '/^Mini Linux,/p' mini/wibo.diff mini/wibo-fsgsbase.diff mini/winedll.diff
 } > "$work/Win32-LICENSE.new"
 install -C -m 0644 "$work/Win32-LICENSE.new" "$work/Win32-LICENSE"
 rm "$work/Win32-LICENSE.new"

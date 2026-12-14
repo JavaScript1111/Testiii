@@ -410,17 +410,17 @@ void auth_draw(bool full)
 	else if (busy)
 		prompt = tr(UI_CHECK_PASSWORD);
 	if (full) {
-		box(RECT(118, 92, 564, 416), 22, WHITE);
-		box(RECT(150, 122, 50, 50), 13, 0xe3efff);
+		border(RECT(118, 92, 564, 416), 22, 1, EDGE, CARD);
+		box(RECT(150, 122, 50, 50), 13, HIGHLIGHT);
 		icon(LOCK, 175, 147, BLUE);
 		text(TITLE, 217, 146, INK, tr(UI_ROOT_TITLE));
 		text(BODY, 150, 209, INK, tr(UI_SWITCH_INFO));
 		text(SMALL, 150, 239, GRAY, tr(UI_SWITCH_INFO_2));
 	} else {
-		box(form, 0, WHITE);
+		box(form, 0, CARD);
 	}
 	text(BOLD, 150, 292, INK, prompt);
-	border(RECT(150, 315, 500, 55), 11, 2, error ? RED : BLUE, WHITE);
+	border(RECT(150, 315, 500, 55), 11, 2, error ? RED : BLUE, PAPER);
 	for (size_t i = 0; typed[i]; i++, x += 7)
 		box(RECT(x, 340, 5, 5), 2, INK);
 	if (!busy)
@@ -428,7 +428,7 @@ void auth_draw(bool full)
 	text(DETAIL, 151, 392, error ? RED : GRAY, tr(error ? error : hint));
 	box(cancel, 11, PAPER);
 	center(SMALL, cancel, INK, tr(UI_CANCEL));
-	box(accept, 11, busy ? GRAY : BLUE);
+	box(accept, 11, busy ? MIST : PRIMARY);
 	center(SMALL, accept, WHITE, busy ? prompt : tr(stage == CREATE ? UI_NEXT : UI_ENABLE));
 	present(full ? RECT(0, 0, WIDTH, HEIGHT) : form);
 }

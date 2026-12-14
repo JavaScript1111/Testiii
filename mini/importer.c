@@ -233,7 +233,7 @@ static struct rect at(struct rect area, struct rect r)
 
 static void tab(struct rect r, enum message name, bool active)
 {
-	box(r, 9, active ? BLUE : PAPER);
+	box(r, 9, active ? PRIMARY : PAPER);
 	center(CAPTION, r, active ? WHITE : INK, tr(name));
 }
 
@@ -245,7 +245,7 @@ void importer_draw(struct rect area)
 	const wchar_t *status = error;
 	struct rect panel = RECT(x + 348, y + 74, 270, 238);
 
-	box(RECT(x + 9, y + 6, area.w - 18, area.h - 14), 0, WHITE);
+	box(RECT(x + 9, y + 6, area.w - 18, area.h - 14), 0, CARD);
 	if (desktop_root()) {
 		icon(LOCK, x + 317, y + 144, RED);
 		center(BOLD, RECT(x, y + 175, area.w, 42), INK, tr(UI_GUEST_EXE));
@@ -264,7 +264,7 @@ void importer_draw(struct rect area)
 			struct rect r = at(area, row(i));
 
 			if (entry == e)
-				box(r, 9, 0xe3efff);
+				box(r, 9, HIGHLIGHT);
 			artwork(ART_DOCUMENT, r.x + 23, r.y + 23, SMALL_ICON);
 			value(SMALL, r.x + 46, r.y + 23, 252, INK, entry->name, false);
 		}
@@ -289,10 +289,10 @@ void importer_draw(struct rect area)
 	if (status)
 		text(DETAIL, x + 18, y + 358, RED, L"%ls", status);
 	else if (installed)
-		text(CAPTION, x + 18, y + 358, 0x08765a, tr(UI_IMPORTED));
+		text(CAPTION, x + 18, y + 358, SUCCESS, tr(UI_IMPORTED));
 	else
 		text(DETAIL, x + 18, y + 358, GRAY, tr(pending ? UI_IMPORT_WAIT : UI_IMPORT_LIMIT));
-	box(at(area, install), 10, ready ? BLUE : PAPER);
+	box(at(area, install), 10, ready ? PRIMARY : PAPER);
 	center(CAPTION, at(area, install), ready ? WHITE : GRAY,
 	       tr(installed ? UI_SHOW_APP : UI_IMPORT));
 }

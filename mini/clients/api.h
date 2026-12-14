@@ -83,11 +83,11 @@ struct app_reply {
 _Static_assert(sizeof(struct app_event) == 32, "event size");
 _Static_assert(sizeof(struct app_reply) == 692, "reply size");
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(MINI_NATIVE_CLIENT)
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
-/* These functions are linked into distinct PE images, not into panel. */
+/* The PE and native builds share the same controller. Neither is in panel. */
 enum item update(const struct app_event *event, struct app_reply *out);
 #else
 #include <stdbool.h>

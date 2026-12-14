@@ -165,7 +165,7 @@ void terminal_draw(struct rect area, bool russian, bool partial)
 		text(MONO, x + 18, y + 28, WHITE, L"" SHELL_PATH);
 		text(MONO, x + 18, y + 56, WHITE, L"%ls", detail);
 	}
-	box(RECT(x + 12, y + 383, TERM_W - 24, 38), 0, WHITE);
+	box(RECT(x + 12, y + 383, TERM_W - 24, 38), 0, CARD);
 	if (notice)
 		text(DETAIL, x + 18, y + 404, RED, L"%ls%ls", notice,
 		     shell.fd < 0 ? tr(UI_RESTART) : L"");

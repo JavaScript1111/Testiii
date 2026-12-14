@@ -119,7 +119,7 @@ static void board(int x, int y)
 			int ex = bx + 7 + dx * 3 + dy * side;
 			int ey = by + 7 + dy * 3 + dx * side;
 
-			box(RECT(ex, ey, 4, 4), 2, INK);
+			box(RECT(ex, ey, 4, 4), 2, BLACK);
 		}
 	}
 }
@@ -140,7 +140,7 @@ void snake_draw(struct rect area)
 	wchar_t number[24];
 
 	/* Reset the text and antialiased corners even on a partial redraw. */
-	box(RECT(x + 10, y + 8, GAME_W - 16, GAME_H - 18), 0, WHITE);
+	box(RECT(x + 10, y + 8, GAME_W - 16, GAME_H - 18), 0, CARD);
 	board(x + 18, y + 18);
 	center(CAPTION, RECT(r.x, y + 12, r.w, 28), GRAY, tr(UI_SCORE));
 	swprintf(number, ARRAY_SIZE(number), L"%d", game.score);
@@ -153,10 +153,10 @@ void snake_draw(struct rect area)
 
 		a.x += x;
 		a.y += y;
-		box(a, 9, PAPER);
+		box(a, 9, MIST);
 		center(BOLD, a, INK, keys[i]);
 	}
-	box(r, 10, game.state == LOST ? RED : BLUE);
+	box(r, 10, game.state == LOST ? DANGER : PRIMARY);
 	center(CAPTION, r, WHITE, tr(actions[game.state]));
 	center(DETAIL, RECT(r.x, y + 319, r.w, 28), GRAY, tr(UI_SPACE));
 }

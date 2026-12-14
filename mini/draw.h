@@ -4,18 +4,8 @@
 
 #include "fb.h"
 #include "language.h"
+#include "palette.h"
 #include <wchar.h>
-
-/* Neutral surfaces and type; reserve colour for icons, actions and feedback. */
-#define BLACK 0x000000
-#define WHITE 0xffffff
-#define PAPER 0xf4f4f4
-#define MIST  0xe8e8e8
-#define EDGE  0xd2d2d2
-#define GRAY  0x3b3b3b
-#define INK   0x161616
-#define BLUE  0x1559dc
-#define RED   0xb92738
 
 struct rect {
 	int x, y, w, h;

@@ -15,7 +15,6 @@
 #define ADMIN "/root"
 #define ROWS 6
 #define LINES 14
-#define HIGHLIGHT 0xe3efff
 
 static const struct {
 	enum message label;
@@ -898,7 +897,7 @@ static void draw_list(struct rect area)
 		struct rect r = at(area, tools[i].r);
 
 		box(r, 9, paste && enabled ? HIGHLIGHT : PAPER);
-		icon(tools[i].image, r.x + 22, r.y + 21, enabled ? BLUE : 0x777777);
+		icon(tools[i].image, r.x + 22, r.y + 21, enabled ? BLUE : DIM);
 	}
 	box(at(area, system_apps), 9, HIGHLIGHT);
 	center(CAPTION, at(area, system_apps), BLUE, L"EXE");
@@ -966,8 +965,8 @@ static void draw_list(struct rect area)
 		if (actions[i].key == GLFW_KEY_P)
 			fg = BLUE;
 
-		box(r, 9, primary ? BLUE : PAPER);
-		center(DETAIL, r, primary ? WHITE : active ? fg : 0x767676, tr(actions[i].label));
+		box(r, 9, primary ? PRIMARY : PAPER);
+		center(DETAIL, r, primary ? WHITE : active ? fg : DIM, tr(actions[i].label));
 	}
 }
 
@@ -987,7 +986,7 @@ static void draw_preview(struct rect area)
 	int x = area.x, y = area.y;
 
 	if (can_edit || (pe == PE_CONSOLE && !desktop_root())) {
-		box(at(area, edit), 9, BLUE);
+		box(at(area, edit), 9, PRIMARY);
 		center(DETAIL, at(area, edit), WHITE, tr(pe == PE_CONSOLE ? UI_RUN : UI_EDIT));
 	}
 	box(at(area, RECT(14, 62, 628, 300)), 10, PAPER);
@@ -1015,7 +1014,7 @@ static void draw_preview(struct rect area)
 		text(DETAIL, x + 180, y + 382, GRAY, tr(UI_LINE),
 		     offset + 1, count, clipped ? tr(UI_TRUNCATED) : L"PgUp / PgDn");
 	}
-	text(DETAIL, x + 16, y + 382, BLACK, tr(UI_TO_FOLDER));
+	text(DETAIL, x + 16, y + 382, INK, tr(UI_TO_FOLDER));
 }
 
 static void draw_dialog(struct rect area, bool russian)
@@ -1039,7 +1038,7 @@ static void draw_dialog(struct rect area, bool russian)
 	text(BOLD, x + 82, y + 121, INK, L"%ls", tr(titles[view]));
 	if (editing()) {
 		text(DETAIL, x + 494, y + 121, GRAY, russian ? tr(UI_RU_KEYS) : L"EN  F8");
-		border(at(area, RECT(82, 151, 492, 53)), 9, 2, BLUE, WHITE);
+		border(at(area, RECT(82, 151, 492, 53)), 9, 2, BLUE, CARD);
 		value(BODY, x + 95, y + 177, 460, replace ? BLUE : INK, tail(input()), true);
 	} else {
 		value(BOLD, x + 82, y + (removed ? 160 : 177), 492, INK, request.source, false);
@@ -1057,9 +1056,9 @@ static void draw_dialog(struct rect area, bool russian)
 		text(DETAIL, x + 82, y + 229, GRAY, tr(UI_ABSOLUTE_PATH));
 	else if (replace)
 		text(DETAIL, x + 82, y + 229, GRAY, tr(UI_REPLACE_HINT));
-	box(at(area, cancel), 9, WHITE);
+	box(at(area, cancel), 9, CARD);
 	center(SMALL, at(area, cancel), INK, tr(UI_CANCEL));
-	box(button, 9, editing() ? BLUE : RED);
+	box(button, 9, editing() ? PRIMARY : DANGER);
 	if (!editing())
 		label = tr(pending ? UI_DELETING : UI_DELETE);
 	center(SMALL, button, WHITE, label);
@@ -1073,10 +1072,10 @@ void files_draw(struct rect area, bool russian, bool partial)
 
 	if (partial && editor_refresh(area, russian, error))
 		return;
-	box(RECT(x + 1, y + 1, FILES_W - 2, FILES_H - 14), 0, WHITE);
-	box(RECT(x + 14, y + FILES_H - 14, FILES_W - 28, 13), 0, WHITE);
+	box(RECT(x + 1, y + 1, FILES_W - 2, FILES_H - 14), 0, CARD);
+	box(RECT(x + 14, y + FILES_H - 14, FILES_W - 28, 13), 0, CARD);
 	box(at(area, up), 9, PAPER);
-	icon(BACK, x + 36, y + 31, BLACK);
+	icon(BACK, x + 36, y + 31, INK);
 	if (editor_active()) {
 		editor_draw(area, russian, error);
 	} else {

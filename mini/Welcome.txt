@@ -9,8 +9,9 @@ zoom with the wheel. 1–3 pick a model. Space pauses;
 R resets the camera. Look for VirGL or CPU below it.
 
 Files > EXE opens /Apps. Select Terminal.exe and press
-Enter, then Ctrl+Enter. Each desktop app runs its own
-.exe using the Mini Linux window service.
+Enter, then Ctrl+Enter. If wibo cannot start a desktop
+app, Mini Linux automatically tries a native version.
+Only the eight original files in /Apps qualify.
 
 To import a trusted .exe, start with ./run --import
 followed by a file or folder, or save it in Downloads.
@@ -48,7 +49,7 @@ Filesystem / opens the root. End jumps to the last item.
 Ctrl+C / Ctrl+X / Ctrl+V: copy, cut and paste.
 Delete removes a folder and all its contents.
 Enter confirms, Esc cancels. There is no trash folder.
-The black arrow goes back. Space pauses Snake.
+The left arrow goes back. Space pauses Snake.
 
 For root, click the lock in Files or Terminal, press F6
 or type su in Terminal. Enter a password twice on first

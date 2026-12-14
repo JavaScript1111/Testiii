@@ -25,9 +25,10 @@ countries. Указание авторства не передаёт прав н
 * Собственные программы Mini Linux, конфигурация, скрипты и сборка —
   GPL-2.0-only по их меткам SPDX. К этому же проекту относятся «Файлы»,
   «Терминал», «Змейка», графический редактор кода, модуль mini/luaui.c,
-  «3D-студия» и её модели, «Импорт EXE», клиенты в /Apps (mini/clients/),
-  оконная служба, загрузчик mini/winapp.c, примеры Counter.lua, Hello.sh,
-  Calc.c, Counter.c, Hello.c и собранные из них .exe, памятки Welcome.
+  «3D-студия» и её модели, «Импорт EXE», клиенты в /Apps и /bin/deskapp
+  (mini/clients/), оконная служба, загрузчик mini/winapp.c, примеры
+  Counter.lua, Hello.sh, Calc.c, Counter.c, Hello.c и собранные из них .exe,
+  памятки Welcome.
   Значки, маски и обои в Pictures/ созданы программно. Их исходники —
   mini/icons.py и mini/assets.py (GPL-2.0-only).
   Это не лицензия на весь состав ISO.
@@ -52,8 +53,9 @@ countries. Указание авторства не передаёт прав н
   на основе Wine (LGPL-2.1-or-later). Для математических функций см. также
   уведомления musl; для i386 builtins — LLVM compiler-rt (Apache-2.0 WITH
   LLVM-exception). Изменения 12.12.2026: mini/wibo.diff — совместимость
-  с GNU ld и GCC 12; mini/winedll.diff — обработка пустой цепочки SEH
-  в setjmp. Библиотеки Microsoft Windows в комплект не входят.
+  с GNU ld и GCC 12; mini/wibo-fsgsbase.diff — проверка доступности
+  инструкций FSGSBASE по данным ядра Linux; mini/winedll.diff — обработка
+  пустой цепочки SEH в setjmp. Библиотеки Microsoft Windows в комплект не входят.
 * TinyCC, Fabrice Bellard и другие авторы — GNU LGPL, см. COPYING версии 2.1
   и метки отдельных файлов. Для lib/libtcc1.c действует особое разрешение
   на компоновку; уведомления заголовков MinGW сохранены. Lua.exe — отдельная

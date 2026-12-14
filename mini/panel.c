@@ -461,7 +461,6 @@ static void badge(struct rect r, const wchar_t *key, uint32_t fg, uint32_t bg)
 static void button(struct rect r, enum icon image, const wchar_t *label, const wchar_t *key,
 		   uint32_t fg, uint32_t bg)
 {
-	bool primary = fg == WHITE;
 	int cy = r.y + r.h / 2;
 
 	box(r, 13, bg);
@@ -472,10 +471,7 @@ static void button(struct rect r, enum icon image, const wchar_t *label, const w
 	}
 	if (key) {
 		int width = text_width(SMALL, key) + 16;
-		uint32_t shade = bg == WHITE ? MIST : WHITE;
-
-		if (primary)
-			shade = bg == BLUE ? 0x1043aa : 0x343434;
+		uint32_t shade = bg == PRIMARY ? 0x1043aa : bg == MIST ? CARD : PAPER;
 
 		badge(RECT(r.x + r.w - width - 10, cy - 14, width, 28), key, fg, shade);
 		r.w -= width + 12;
@@ -561,10 +557,10 @@ static void on_click(GLFWwindow *window, int code, int action, int mods)
 static void choice(struct rect r, enum icon image, const wchar_t *title, const wchar_t *detail,
 		   const wchar_t *key, bool active)
 {
-	border(r, 16, active ? 2 : 1, active ? BLUE : EDGE, WHITE);
+	border(r, 16, active ? 2 : 1, active ? BLUE : EDGE, CARD);
 	icon(image, r.x + 34, r.y + 31, active ? BLUE : INK);
 	badge(RECT(r.x + r.w - 56, r.y + 15, 40, 28), key,
-	      active ? WHITE : INK, active ? BLUE : MIST);
+	      active ? WHITE : INK, active ? PRIMARY : MIST);
 	text(BOLD, r.x + 18, r.y + 66, INK, L"%ls", title);
 	text(SMALL, r.x + 18, r.y + 94, GRAY, L"%ls", detail);
 }
@@ -593,6 +589,7 @@ static void draw_link(void)
 	const wchar_t *headline = net.leased ? tr(UI_CONNECTED) : tr(UI_GETTING_IP);
 	const wchar_t *note = tr(notes[net.status]);
 	bool busy = net.status == CHECKING || net.status == RENEWING;
+	bool probe = net.leased && !busy, can_renew = net.carrier && !busy;
 	bool wired = net.ethernet && net.mode == NET_WIRED;
 	bool wireless = net.mode == NET_WIFI && net.carrier;
 	bool enter = (net.leased || desktop_started) && !offlining;
@@ -626,29 +623,27 @@ static void draw_link(void)
 	choice(offline, DISCONNECTED, tr(UI_OFFLINE), tr(UI_OFFLINE_MODE), L"F7",
 	       net.mode == NET_OFFLINE);
 
-	box(RECT(24, 206, 752, 184), 18, INK);
-	icon(GLOBE, 664, wireless ? 267 : 297, 0x83bbff);
+	box(RECT(24, 206, 752, 184), 18, 0x102743);
+	icon(GLOBE, 664, wireless ? 267 : 297, BLUE);
 	if (net.mode == NET_WIFI && net.radio.current.ssid[0]) {
-		text(SMALL, 47, 234, EDGE, L"Wi-Fi   /");
-		value(SMALL, 122, 234, 360, EDGE, net.radio.current.ssid, false);
+		text(SMALL, 47, 234, GRAY, L"Wi-Fi   /");
+		value(SMALL, 122, 234, 360, GRAY, net.radio.current.ssid, false);
 	} else {
-		text(SMALL, 47, 234, EDGE, wired ? L"Ethernet   /   eth0" : tr(UI_STATUS));
+		text(SMALL, 47, 234, GRAY, wired ? L"Ethernet   /   eth0" : tr(UI_STATUS));
 	}
 	text(TITLE, 45, 269, WHITE, L"%ls", headline);
 	if (!offlining && net.status == DHCP_FAILED && (net.dhcp_error || net.dhcp_status))
-		service_error(47, 303, MIST, DHCP_CLIENT, net.dhcp_error, net.dhcp_status);
+		service_error(47, 303, RED, DHCP_CLIENT, net.dhcp_error, net.dhcp_status);
 	else
-		text(BODY, 47, 303, MIST, L"%ls", note);
-	button(check, NO_ICON, tr(UI_CHECK), L"F5", WHITE, net.leased && !busy ? BLUE : GRAY);
-	button(scan, NO_ICON, tr(UI_SCAN), L"F2", INK, WHITE);
-	if (net.carrier && !busy)
-		button(renew, NO_ICON, tr(UI_RENEW), L"F6", INK, WHITE);
-	else
-		button(renew, NO_ICON, tr(UI_RENEW), L"F6", WHITE, GRAY);
+		text(BODY, 47, 303, INK, L"%ls", note);
+	button(check, NO_ICON, tr(UI_CHECK), L"F5", probe ? WHITE : DIM, probe ? PRIMARY : CARD);
+	button(scan, NO_ICON, tr(UI_SCAN), L"F2", INK, HIGHLIGHT);
+	button(renew, NO_ICON, tr(UI_RENEW), L"F6", can_renew ? INK : DIM,
+	       can_renew ? HIGHLIGHT : CARD);
 	if (wireless)
-		button(leave, NO_ICON, tr(UI_DISCONNECT), L"F4", RED, WHITE);
+		button(leave, NO_ICON, tr(UI_DISCONNECT), L"F4", RED, CARD);
 
-	box(RECT(24, 404, 752, 90), 16, WHITE);
+	box(RECT(24, 404, 752, 90), 16, CARD);
 	for (int i = 0; i < 3; i++) {
 		int x = 49 + i * 250;
 
@@ -659,7 +654,7 @@ static void draw_link(void)
 	}
 	box(proceed, 0, PAPER);
 	button(proceed, NO_ICON, desktop_started ? tr(UI_TO_DESKTOP) : tr(UI_CONTINUE),
-	       L"Enter", WHITE, enter ? BLUE : 0x707070);
+	       L"Enter", enter ? WHITE : GRAY, enter ? PRIMARY : MIST);
 }
 
 static void transfer(int x, enum icon arrow, const wchar_t *label, unsigned long long bytes)
@@ -689,7 +684,7 @@ static void draw_home(void)
 		text(BOLD, 74, 38, INK, L"Mini Linux");
 		box(RECT(207, 27, 1, 22), 0, EDGE);
 		if (desktop_root())
-			badge(RECT(224, 23, 70, 30), L"root", WHITE, RED);
+			badge(RECT(224, 23, 70, 30), L"root", WHITE, DANGER);
 		else
 			value(SMALL, 224, 39, 172, GRAY, system_name.release, false);
 		button(power, POWER, tr(UI_SHUTDOWN), NULL, INK, MIST);
@@ -724,9 +719,9 @@ static void draw_row(int index, bool partial)
 	int y = ROW_Y + index % ROWS * ROW_H;
 	struct rect r = RECT(32, y, 736, ROW_H);
 
-	box(r, 0, WHITE);
+	box(r, 0, CARD);
 	if (index == selected)
-		box(r, 13, MIST);
+		box(r, 13, HIGHLIGHT);
 	for (int bar = 0; bar < 4; bar++) {
 		int h = 7 + 6 * bar;
 
@@ -736,7 +731,7 @@ static void draw_row(int index, bool partial)
 	value(BOLD, 107, y + 34, 358, INK, ap->ssid, false);
 	if (net.radio.state == ASSOCIATED && net.radio.current.secured == ap->secured &&
 	    !strcmp(ap->ssid, net.radio.current.ssid))
-		text(SMALL, 483, y + 34, 0x006948, tr(UI_ACTIVE));
+		text(SMALL, 483, y + 34, SUCCESS, tr(UI_ACTIVE));
 	text(SMALL, 623, y + 34, GRAY, ap->secured ? L"WPA2" : tr(UI_OPEN));
 	icon(FORWARD, 739, y + 34, BLUE);
 	if (partial)
@@ -778,8 +773,8 @@ static void draw_networks(void)
 		button(back, BACK, tr(UI_BACK), NULL, INK, MIST);
 		text(TITLE, 192, 40, INK, tr(UI_WIFI_LIST));
 		if (desktop_root())
-			badge(RECT(478, 25, 60, 30), L"root", WHITE, RED);
-		button(add, PLUS, tr(UI_MANUAL_LOGIN), L"F3", WHITE, BLUE);
+			badge(RECT(478, 25, 60, 30), L"root", WHITE, DANGER);
+		button(add, PLUS, tr(UI_MANUAL_LOGIN), L"F3", WHITE, PRIMARY);
 	}
 	if (dirty & (PAGE | LINK | SEARCH))
 		draw_search(looking);
@@ -793,7 +788,7 @@ static void draw_networks(void)
 	}
 	previous = selected;
 	box(list, 0, PAPER);
-	box(list, 18, WHITE);
+	box(list, 18, CARD);
 	if (net.radio.start_error || net.radio.exit_status) {
 		service_error(75, 292, RED, SUPPLICANT, net.radio.start_error,
 			      net.radio.exit_status);
@@ -829,8 +824,8 @@ static void draw_networks(void)
 
 static void field(struct rect r, bool focus, const wchar_t *title)
 {
-	box(r, 0, WHITE);
-	border(r, 12, focus ? 2 : 1, focus ? BLUE : EDGE, WHITE);
+	box(r, 0, CARD);
+	border(r, 12, focus ? 2 : 1, focus ? BLUE : EDGE, PAPER);
 	text(SMALL, r.x + 19, r.y + 23, focus ? BLUE : GRAY, L"%ls", title);
 }
 
@@ -844,7 +839,7 @@ static void draw_name(void)
 		if (manual)
 			badge(layout, russian ? tr(UI_RU_KEYS) : L"EN  F8", INK, MIST);
 	} else {
-		box(input, 0, WHITE);
+		box(input, 0, PAPER);
 	}
 	if (!chosen.ssid[0])
 		text(BODY, 129, 238, GRAY, tr(UI_NAME_HINT));
@@ -866,15 +861,15 @@ static void draw_password(void)
 	struct rect input = RECT(118, 320, 512, 34);
 
 	if (!chosen.secured) {
-		box(pass_box, 13, 0xffefd1);
-		center(BODY, pass_box, 0x744109, tr(UI_UNSECURED));
+		box(pass_box, 13, 0x453117);
+		center(BODY, pass_box, 0xffd38a, tr(UI_UNSECURED));
 		return;
 	}
 	if (dirty & (PAGE | PASSWORD)) {
 		field(pass_box, focus, tr(UI_PASSWORD));
 		icon(show ? HIDE : EYE, 662, 322, GRAY);
 	} else {
-		box(input, 0, WHITE);
+		box(input, 0, PAPER);
 	}
 	if (!password[0] && !submitting)
 		text(BODY, 129, 337, GRAY, tr(UI_PASSWORD_HINT));
@@ -908,23 +903,23 @@ static void draw_message(void)
 		hint = error;
 		color = RED;
 	}
-	box(feedback, 0, WHITE);
+	box(feedback, 0, CARD);
 	if (net.radio.start_error || net.radio.exit_status)
 		service_error(106, 401, RED, SUPPLICANT, net.radio.start_error,
 			      net.radio.exit_status);
 	else
 		text(BODY, 106, 401, color, L"%ls", hint);
-	box(join, 0, WHITE);
+	box(join, 0, CARD);
 	button(join, NO_ICON, submitting ? tr(UI_CONNECTING) : tr(UI_CONNECT), L"Enter",
-	       WHITE, available ? BLUE : 0x707070);
+	       available ? WHITE : GRAY, available ? PRIMARY : MIST);
 }
 
 static void draw_login(void)
 {
 	if (dirty & PAGE) {
 		if (desktop_root())
-			badge(RECT(656, 22, 70, 30), L"root", WHITE, RED);
-		box(RECT(72, 70, 656, 460), 20, WHITE);
+			badge(RECT(656, 22, 70, 30), L"root", WHITE, DANGER);
+		box(RECT(72, 70, 656, 460), 20, CARD);
 		icon(RADIO, 121, 124, BLUE);
 		text(TITLE, 154, 124, INK, manual && chosen.secured ? tr(UI_WIFI_PASSWORD) :
 		     tr(UI_CONNECTION));
@@ -951,11 +946,11 @@ static void draw_language(void)
 	static const wchar_t *const names[] = { L"English", L"Русский" };
 
 	desktop_background();
-	box(RECT(144, 87, 512, 426), 24, WHITE);
+	border(RECT(144, 87, 512, 426), 24, 1, EDGE, CARD);
 	icon(MARK, 198, 136, BLUE);
 	text(BOLD, 229, 136, INK, L"Mini Linux");
 	if (desktop_root())
-		badge(RECT(550, 121, 74, 30), L"root", WHITE, RED);
+		badge(RECT(550, 121, 74, 30), L"root", WHITE, DANGER);
 	text(TITLE, 176, 191, INK, L"Choose your language");
 	text(BODY, 177, 226, GRAY, L"Выберите язык системы");
 	for (size_t i = 0; i < ARRAY_SIZE(choices); i++) {
@@ -963,9 +958,9 @@ static void draw_language(void)
 		bool active = selection == i;
 		int cy = r.y + r.h / 2;
 
-		box(r, 15, active ? BLUE : PAPER);
+		box(r, 15, active ? PRIMARY : PAPER);
 		badge(RECT(r.x + 18, cy - 18, 36, 36), i ? L"2" : L"1",
-		      active ? BLUE : INK, WHITE);
+		      active ? BLUE : INK, CARD);
 		text(BOLD, r.x + 74, cy, active ? WHITE : INK, L"%ls", names[i]);
 		icon(FORWARD, r.x + r.w - 35, cy, active ? WHITE : GRAY);
 	}
@@ -992,7 +987,7 @@ static void draw(void)
 		else
 			draw_login();
 		if (page != LANGUAGE && !client_active(NETWORK)) {
-			box(RECT(24, 205, 752, 185), 12, WHITE);
+			box(RECT(24, 205, 752, 185), 12, CARD);
 			center(BOLD, RECT(24, 249, 752, 38), RED, tr(UI_CLIENT_FAILED));
 			center(SMALL, RECT(24, 306, 752, 38), INK, L"/Apps/Network.exe  ·  F7");
 		}

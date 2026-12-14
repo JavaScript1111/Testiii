@@ -21,14 +21,20 @@ from traceback import extract_tb
 from PIL import Image
 
 
-BLACK = (0, 0, 0)
 APPS = ('computer', 'network', 'appearance', 'files', 'terminal', 'snake', 'studio', 'importer')
-BLUE = (21, 89, 220)
-HIGHLIGHT = (227, 239, 255)
-INK = (22, 22, 22)
-PAPER = (244, 244, 244)
-RED = (185, 39, 56)
+BLACK = (0, 0, 0)
+PAPER = (19, 19, 19)
+CARD = (36, 36, 36)
+MIST = (56, 56, 56)
+EDGE = (82, 82, 82)
+INK = (238, 238, 238)
 WHITE = (255, 255, 255)
+BLUE = (135, 194, 255)
+RED = (255, 138, 148)
+SUCCESS = (105, 224, 179)
+HIGHLIGHT = (27, 60, 96)
+PRIMARY = (21, 89, 220)
+DANGER = (185, 39, 56)
 
 
 def read_until(vm, marker, timeout, output=b''):
@@ -196,15 +202,24 @@ def click(stream, x, y):
         sleep(0.05)
 
 
-def desktop_client(vm, name, running=True):
-    # Check an actual Wibo process, not just a PE header or a window title.
-    command = [b'wibo', f'/Apps/{name}.exe'.encode(), b'--desktop']
+def desktop_client(vm, name, running=True, *, native=False):
+    # Require the real PE process on normal boots, the isolated static client
+    # in the recovery test, and neither process after closing the window.
+    args = [f'/Apps/{name}.exe'.encode(), b'--desktop']
     rows = [line.split() for line in console(vm, b'ps').splitlines()]
-    clients = [row for row in rows if row[4:] == command]
-    if [row[1] for row in clients] != ([b'desktop'] if running else []):
+    clients = [row for row in rows if row[5:] == args]
+    loader = b'deskapp' if native else b'wibo'
+    expected = [(b'desktop', loader)] if running else []
+    if [(row[1], row[4]) for row in clients] != expected:
         raise RuntimeError(f'Incorrect client for {name}: {clients!r}')
     if running:
-        return clients[0][0]
+        pid = clients[0][0]
+        status = console(vm, b'cat /proc/' + pid + b'/status').splitlines()
+        required = {b'Uid:' + 4 * b'\t1001', b'Gid:' + 4 * b'\t1001',
+                    b'CapEff:\t0000000000000000', b'NoNewPrivs:\t1'}
+        if not required.issubset(status):
+            raise RuntimeError(f'Unexpected privileges for {name} under {loader!r}')
+        return pid
 
 
 def taskbar(stream, app):
@@ -223,9 +238,12 @@ def wait_for_screen(stream, ppm, state, matches):
                 panel = image.crop((x, y, x + w, y + h))
                 if matches(panel.resize((800, 600), Image.Resampling.NEAREST)):
                     # Test the actual framebuffer, including glyph edges, at native size.
-                    for _, rgb in panel.getcolors(w * h):
+                    for count, rgb in panel.getcolors(w * h):
                         if 0 < max(rgb) - min(rgb) <= 12:
                             raise RuntimeError(f'Near-neutral pixel {rgb} on {state}')
+                        # Allow bright text, cursors and icons, not a light window or taskbar.
+                        if min(rgb) >= 200 and count > w * h // 12:
+                            raise RuntimeError(f'Large light surface {rgb} on {state}')
                     return w
         sleep(0.15)
     raise TimeoutError(f'Panel did not show {state}')
@@ -240,8 +258,8 @@ def pixels(ppm, rect):
 
 def home(stream, ppm):
     return wait_for_screen(stream, ppm, 'connection choices',
-                           lambda im: im.getpixel((40, 258)) == INK and
-                           im.getpixel((58, 212)) == INK and im.getpixel((608, 87)) == WHITE)
+                           lambda im: im.getpixel((40, 258)) == (16, 39, 67) and
+                           im.getpixel((58, 212)) == (16, 39, 67) and im.getpixel((608, 87)) == CARD)
 
 
 def choose_language(vm, stream, ppm, args):
@@ -249,8 +267,8 @@ def choose_language(vm, stream, ppm, args):
         return wait_for_screen(stream, ppm, state, matches)
 
     width = screen('English selected by default',
-                   lambda im: im.getpixel((160, 276)) == WHITE and
-                   im.getpixel((195, 271)) == BLUE and im.getpixel((195, 362)) == PAPER)
+                   lambda im: im.getpixel((160, 276)) == CARD and
+                   im.getpixel((195, 271)) == PRIMARY and im.getpixel((195, 362)) == PAPER)
     russian = args.usb or (args.wifi and not args.dual)
     if args.offline:
         # Move on the blue surface first, away from its text and other icons.
@@ -263,7 +281,7 @@ def choose_language(vm, stream, ppm, args):
     else:
         if russian:
             key(stream, 'down')
-            screen('Russian selected', lambda im: im.getpixel((195, 362)) == BLUE)
+            screen('Russian selected', lambda im: im.getpixel((195, 362)) == PRIMARY)
         key(stream, 'ret')
     home(stream, ppm)
     desktop_client(vm, 'Network')
@@ -282,44 +300,44 @@ def connected(stream, ppm, wired):
     edge = 25 if wired else 281
     return wait_for_screen(stream, ppm, 'active adapter and DHCP lease',
                            lambda im: im.getpixel((edge, 118)) == BLUE and
-                           im.getpixel((61, 338)) == BLUE and im.getpixel((528, 528)) == BLUE)
+                           im.getpixel((61, 338)) == PRIMARY and im.getpixel((528, 528)) == PRIMARY)
 
 
 def desktop(stream, ppm):
-    return wait_for_screen(stream, ppm, 'desktop, gradient and taskbar',
+    return wait_for_screen(stream, ppm, 'desktop, dark Ocean gradient and taskbar',
                            lambda im: im.getpixel((144, 544)) == PAPER and
-                           im.getpixel((710, 40)) == (67, 169, 216) and
-                           im.getpixel((300, 505))[2] < 150 and
-                           185 < im.getpixel((510, 245))[2] < 200 and
+                           im.getpixel((710, 40)) == (22, 91, 123) and
+                           im.getpixel((300, 505))[2] < 90 and
+                           100 < im.getpixel((510, 245))[2] < 115 and
                            im.getpixel((294, 400))[2] > im.getpixel((294, 400))[0])
 
 
-def desktop_controls(vm, stream, ppm):
+def desktop_controls(vm, stream, ppm, *, native=False):
     desktop_client(vm, 'Network', False)
     # App launch keys must not open a window or leave the desktop.
     for code in ('f1', 'f2', 'f3', 'f9'):
         key(stream, code)
         desktop(stream, ppm)
     click(stream, 56, 570)
-    wait_for_screen(stream, ppm, 'Start menu', lambda im: im.getpixel((20, 268)) == WHITE)
+    wait_for_screen(stream, ppm, 'Start menu', lambda im: im.getpixel((20, 268)) == CARD)
     qmp(stream, 'input-send-event', events=pointer(212, 343))
     wait_for_screen(stream, ppm, 'no highlight on mouseover',
                     lambda im: BLACK in im.crop((208, 340, 238, 374)).getdata() and
-                    im.getpixel((270, 348)) == im.getpixel((270, 154)) == WHITE)
+                    im.getpixel((270, 348)) == im.getpixel((270, 154)) == CARD)
     click(stream, 114, 153)
 
     def window():
         wait_for_screen(stream, ppm, 'system window',
-                        lambda im: im.getpixel((196, 250)) == WHITE and
-                        im.getpixel((193, 156)) == (210, 210, 210))
+                        lambda im: im.getpixel((196, 250)) == CARD and
+                        im.getpixel((193, 156)) == EDGE)
 
     window()
-    computer = desktop_client(vm, 'Computer')
+    computer = desktop_client(vm, 'Computer', native=native)
     click(stream, 593, 130)  # Minimize and restore from the taskbar.
     desktop(stream, ppm)
     taskbar(stream, 'computer')
     window()
-    if desktop_client(vm, 'Computer') != computer:
+    if desktop_client(vm, 'Computer', native=native) != computer:
         raise RuntimeError('Minimizing replaced the client')
     button = {'type': 'btn', 'data': {'button': 'left', 'down': True}}
     qmp(stream, 'input-send-event', events=pointer(353, 132) + [button])
@@ -327,8 +345,8 @@ def desktop_controls(vm, stream, ppm):
     # Observe the cached move while grabbed, not just the redraw on release.
     qmp(stream, 'input-send-event', events=pointer(403, 172))
     wait_for_screen(stream, ppm, 'window moved by dragging its title',
-                    lambda im: im.getpixel((246, 285)) == WHITE and
-                    im.getpixel((196, 250))[0] < 120)
+                    lambda im: im.getpixel((246, 285)) == CARD and
+                    im.getpixel((196, 250)) == (16, 34, 79))
     button['data']['down'] = False
     qmp(stream, 'input-send-event', events=[button])
     sleep(0.1)
@@ -337,7 +355,7 @@ def desktop_controls(vm, stream, ppm):
     wait_for_screen(stream, ppm, 'gradient choices',
                     lambda im: im.getpixel((205, 240)) == BLUE)
     desktop_client(vm, 'Computer', False)
-    desktop_client(vm, 'Appearance')
+    desktop_client(vm, 'Appearance', native=native)
     click(stream, 570, 250)
     wait_for_screen(stream, ppm, 'graphite gradient',
                     lambda im: im.getpixel((505, 240)) == BLUE and
@@ -366,7 +384,7 @@ def check_artwork(vm, stream, ppm):
                     lambda im: all(colorful(im, 174 + 48 * i) for i in range(len(APPS))))
 
 
-def check_studio(vm, stream, ppm):
+def check_studio(vm, stream, ppm, *, native=False):
     view = (162, 87, 587, 412)
     sky = (16, 27, 57)
 
@@ -374,23 +392,23 @@ def check_studio(vm, stream, ppm):
         wait_for_screen(stream, ppm, state, matches)
 
     taskbar(stream, 'studio')
-    screen('3D lighthouse', lambda im: im.getpixel((610, 150)) == BLUE and
+    screen('3D lighthouse', lambda im: im.getpixel((610, 150)) == PRIMARY and
            im.getpixel((172, 99)) == sky and im.getpixel((374, 250)) != sky)
-    desktop_client(vm, 'Studio')
+    desktop_client(vm, 'Studio', native=native)
     initial = pixels(ppm, view)
     screen('animated view', lambda im: im.crop(view).tobytes() != initial)
     key(stream, 'spc')
-    screen('pause rotation', lambda im: im.getpixel((610, 390)) == BLUE)
+    screen('pause rotation', lambda im: im.getpixel((610, 390)) == PRIMARY)
     still = pixels(ppm, view)
     sleep(.2)
     qmp(stream, 'screendump', filename=ppm)
     if pixels(ppm, view) != still:
         raise RuntimeError('Scene moved on pause')
     key(stream, '2')
-    screen('3D trefoil', lambda im: im.getpixel((610, 196)) == BLUE and
+    screen('3D trefoil', lambda im: im.getpixel((610, 196)) == PRIMARY and
            im.getpixel((374, 250)) == sky and im.crop(view).tobytes() != still)
     click(stream, 696, 243)
-    screen('3D robot', lambda im: im.getpixel((610, 242)) == BLUE and
+    screen('3D robot', lambda im: im.getpixel((610, 242)) == PRIMARY and
            im.getpixel((374, 250)) != sky)
     robot = pixels(ppm, view)
     key(stream, 'right')
@@ -418,7 +436,7 @@ def check_studio(vm, stream, ppm):
 
 
 def prompt(stream, ppm, y=131, root=False):
-    badge = RED if root else PAPER
+    badge = DANGER if root else PAPER
     cursor = 245 if root else 255
     wait_for_screen(stream, ppm, ('root' if root else 'guest') + ' PTY prompt',
                     lambda im: im.getpixel((688, 550)) == im.getpixel((663, 33)) == badge and
@@ -467,13 +485,13 @@ def check_apps(vm, stream, ppm, lang):
 
     taskbar(stream, 'files')
     row()
-    screen('black Back arrow', lambda im: BLACK in im.crop((162, 87, 190, 115)).getdata() and
+    screen('light Back arrow', lambda im: INK in im.crop((162, 87, 190, 115)).getdata() and
            BLUE not in im.crop((155, 81, 197, 121)).getdata())
     key(stream, 'end')
     key(stream, 'ret')
     screen('text preview', lambda im: im.getpixel((368, 316)) == PAPER and
            INK in im.crop((164, 142, 250, 158)).getdata() and
-           BLACK in im.crop((156, 440, 285, 464)).getdata())
+           INK in im.crop((156, 440, 285, 464)).getdata())
     click(stream, 176, 100)
     key(stream, 'ctrl', 'c')
     place(199)  # Documents
@@ -495,18 +513,18 @@ def check_apps(vm, stream, ppm, lang):
     type_keys(stream, 'w\n')
     row()
     key(stream, 'delete')
-    screen('confirm deletion', lambda im: im.getpixel((498, 343)) == RED)
+    screen('confirm deletion', lambda im: im.getpixel((498, 343)) == DANGER)
     check_file(b'Downloads/w')  # No deletion before confirmation.
     key(stream, 'ret')
     screen('empty folder', lambda im: im.getpixel((301, 242)) == HIGHLIGHT and
-           im.getpixel((580, 177)) == WHITE)
+           im.getpixel((580, 177)) == CARD)
     require(vm, b'[ ! -e Documents/u ] && [ ! -e Downloads/v ] && [ ! -e Downloads/w ]')
     key(stream, 'ctrl', 'n')
     type_keys(stream, 'd\n')
     row()
     key(stream, 'ret')
     screen('new folder', lambda im: im.getpixel((301, 242)) == PAPER and
-           im.getpixel((580, 177)) == WHITE)
+           im.getpixel((580, 177)) == CARD)
     key(stream, 'insert')
     type_keys(stream, 'a\n')
     row()
@@ -517,7 +535,7 @@ def check_apps(vm, stream, ppm, lang):
     key(stream, 'backspace')
     screen('return to parent', lambda im: im.getpixel((301, 242)) == HIGHLIGHT)
     key(stream, 'delete')
-    screen('folder warning', lambda im: im.getpixel((498, 343)) == RED and
+    screen('folder warning', lambda im: im.getpixel((498, 343)) == DANGER and
            RED in im.crop(feedback).getdata())
     warning = pixels(ppm, feedback)
     click(stream, 350, 356)  # Cancel must leave the entire tree alone.
@@ -525,7 +543,7 @@ def check_apps(vm, stream, ppm, lang):
     require(vm, b'[ -f Downloads/d/a ] && [ -f Downloads/d/.hidden ] && '
             b'[ -f Downloads/d/sub/210 ] && [ -f Downloads/d/sub/link/keep ]')
     key(stream, 'delete')
-    screen('folder confirmation', lambda im: im.getpixel((498, 343)) == RED)
+    screen('folder confirmation', lambda im: im.getpixel((498, 343)) == DANGER)
     # Replace the selected directory while the modal is up, then confirm.
     require(vm, b'mv Downloads/d Downloads/old && mkdir Downloads/d && touch Downloads/d/new')
     key(stream, 'ret')
@@ -537,10 +555,10 @@ def check_apps(vm, stream, ppm, lang):
     key(stream, 'f5')
     row()
     key(stream, 'delete')
-    screen('recursive delete', lambda im: im.getpixel((498, 343)) == RED)
+    screen('recursive delete', lambda im: im.getpixel((498, 343)) == DANGER)
     click(stream, 572, 356)
     screen('tree removed', lambda im: im.getpixel((301, 242)) == HIGHLIGHT and
-           im.getpixel((580, 177)) == WHITE)
+           im.getpixel((580, 177)) == CARD)
     require(vm, b'[ ! -e Downloads/d ] && [ -f Documents/keep ] && [ -f Documents/moved/new ]')
     place(328)  # The file worker must not be able to create files in /etc.
     key(stream, 'insert')
@@ -630,16 +648,16 @@ def check_import(vm, stream, ppm, host):
         wait_for_screen(stream, ppm, state, matches)
 
     def ready(im):
-        return im.getpixel((591, 440)) == BLUE
+        return im.getpixel((591, 440)) == PRIMARY
 
     def installed():
         screen('copied but not started', lambda im: ready(im) and
-               (8, 118, 90) in im.crop((167, 418, 561, 457)).getdata())
+               SUCCESS in im.crop((167, 418, 561, 457)).getdata())
         no_ptys(vm)
         require(vm, b'grep -q "populated 0" /sys/fs/cgroup/apps/cgroup.events')
 
     def preview():
-        screen('PE preview', lambda im: im.getpixel((674, 101)) == BLUE and
+        screen('PE preview', lambda im: im.getpixel((674, 101)) == PRIMARY and
                BLUE in im.crop((345, 140, 710, 170)).getdata())
 
     # Exercise the real Programs shortcut and the Windows-to-window route.
@@ -705,7 +723,7 @@ def check_import(vm, stream, ppm, host):
         taskbar(stream, 'importer')
         screen('restored importer', ready)
         key(stream, 'tab')
-    screen('Downloads EXE', lambda im: ready(im) and im.getpixel((346, 112)) == BLUE)
+    screen('Downloads EXE', lambda im: ready(im) and im.getpixel((346, 112)) == PRIMARY)
     require(vm, b'mv Downloads/Local.exe Downloads/bak && cp Apps/Calc.exe Downloads/Local.exe')
     key(stream, 'ret')
     screen('changed import rejected', lambda im: RED in im.crop((168, 415, 559, 465)).getdata())
@@ -717,7 +735,7 @@ def check_import(vm, stream, ppm, host):
     require(vm, b'echo keep >Apps/Local.exe')
     key(stream, 'f5')
     screen('refresh after import', lambda im: ready(im) and
-           (8, 118, 90) not in im.crop((167, 418, 561, 457)).getdata())
+           SUCCESS not in im.crop((167, 418, 561, 457)).getdata())
     key(stream, 'ret')
     screen('no overwrite', lambda im: RED in im.crop((168, 415, 559, 465)).getdata())
     require(vm, b'[ "$(cat Apps/Local.exe)" = keep ] && [ ! -e Apps/link.exe ] && '
@@ -740,7 +758,7 @@ def check_workspace(vm, stream, ppm):
 
     def listing():
         screen('directory rows', lambda im: HIGHLIGHT in im.crop((578, 160, 590, 387)).getdata()
-               and BLUE in im.crop((710, 432, 767, 438)).getdata())
+               and PRIMARY in im.crop((710, 432, 767, 438)).getdata())
 
     def source():
         screen('editable document', lambda im: im.getpixel((158, 391)) == (16, 28, 49))
@@ -750,7 +768,7 @@ def check_workspace(vm, stream, ppm):
 
     def result(error=False):
         screen('program exit status', lambda im: im.getpixel((706, 353)) == BLACK and
-               program_button(im, BLUE) and
+               program_button(im, PRIMARY) and
                (RED in im.crop((155, 438, 670, 465)).getdata()) == error)
 
     # The addresses are resolved by the session worker. These mounts used
@@ -775,7 +793,7 @@ def check_workspace(vm, stream, ppm):
     key(stream, 'end')
     screen('last file on a later page', lambda im: im.getpixel((581, 372)) == HIGHLIGHT)
     key(stream, 'ret')
-    screen('text edit available', lambda im: program_button(im, BLUE))
+    screen('text edit available', lambda im: program_button(im, PRIMARY))
     key(stream, 'ctrl', 'e')
     source()
     key(stream, 'ctrl', 'a')
@@ -789,7 +807,7 @@ def check_workspace(vm, stream, ppm):
     key(stream, 'ctrl', 's')
     screen('refuse stale save', lambda im: RED in im.crop((156, 436, 720, 466)).getdata())
     key(stream, 'esc')
-    screen('discard confirmation', lambda im: im.getpixel((500, 355)) == RED)
+    screen('discard confirmation', lambda im: im.getpixel((500, 355)) == DANGER)
     key(stream, 'ret')
     listing()
     require(vm, b'[ "$(cat many/z)" = external ]')
@@ -804,8 +822,9 @@ def check_workspace(vm, stream, ppm):
     require(vm, b'[ -x Apps/demo.lua ] && [ ! -e Apps/out ] && '
             b'[ ! -w /sys/fs/cgroup/apps/cgroup.kill ]')
     key(stream, 'ctrl', 'ret')
-    screen('Lua canvas', lambda im: im.getpixel((315, 281)) == BLUE and program_button(im, RED))
     label = (390, 195, 535, 235)
+    screen('Lua canvas', lambda im: im.getpixel((315, 281)) == PRIMARY and
+           program_button(im, DANGER) and INK in im.crop(label).getdata())
     initial = pixels(ppm, label)
     click(stream, 372, 298)
     screen('Lua counter click', lambda im: im.crop(label).tobytes() != initial)
@@ -843,7 +862,7 @@ def check_workspace(vm, stream, ppm):
     type_keys(stream, 'read x\necho $x>answer\nexit 7\n')
     key(stream, 'ctrl', 'ret')
     screen('interactive shell app', lambda im: im.getpixel((706, 353)) == BLACK
-           and program_button(im, RED))
+           and program_button(im, DANGER))
     type_keys(stream, 'hello\n')
     result(error=True)
     require(vm, b'[ "$(cat Apps/answer)" = hello ]')
@@ -853,7 +872,7 @@ def check_workspace(vm, stream, ppm):
     listing()
 
     def win32_prompt(y):
-        screen('Win32 console input', lambda im: program_button(im, RED) and
+        screen('Win32 console input', lambda im: program_button(im, DANGER) and
                im.getpixel((190, y)) == WHITE and im.getpixel((706, 353)) == BLACK)
         jobs = [row.split() for row in console(vm, b'ps').splitlines()]
         members = console(vm, b'cat /sys/fs/cgroup/apps/cgroup.procs').splitlines()[1:-1]
@@ -903,7 +922,7 @@ def check_workspace(vm, stream, ppm):
 
     def preview_exe():
         address('/home/guest/Apps/l.EXE')
-        screen('Win32 preview', lambda im: program_button(im, BLUE) and
+        screen('Win32 preview', lambda im: program_button(im, PRIMARY) and
                BLUE in im.crop((345, 140, 710, 170)).getdata())
 
     preview_exe()
@@ -931,7 +950,7 @@ def check_workspace(vm, stream, ppm):
 def password_dialog(stream, ppm, error=False):
     wait_for_screen(stream, ppm, 'root password' + (' rejected' if error else ''),
                     lambda im: im.getpixel((151, 342)) == (RED if error else BLUE) and
-                    im.getpixel((170, 337)) == BLUE and im.getpixel((518, 430)) == BLUE)
+                    im.getpixel((170, 337)) == BLUE and im.getpixel((518, 430)) == PRIMARY)
 
 
 def ptys(vm):
@@ -949,10 +968,10 @@ def no_ptys(vm):
         raise RuntimeError('Leftover PTY after closing the session')
 
 
-def processes(vm, root, background=False, terminal=True, app=False):
-    # The privileged shell/worker changes UID, its PE controller never does.
-    desktop_client(vm, 'Files')
-    desktop_client(vm, 'Terminal', terminal)
+def processes(vm, root, background=False, terminal=True, app=False, *, native=False):
+    # The privileged shell/worker changes UID, its controller never does.
+    desktop_client(vm, 'Files', native=native)
+    desktop_client(vm, 'Terminal', terminal, native=native)
     user = b'root' if root else b'guest'
     users = [b'guest', user] if terminal else [b'guest']
     # Check both jobs and their actual cgroup, not just the badge or the
@@ -978,7 +997,7 @@ def processes(vm, root, background=False, terminal=True, app=False):
 
 
 def files_home(stream, ppm, root):
-    badge = RED if root else PAPER
+    badge = DANGER if root else PAPER
     wait_for_screen(stream, ppm, 'fresh home and empty clipboard',
                     lambda im: im.getpixel((663, 33)) == im.getpixel((688, 550)) == badge and
                     im.getpixel((694, 105)) == PAPER and im.getpixel((301, 156)) == HIGHLIGHT and
@@ -996,13 +1015,13 @@ def check_root_app(vm, stream, ppm):
 
     def confirm():
         key(stream, 'ctrl', 'ret')
-        screen('confirm running as root', lambda im: im.getpixel((500, 355)) == RED and
-               im.getpixel((688, 550)) == RED)
+        screen('confirm running as root', lambda im: im.getpixel((500, 355)) == DANGER and
+               im.getpixel((688, 550)) == DANGER)
 
     key(stream, 'ctrl', 'l')
     type_keys(stream, '/home/guest/Apps/Calc.exe\n')
     screen('EXE preview as root', lambda im: RED in im.crop((345, 140, 710, 170)).getdata()
-           and im.getpixel((675, 104)) != BLUE)
+           and im.getpixel((675, 104)) != PRIMARY)
     key(stream, 'ctrl', 'ret')
     processes(vm, True)
     key(stream, 'esc')
@@ -1010,7 +1029,7 @@ def check_root_app(vm, stream, ppm):
     screen('home of root', lambda im: im.getpixel((301, 156)) == HIGHLIGHT)
     key(stream, 'ret')  # /root/Apps
     screen('empty Apps', lambda im: im.getpixel((301, 156)) == PAPER and
-           im.getpixel((580, 177)) == WHITE)
+           im.getpixel((580, 177)) == CARD)
     key(stream, 'ctrl', 'p')
     type_keys(stream, 'proof.sh\n')
     source()
@@ -1024,7 +1043,7 @@ def check_root_app(vm, stream, ppm):
     confirm()
     key(stream, 'ret')
     screen('root app PTY', lambda im: im.getpixel((706, 353)) == BLACK and
-           im.getpixel((675, 104)) == RED)
+           im.getpixel((675, 104)) == DANGER)
     processes(vm, True, app=True)
     require(vm, b'grep -q "uid=0(root) gid=0(root)" /etc/app')
     # Leave both the script and a background job running until logout.
@@ -1131,7 +1150,8 @@ def check_restarts(vm, stream, ppm, args, password):
         click(stream, 56, 570)
         click(stream, 136, 456)
         wait_for_screen(stream, ppm, 'Quick restart selected',
-                        lambda im: im.getpixel((159, 205)) == im.getpixel((408, 470)) == BLUE)
+                        lambda im: im.getpixel((159, 205)) == BLUE and
+                        im.getpixel((408, 470)) == PRIMARY)
 
     def restart(full, root):
         require(vm, b'touch marker')
@@ -1140,7 +1160,8 @@ def check_restarts(vm, stream, ppm, args, password):
             for code in ('meta_l', 'up', 'up', 'ret', 'down'):
                 key(stream, code)
             wait_for_screen(stream, ppm, 'Full reboot selected',
-                            lambda im: im.getpixel((159, 303)) == im.getpixel((408, 470)) == RED)
+                            lambda im: im.getpixel((159, 303)) == RED and
+                            im.getpixel((408, 470)) == DANGER)
             key(stream, 'ret')
         else:
             menu()
@@ -1270,9 +1291,63 @@ def check_restarts(vm, stream, ppm, args, password):
     prompt(stream, ppm)
     processes(vm, False)
     print('OK: Files login, live restart, guest logout, password, full reboot, VM RAM:', retained)
+    if not retained:
+        key(stream, 'f6')
+        password_dialog(stream, ppm)
+        type_keys(stream, new + '\n')
+        prompt(stream, ppm, root=True)
+        processes(vm, True)
+        check_recovery(vm, stream, ppm)
 
 
-def check_snake(vm, stream, ppm):
+def check_recovery(vm, stream, ppm):
+    # Start in the root terminal on the last offline boot. Disable the
+    # actual loader in guest RAM, not via a privileged debug switch.
+    type_keys(stream, 'mv /bin/wibo /bin/w;cd /Apps;mv Computer.exe c;ln Files.exe Computer.exe\n')
+    require(vm, b'[ ! -e /bin/wibo ] && [ /Apps/Computer.exe -ef /Apps/Files.exe ]')
+    taskbar(stream, 'network')
+    home(stream, ppm)
+    desktop_client(vm, 'Network', native=True)
+    key(stream, 'f7')
+    wait_for_screen(stream, ppm, 'back from offline mode',
+                    lambda im: im.getpixel((760, 105)) == BLACK and
+                    im.getpixel((663, 33)) == DANGER)
+    desktop_client(vm, 'Network', False)
+    # The PE exists and is valid but belongs to a different application.
+    taskbar(stream, 'computer')
+    wait_for_screen(stream, ppm, 'mismatched system PE rejected',
+                    lambda im: RED in im.crop((220, 220, 640, 260)).getdata())
+    desktop_client(vm, 'Computer', False)
+    taskbar(stream, 'terminal')
+    type_keys(stream, 'mv c Computer.exe\n')
+    require(vm, b'[ -s /Apps/Computer.exe ] && [ ! -e /Apps/c ]')
+    # Switching users must close both old PE controllers and recreate the
+    # PTY and file worker without relying on wibo, even for the next login.
+    key(stream, 'f6')
+    prompt(stream, ppm)
+    processes(vm, False, native=True)
+    type_keys(stream, 'echo alive >ok\n')
+    require(vm, b'grep -q alive ok')
+    key(stream, 'esc')
+    desktop(stream, ppm)
+    taskbar(stream, 'files')
+    files_home(stream, ppm, False)
+    click(stream, 765, 45)
+    desktop(stream, ppm)
+    taskbar(stream, 'importer')
+    wait_for_screen(stream, ppm, 'Import without wibo',
+                    lambda im: PRIMARY in (im.getpixel((176, 112)), im.getpixel((346, 112))))
+    desktop_client(vm, 'Import', native=True)
+    key(stream, 'esc')
+    desktop(stream, ppm)
+    desktop_controls(vm, stream, ppm, native=True)
+    check_studio(vm, stream, ppm, native=True)
+    check_snake(vm, stream, ppm, native=True)
+    no_ptys(vm)
+    print('OK: all eight desktop apps without wibo; mismatched PE refused')
+
+
+def check_snake(vm, stream, ppm, *, native=False):
     head = (181, 252, 70)
 
     def score():
@@ -1284,16 +1359,16 @@ def check_snake(vm, stream, ppm):
     wait_for_screen(stream, ppm, 'Snake board and apple',
                     lambda im: im.getpixel((485, 285)) == head and
                     im.getpixel((557, 286)) == (255, 70, 85))
-    desktop_client(vm, 'Snake')
+    desktop_client(vm, 'Snake', native=native)
     zero = score()
     click(stream, 707, 404)
     key(stream, 'spc')
     wait_for_screen(stream, ppm, 'paused game',
-                    lambda im: im.getpixel((639, 400)) == BLUE and
+                    lambda im: im.getpixel((639, 400)) == PRIMARY and
                     WHITE in im.crop((656, 396, 672, 415)).getdata())
     key(stream, 'ret')  # Continue straight, collect the apple and hit the wall.
     wait_for_screen(stream, ppm, 'Snake game over',
-                    lambda im: im.getpixel((610, 285)) == head and im.getpixel((639, 400)) == RED)
+                    lambda im: im.getpixel((610, 285)) == head and im.getpixel((639, 400)) == DANGER)
     if score() == zero:
         raise RuntimeError('Apple did not change the score')
     key(stream, 'ret')
@@ -1327,7 +1402,7 @@ def masked(stream, ppm, length):
 
 def manual_form(stream, ppm, available):
     click(stream, 372, 114)
-    color = BLUE if available else (112, 112, 112)
+    color = PRIMARY if available else MIST
     wait_for_screen(stream, ppm, 'physical keyboard form',
                     lambda im: im.getpixel((105, 226)) == BLUE and
                     im.getpixel((457, 459)) == color and im.getpixel((150, 555)) == PAPER)
@@ -1354,7 +1429,7 @@ def wifi_login(vm, stream, ppm, lab, dual):
         key(stream, 'f2')
         # The first row is selectable only after a real scan has completed.
         wait_for_screen(stream, ppm, 'a Wi-Fi network',
-                        lambda im: im.getpixel((48, 161)) == (232, 232, 232))
+                        lambda im: im.getpixel((48, 161)) == HIGHLIGHT)
         key(stream, 'ret')
     wait_for_screen(stream, ppm, 'password focus',
                     lambda im: im.getpixel((105, 322)) == BLUE)
@@ -1423,7 +1498,7 @@ def online(vm, stream, ppm, folder, args):
         manual_form(stream, ppm, False)
         key(stream, 'f9')
         wait_for_screen(stream, ppm, 'open network warning',
-                        lambda im: im.getpixel((122, 323)) == (255, 239, 209))
+                        lambda im: im.getpixel((122, 323)) == (69, 49, 23))
         key(stream, 'f9')
         key(stream, 'tab')
         key(stream, 'a')
@@ -1517,7 +1592,9 @@ def smoke(tmp, args):
         # One NIC is the AP's bridge port, the second is the client's eth0.
         cmd += ['-nic', 'user,model=virtio-net-pci,ipv6=off']
     elif wifi:
-        cmd += ['-append', 'vga=0x343']
+        # Only this test kernel boots with nofsgsbase. The 800x600 run
+        # exercises all eight PE clients and Calc.exe, not the fallback.
+        cmd += ['-append', 'vga=0x343', '-cpu', 'qemu64,+fsgsbase']
     if args.package:
         cmd = media_command(tmp, args.package, args.uefi, args.usb, args.secure_boot)
         if not args.uefi and not args.usb:
@@ -1533,6 +1610,8 @@ def smoke(tmp, args):
     try:
         guest_console(vm, args)
         print(f'QEMU start to guest console: {monotonic() - start:.2f}s')
+        if wifi and not args.dual:
+            require(vm, b'grep -q nofsgsbase /proc/cmdline && ! grep -q fsgsbase /proc/cpuinfo')
         with socket(AF_UNIX) as sock:
             sock.settimeout(10)
             sock.connect(monitor)

@@ -237,10 +237,10 @@ void program_draw(struct rect area, bool russian, bool exe)
 	last_layout = russian;
 	painted_tty = !graphical && child.fd >= 0 && !*status;
 	if (child.fd >= 0) {
-		box(button, 9, RED);
+		box(button, 9, DANGER);
 		center(SMALL, button, WHITE, tr(UI_STOP));
 	} else {
-		box(button, 9, BLUE);
+		box(button, 9, PRIMARY);
 		center(SMALL, button, WHITE, tr(exe ? UI_BACK : UI_EDIT));
 	}
 	if (graphical)

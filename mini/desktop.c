@@ -499,7 +499,7 @@ static void draw_shortcut(int i, bool active)
 	struct rect r = shortcut(i);
 
 	if (active)
-		box(r, 12, BLUE);
+		box(r, 12, PRIMARY);
 	artwork(items[i].image, r.x + r.w / 2, r.y + 39, LARGE_ICON);
 	center(CAPTION, RECT(r.x, r.y + 74, r.w, 30), WHITE, tr(items[i].label));
 }
@@ -547,7 +547,7 @@ static void draw_style(void)
 		struct rect r = sample(i);
 		bool active = i == theme;
 
-		border(r, 6, 3, active ? BLUE : EDGE, WHITE);
+		border(r, 6, 3, active ? BLUE : EDGE, CARD);
 		gradient(RECT(r.x + 6, r.y + 6, r.w - 12, r.h - 12), i);
 		center(BODY, RECT(r.x, r.y + r.h + 6, r.w, 34),
 		       active ? BLUE : INK, tr(themes[i]));
@@ -573,13 +573,13 @@ static void draw_window(const struct utsname *system)
 {
 	int x = window.x, y = window.y, w = window.w;
 
-	border(window, 14, 1, EDGE, WHITE);
+	border(window, 14, 1, EDGE, CARD);
 	artwork(items[opened].image, x + 30, y + 26, SMALL_ICON);
 	text(BOLD, x + 56, y + 26, INK, L"%ls", tr(items[opened].label));
 	if (client_active(opened) && has_access_button()) {
 		struct rect r = access_button();
 
-		box(r, 9, admin ? RED : PAPER);
+		box(r, 9, admin ? DANGER : PAPER);
 		icon(LOCK, r.x + 24, y + 26, admin ? WHITE : GRAY);
 		r.x += 36;
 		r.w -= 42;
@@ -608,9 +608,9 @@ static void draw_entry(int i)
 	struct rect r = entry(i);
 	int cy = r.y + r.h / 2;
 
-	box(r, 0, WHITE);
+	box(r, 0, CARD);
 	if (i == focus)
-		box(r, 9, MIST);
+		box(r, 9, HIGHLIGHT);
 	if (i == SHUTDOWN)
 		icon(POWER, 47, cy, RED);
 	else if (i == RESTART)
@@ -622,7 +622,7 @@ static void draw_entry(int i)
 
 static void draw_menu(void)
 {
-	box(menu_box, 16, WHITE);
+	border(menu_box, 16, 1, EDGE, CARD);
 	icon(MARK, 47, menu_box.y + 32, BLUE);
 	text(BOLD, 80, menu_box.y + 32, INK, L"Mini Linux");
 	box(RECT(28, menu_box.y + 59, 250, 1), 0, EDGE);
@@ -634,7 +634,7 @@ static void draw_bar(void)
 {
 	box(RECT(0, BAR_Y, WIDTH, HEIGHT - BAR_Y), 0, PAPER);
 	if (menu)
-		box(start, 10, WHITE);
+		box(start, 10, MIST);
 	icon(MARK, 39, 570, BLUE);
 	text(BOLD, 68, 570, INK, tr(UI_START));
 	box(RECT(141, 554, 1, 32), 0, EDGE);
@@ -643,7 +643,7 @@ static void draw_bar(void)
 		bool active = opened == (enum item)i;
 
 		if (active)
-			box(r, 9, WHITE);
+			box(r, 9, MIST);
 		artwork(items[i].image, r.x + r.w / 2, 569, SMALL_ICON);
 		if (running[i])
 			box(RECT(r.x + 10, r.y + r.h - 3, 26, 3), 1, active ? BLUE : GRAY);
@@ -851,7 +851,7 @@ void desktop_draw(const struct network *net, const struct utsname *system, bool 
 		if (admin) {
 			struct rect r = RECT(680, 546, 52, 24);
 
-			box(r, 6, RED);
+			box(r, 6, DANGER);
 			center(DETAIL, r, WHITE, L"root");
 		}
 		text(admin ? SMALL : BOLD, admin ? 738 : 703, 557, INK,

@@ -419,14 +419,14 @@ static void draw_text(struct rect area, int first, int last, bool partial)
 		if (!delta) {
 			if (current || edit.all)
 				box(RECT(area.x + 68, cy - CELL_ASCENT, 569, 20), 0,
-				    edit.all ? BLUE : ACTIVE_LINE);
+				    edit.all ? PRIMARY : ACTIVE_LINE);
 			swprintf(number, ARRAY_SIZE(number), L"%d", i + 1);
 			text(DETAIL, area.x + 62 - text_width(DETAIL, number), cy,
 			     current ? WHITE : NUMBER, L"%ls", number);
 		}
 		for (; pos <= edit.length; pos++) {
 			wchar_t ch = edit.buf[pos];
-			uint32_t ink = 0xf5f7fb;
+			uint32_t ink = INK;
 
 			if (!ch || ch == '\n') {
 				pos++;
@@ -466,9 +466,9 @@ static void confirm(struct rect area)
 	center(BOLD, RECT(r.x, r.y + 16, r.w, 54), INK, tr(root ? UI_ROOT_RUN : UI_UNSAVED));
 	value(SMALL, r.x + 32, r.y + 97, r.w - 64, INK, edit.name, false);
 	text(DETAIL, r.x + 32, r.y + 140, RED, L"%ls", tr(root ? UI_ROOT_WARNING : UI_NO_UNDO));
-	box(at(area, cancel), 9, WHITE);
+	box(at(area, cancel), 9, CARD);
 	center(SMALL, at(area, cancel), INK, tr(UI_CANCEL));
-	box(at(area, accept), 9, RED);
+	box(at(area, accept), 9, DANGER);
 	center(SMALL, at(area, accept), WHITE, tr(root ? UI_RUN : UI_DISCARD));
 }
 
@@ -479,7 +479,7 @@ static void draw_status(struct rect area, const wchar_t *error, bool partial)
 	struct rect status = at(area, RECT(14, 364, hint ? 628 : 236, 32));
 
 	if (partial)
-		box(status, 0, WHITE);
+		box(status, 0, CARD);
 	if (error) {
 		text(DETAIL, x + 16, y + 382, RED, L"%ls", error);
 	} else {
@@ -544,10 +544,10 @@ void editor_draw(struct rect area, bool russian, const wchar_t *error)
 		return;
 	}
 	text(DETAIL, x + 333, y + 31, GRAY, russian ? tr(UI_RU_KEYS) : L"EN  F8");
-	box(at(area, save), 9, edit.runnable ? PAPER : BLUE);
+	box(at(area, save), 9, edit.runnable ? PAPER : PRIMARY);
 	center(DETAIL, at(area, save), edit.runnable ? INK : WHITE, tr(UI_SAVE));
 	if (edit.runnable) {
-		box(at(area, run), 9, BLUE);
+		box(at(area, run), 9, PRIMARY);
 		center(SMALL, at(area, run), WHITE, tr(edit.c ? UI_BUILD_EXE : UI_RUN));
 	}
 	draw_text(area, edit.top, edit.top + ROWS - 1, false);

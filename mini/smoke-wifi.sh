@@ -67,8 +67,10 @@ file /etc/ap.conf $lab/ap.conf 0600 0 0
 file /bin/hostapd $hostap/hostapd/hostapd 0755 0 0
 file /bin/wpa_cli $hostap/wpa_supplicant/wpa_cli 0755 0 0
 EOF_LIST
-sed "s|^CONFIG_INITRAMFS_SOURCE=.*|CONFIG_INITRAMFS_SOURCE=\"$lab/files\"|" \
-	mini/kernel.config > "$lab/overlay"
+# Reuse this disposable kernel for the Win32 compatibility test: userspace
+# must not rely on FSGSBASE even if the virtual CPU advertises it in CPUID.
+sed -e "s|^CONFIG_INITRAMFS_SOURCE=.*|CONFIG_INITRAMFS_SOURCE=\"$lab/files\"|" \
+	-e 's/^CONFIG_CMDLINE="/CONFIG_CMDLINE="nofsgsbase /' mini/kernel.config > "$lab/overlay"
 printf 'CONFIG_MAC80211_HWSIM=y\nCONFIG_BRIDGE=y\n' >> "$lab/overlay"
 kmake=(make -s -j"${JOBS:-$(nproc)}" ARCH=x86_64 O="$kernel" LOCALVERSION=)
 "${kmake[@]}" KCONFIG_ALLCONFIG="$lab/overlay" allnoconfig

@@ -9,9 +9,9 @@ from PIL import Image, ImageDraw, ImageFont
 
 WIDTHS = (800, 1024)
 PALETTES = {
-    'Ocean': (0x0e173d, 0x1f44b9, 0x4dc3e0),
-    'Sunset': (0x29154b, 0x96368c, 0xff9c65),
-    'Graphite': (0x141414, 0x555555, 0xcecece),
+    'Ocean': (0x080f28, 0x142d65, 0x176781),
+    'Sunset': (0x1b102f, 0x532457, 0x994a41),
+    'Graphite': (0x0c0c0c, 0x272727, 0x505050),
 }
 # The ISO can be browsed without booting. Export the same artwork that
 # supplies the panel's compiled masks; no screenshots or mock windows.

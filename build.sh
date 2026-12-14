@@ -216,7 +216,7 @@ echo '3/4  GLFW, DRM, Lua and Win32'
 # build host has neither libdrm-dev nor a GPU. No install into /usr.
 kmake=(make -s -j"$jobs" ARCH=x86_64 O="$kernel" LOCALVERSION=)
 "${kmake[@]}" headers
-"${userspace[@]}" "$work/panel" "$work/fileops" "$work/winapp" "$work/lua"
+"${userspace[@]}" "$work/panel" "$work/deskapp" "$work/fileops" "$work/winapp" "$work/lua"
 sed -n '/^\* Copyright (C) 1994-/,/^\*\+\/$/ { /^\*\+\/$/d; s/^\* \?//p; }' \
 	"$work/lua-5.4.8/lua.h" > "$work/Lua-LICENSE.new"
 grep -q 'THE SOFTWARE IS PROVIDED' "$work/Lua-LICENSE.new"
@@ -293,6 +293,7 @@ file /bin/openssl /usr/bin/openssl 0755 0 0
 file /lib64/ld-linux-x86-64.so.2 /lib64/ld-linux-x86-64.so.2 0755 0 0
 file /etc/dhcp $root/mini/dhcp 0755 0 0
 file /bin/panel $work/panel 0755 0 0
+file /bin/deskapp $work/deskapp 0755 0 0
 file /bin/fileops $work/fileops 0755 0 0
 file /bin/winapp $work/winapp 0755 0 0
 file /bin/lua $work/lua 0755 0 0
