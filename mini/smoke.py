@@ -522,7 +522,7 @@ def check_apps(vm, stream, ppm, lang):
     prompt(stream, ppm)
     key(stream, 'esc')
     desktop(stream, ppm)
-    require(vm, b'[ ! -e /dev/pts/0 ]')
+    no_ptys(vm)
     if b'/bin/fileops' in console(vm, b'ps'):
         raise RuntimeError('Files worker still running after closing its window')
     print('OK: PNG bytes, guest PTY, UTF-8, shared files, copy, move, recursive delete and denials')
@@ -640,7 +640,8 @@ def check_workspace(vm, stream, ppm):
            and program_button(im, RED))
     type_keys(stream, 'hello\n')
     result(error=True)
-    require(vm, b'[ "$(cat Apps/answer)" = hello ] && [ ! -e /dev/pts/0 ]')
+    require(vm, b'[ "$(cat Apps/answer)" = hello ]')
+    no_ptys(vm)
     key(stream, 'esc')
     key(stream, 'esc')
     listing()
@@ -655,21 +656,44 @@ def password_dialog(stream, ppm, error=False):
                     im.getpixel((170, 337)) == BLUE and im.getpixel((518, 430)) == BLUE)
 
 
-def processes(vm, root, background=False, terminal=True):
-    # The shell and file worker may not finish exec in the same order.
+def ptys(vm):
+    # The new shell can reuse either old PTY number, or get a different
+    # one if the previous slaves have not finished closing yet.
+    names = b' '.join(console(vm, b'ls /dev/pts').splitlines()[1:-1]).split()
+    if b'ptmx' not in names:
+        raise RuntimeError('Missing devpts multiplexer')
+    names.remove(b'ptmx')
+    return names
+
+
+def no_ptys(vm):
+    if ptys(vm):
+        raise RuntimeError('Leftover PTY after closing the session')
+
+
+def processes(vm, root, background=False, terminal=True, app=False):
     user = b'root' if root else b'guest'
     users = [b'guest', user] if terminal else [b'guest']
+    # Check both jobs and their actual cgroup, not just the badge or the
+    # number of devices. Allow exec and cgroup.kill to finish in any order.
     end = monotonic() + 5
     while monotonic() < end:
         rows = [line.split() for line in console(vm, b'ps').splitlines()]
         shells = sorted(r[1] for r in rows if r[-2:] == [b'/bin/sh', b'-i'])
         workers = [r[1] for r in rows if r[4:5] == [b'/bin/fileops']]
         jobs = [r[1] for r in rows if r[-2:] == [b'sleep', b'73']]
-        if (shells == users and workers == [user]
-                and jobs == ([user] if background else [])):
+        scripts = [r for r in rows if r[4:] == [b'/bin/sh', b'/proc/self/fd/3']]
+        children = [r for r in rows if r[-2:] == [b'sleep', b'74']]
+        members = console(vm, b'cat /sys/fs/cgroup/apps/cgroup.procs').splitlines()[1:-1]
+        devices = ptys(vm)
+        if (shells == users and workers == [user] and jobs == ([user] if background else [])
+                and [r[1] for r in scripts] == [r[1] for r in children] == ([user] if app else [])
+                and sorted(members) == sorted(r[0] for r in scripts + children)
+                and len(devices) == int(terminal) + int(app)):
             return
         sleep(0.1)
-    raise RuntimeError('Incorrect session identities or leftover jobs')
+    raise RuntimeError(f'Incorrect session: {shells=}, {workers=}, {jobs=}, '
+                       f'{scripts=}, {children=}, {members=}, {devices=}')
 
 
 def files_home(stream, ppm, root):
@@ -707,12 +731,14 @@ def check_root_app(vm, stream, ppm):
     confirm()
     key(stream, 'esc')
     source()
-    require(vm, b'[ ! -e /etc/app ] && [ ! -e /dev/pts/1 ]')
+    processes(vm, True)
+    require(vm, b'[ ! -e /etc/app ]')
     confirm()
     key(stream, 'ret')
     screen('root app PTY', lambda im: im.getpixel((706, 353)) == BLACK and
            im.getpixel((675, 104)) == RED)
-    require(vm, b'[ -e /dev/pts/1 ] && grep -q "uid=0(root) gid=0(root)" /etc/app')
+    processes(vm, True, app=True)
+    require(vm, b'grep -q "uid=0(root) gid=0(root)" /etc/app')
     # Leave both the script and a background job running until logout.
     print('OK: root app requires confirmation, cancellation, separate PTY and UID 0')
 
@@ -765,15 +791,13 @@ def check_access(vm, stream, ppm):
     taskbar(stream, 'terminal')
     prompt(stream, ppm, root=True)
     type_keys(stream, 'umask 022;id>/etc/r;pwd>>/etc/r;sleep 73 &\n')
-    processes(vm, True, background=True)
-    require(vm, b'grep -q . /sys/fs/cgroup/apps/cgroup.procs')
+    processes(vm, True, background=True, app=True)
     output = console(vm, b'cat /etc/r')
     if b'uid=0(root) gid=0(root) groups=0(root)\n/root\n' not in output:
         raise RuntimeError('The graphical shell did not become root in /root')
     type_keys(stream, 'exit\n')
     prompt(stream, ppm)
-    files(False)  # Neither the root worker, clipboard nor sleep may survive.
-    require(vm, b'[ ! -e /dev/pts/1 ] && ! grep -q . /sys/fs/cgroup/apps/cgroup.procs')
+    files(False)  # Neither the root worker, app, clipboard nor either job may survive.
     taskbar(stream, 'terminal')
     key(stream, 'f8')  # Root passwords must still use US keys.
     click(stream, 594, 40)
@@ -799,7 +823,8 @@ def check_access(vm, stream, ppm):
     taskbar(stream, 'files')
     click(stream, 765, 45)  # Close Files, even if the refresh is still underway.
     desktop(stream, ppm)
-    require(vm, b'[ ! -e /dev/pts/0 ] && [ ! -w /etc ]')
+    no_ptys(vm)
+    require(vm, b'[ ! -w /etc ]')
     print('OK: su/F6, cancellation, mismatch, wrong password, root Files and PTY, guest logout')
     return password
 
@@ -839,7 +864,7 @@ def check_restarts(vm, stream, ppm, args, password):
         if mounts != console(vm, b'cat /proc/mounts'):
             raise RuntimeError('Changed or stacked mounts after restart')
         require(vm, b'[ ! -e marker ]' if full else b'[ -f marker ]')
-        require(vm, b'[ ! -e /dev/pts/0 ]')
+        no_ptys(vm)
         choose_language(vm, stream, ppm, args)
         if args.offline:
             key(stream, 'f7')
