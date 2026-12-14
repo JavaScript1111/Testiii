@@ -20,7 +20,7 @@ if [[ $(uname -sm) != 'Linux x86_64' ]]; then
 	echo 'Для сборки нужен Linux x86-64.' >&2
 	exit 1
 fi
-tools=(gcc g++ ar make bc flex bison lz4 curl musl-gcc python3 patch timeout dpkg-query openssl
+tools=(gcc g++ ar make bc flex bison lz4 curl iconv musl-gcc python3 patch timeout dpkg-query openssl
 	cmake ninja clang ld.lld llvm-ar llvm-ranlib llvm-dlltool objdump readelf)
 if [[ -n $mode ]]; then
 	tools+=(grub-mkrescue grub-script-check xorriso mformat mmd mcopy zip)
@@ -83,6 +83,20 @@ update_input "$work/assets.h"
 
 # Cache the exact upstream archives and firmware.
 inputs=()
+accept_input() {
+	local file=$1 hash=$2
+	# The contents API serves this notice as UTF-8, but the raw mirror
+	# and the original archive use Latin-1 for ®. Convert only that exact
+	# input. The packaged bytes must still pass the same UTF-8 checksum.
+	if [[ ${file##*/} == LICENCE.open-ath9k-htc-firmware ]] &&
+		echo "83870e84c54aa76be973a78387b342c80ef0908b8cb82edde6d54c511b18c16c  $file.part" |
+			sha256sum --status -c -; then
+		iconv -f ISO-8859-1 -t UTF-8 "$file.part" > "$file.utf8" || return 1
+		mv "$file.utf8" "$file.part" || return 1
+	fi
+	echo "$hash  $file.part" | sha256sum --quiet -c - && mv "$file.part" "$file"
+}
+
 download() {
 	local file=$1 hash=$2 url
 	shift 2
@@ -95,8 +109,7 @@ download() {
 		# Bound the entire attempt including any server-requested retry delay.
 		if timeout -k 5s 100s curl -fsSL --connect-timeout 10 --max-time 90 --retry 2 \
 			-H 'Accept: application/vnd.github.raw+json' "$url" -o "$file.part" &&
-			echo "$hash  $file.part" | sha256sum --quiet -c -; then
-			mv "$file.part" "$file"
+			accept_input "$file" "$hash"; then
 			return 0
 		fi
 	done
@@ -301,11 +314,27 @@ done
 # Include only the firmware used by the supported USB devices, plus its notices.
 firmware() {
 	local file=$work/firmware/${1##*/}
-	# Hosted runners share an unauthenticated API quota. Pin both paths to
-	# the same firmware release and accept only the original SHA-256.
-	download "$file" "$2" \
+	# Hosted runners share an unauthenticated API quota. Use the larger
+	# archive of the same 20190514 revision only if both small URLs fail.
+	if ! download "$file" "$2" \
 		"https://api.github.com/repos/wkennington/linux-firmware/contents/$1?ref=20190514" \
-		"https://github.com/wkennington/linux-firmware/raw/20190514/$1"
+		"https://github.com/wkennington/linux-firmware/raw/20190514/$1"; then
+		local rev=711d3297bac870af42088a467459a0634c1970ca
+		local tarball=$work/linux-firmware-$rev.tar.gz
+		local sha=c5f5e08c4aae5e42634af82715d0c583a9af2493e8b2a3eb3e6ce6c6e354d4a1
+
+		echo "Inputs: firmware archive fallback ($1)"
+		if [[ ! -f $tarball ]] || ! echo "$sha  $tarball" | sha256sum --status -c -; then
+			timeout -k 5s 150s curl -fsSL --connect-timeout 10 --max-time 120 --retry 2 \
+				"https://codeload.github.com/wkennington/linux-firmware/tar.gz/$rev" \
+				-o "$tarball.part"
+			echo "$sha  $tarball.part" | sha256sum --quiet -c -
+			mv "$tarball.part" "$tarball"
+		fi
+		# Never unpack the rest of linux-firmware or include it in the kit.
+		tar -xOzf "$tarball" --occurrence=1 "linux-firmware-$rev/$1" > "$file.part"
+		accept_input "$file" "$2"
+	fi
 	echo "file /lib/firmware/$1 $file 0644 0 0" >> "$list"
 }
 echo 'Inputs: Wi-Fi firmware'
