@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "draw.h"
 #include "rootfs.h"
+#include "mesh.h"
+#include "gpu.h"
 #include <sys/stat.h>
+#include <time.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -27,8 +30,11 @@ struct artwork_set {
 
 static uint32_t surface[MAX_HEIGHT][MAX_WIDTH], wallpaper[MAX_HEIGHT][MAX_WIDTH];
 static uint32_t (*frame)[MAX_WIDTH] = surface;
-static struct rect snapshot;
-static struct rect pointer;
+static struct rect snapshot, placed;
+static bool translated;
+static uint32_t patch[32][MAX_WIDTH];
+static struct rect viewport, pointer;
+static bool pending_mesh;
 static bool repaint_pointer;
 
 /* Scale positions, not pixels. The two edges of adjacent boxes must coincide. */
@@ -84,7 +90,7 @@ static void fill(struct rect r, int radius, uint32_t color)
 	/* Solid rows dominate large windows. Use the libc bulk fill for
 	 * black, and copy the first row for other flat rectangles.
 	 */
-	if (!radius && r.w >= 32 && r.h > 0) {
+	if (!radius && (r.w >= 32 || !color) && r.h > 0) {
 		uint32_t *first = &frame[r.y][r.x];
 
 		if (!color) {
@@ -203,6 +209,8 @@ int icon_file(const char *name)
 
 bool reload_artwork(void)
 {
+	static struct stat last[ARRAY_SIZE(sprites)];
+	time_t now = time(NULL);
 	char data[MAX_PNG];
 	bool changed = false;
 
@@ -213,10 +221,26 @@ bool reload_artwork(void)
 
 		if (fd >= 0) {
 			if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > 0 &&
-			    st.st_size <= MAX_PNG && read(fd, data, st.st_size) == st.st_size)
-				id = match_png(data, st.st_size);
+			    st.st_size <= MAX_PNG) {
+				const struct stat *old = &last[i];
+
+				/* Avoid rereading all PNGs while idle. Don't cache a
+				 * fresh write: timestamps can alias within a clock tick.
+				 */
+				if (st.st_ino == old->st_ino && st.st_dev == old->st_dev &&
+				    st.st_size == old->st_size && st.st_ctime == old->st_ctime &&
+				    st.st_ctim.tv_nsec == old->st_ctim.tv_nsec) {
+					id = loaded[i];
+				} else if (read(fd, data, st.st_size) == st.st_size) {
+					id = match_png(data, st.st_size);
+					if (st.st_ctime < now - 1)
+						last[i] = st;
+				}
+			}
 			close(fd);
 		}
+		if (id < 0)
+			last[i].st_size = 0;
 		changed |= loaded[i] != id;
 		loaded[i] = id;
 	}
@@ -360,7 +384,7 @@ void value(enum face face, int x, int cy, int width, uint32_t color, const char 
 
 static void commit(struct rect r)
 {
-	fb_present(frame, r.x, r.y, r.w, r.h, FB_PAINT, 0, 0);
+	fb_present(&frame[r.y][r.x], r.x, r.y, r.w, r.h, FB_PAINT, 0, 0);
 	if (r.x < pointer.x + pointer.w && r.x + r.w > pointer.x &&
 	    r.y < pointer.y + pointer.h && r.y + r.h > pointer.y)
 		repaint_pointer = true;
@@ -368,7 +392,48 @@ static void commit(struct rect r)
 
 void present(struct rect r)
 {
+	if (r.w == WIDTH && r.h == HEIGHT) {
+		translated = false;
+		if (!pending_mesh)
+			viewport.w = 0;
+	}
 	commit(pixels(r));
+}
+
+/* Monospace columns have a fixed physical pitch, not 10 layout units at
+ * fractional scale. Include the accent on Ё in the row above the baseline.
+ */
+static struct rect grid(int x, int cy, int start, int end, int rows)
+{
+	int w = letter(MONO, L'0')->advance;
+	int y = px(cy - CELL_ASCENT);
+
+	return RECT(px(x) + w * start, y, w * (end - start), px(cy - CELL_ASCENT + rows * 20) - y);
+}
+
+void clear_cells(int x, int cy, int start, int end, uint32_t color)
+{
+	fill(grid(x, cy, start, end, 1), 0, color);
+}
+
+void present_cells(int x, int cy, int start, int end, int rows)
+{
+	commit(grid(x, cy, start, end, rows));
+}
+
+bool draw_mesh(struct rect r, const struct mesh *mesh, bool partial, bool allow_gpu)
+{
+	r = pixels(r);
+	if (allow_gpu && gpu_mesh(mesh, r.w, r.h)) {
+		viewport = r;
+		pending_mesh = true;
+		return true;
+	}
+	viewport.w = 0;
+	rasterize(&frame[r.y][r.x], r.w, r.h, mesh);
+	if (partial)
+		commit(r);
+	return false;
 }
 
 void cache_wallpaper(void (*draw)(void))
@@ -380,72 +445,74 @@ void cache_wallpaper(void (*draw)(void))
 
 static void uncover(struct rect r)
 {
-	if (r.w <= 0 || r.h <= 0)
-		return;
-	for (int y = r.y; y < r.y + r.h; y++)
-		memcpy(&frame[y][r.x], &wallpaper[y][r.x], r.w * sizeof(uint32_t));
-	commit(r);
+	if (r.w > 0 && r.h > 0)
+		fb_present(&wallpaper[r.y][r.x], r.x, r.y, r.w, r.h, FB_PAINT, 0, 0);
 }
 
 void restore_wallpaper(int height, struct rect window)
 {
-	snapshot = pixels(window);
+	viewport.w = 0;
+	placed = snapshot = pixels(window);
+	translated = false;
 	memcpy(frame, wallpaper, px(height) * sizeof(*frame));
 }
 
-/* Only the antialiased outside edge of the 14-unit window border blends
- * with wallpaper. Rebuild it at the new position, not with old colours.
+/* Sample the layers only for the tiny areas that require alpha blending:
+ * pointer and rounded corners. Neither layer contains a cursor. The backing
+ * image of a grabbed window stays at its original, immutable coordinates.
  */
-static void corners(struct rect r)
+static void sample(struct rect r)
 {
 	int radius = px(14);
 
-	for (int i = 0; i < radius; i++) {
-		unsigned int a;
-		int cut = corner(radius, i, &a);
+	for (int i = 0; i < r.h; i++) {
+		int y = r.y + i, dy = y - placed.y;
+		int cut = 0, edge, left, right, start, end;
+		unsigned int a = 0;
+		uint32_t *row = patch[i];
 
-		for (int end = 0; end < 2; end++) {
-			int y = end ? r.y + r.h - 1 - i : r.y + i;
-			int l = r.x + cut, right = r.x + r.w - 1 - cut;
-
-			memcpy(&frame[y][r.x], &wallpaper[y][r.x], cut * sizeof(uint32_t));
-			memcpy(&frame[y][right + 1], &wallpaper[y][right + 1],
-			       cut * sizeof(uint32_t));
-			frame[y][l] = blend(wallpaper[y][l], EDGE, a);
-			frame[y][right] = blend(wallpaper[y][right], EDGE, a);
+		if (!translated || y >= px(540)) {
+			memcpy(row, &frame[y][r.x], r.w * 4);
+			continue;
 		}
-	}
-	for (int i = 0; i < 4; i++) {
-		int x = r.x + (i & 1 ? r.w - radius : 0);
-		int y = r.y + (i & 2 ? r.h - radius : 0);
-
-		commit(RECT(x, y, radius, radius));
+		memcpy(row, &wallpaper[y][r.x], r.w * 4);
+		if (dy < 0 || dy >= placed.h)
+			continue;
+		edge = dy < placed.h / 2 ? dy : placed.h - 1 - dy;
+		if (edge < radius)
+			cut = corner(radius, edge, &a);
+		left = placed.x + cut;
+		right = placed.x + placed.w - cut;
+		start = r.x > left ? r.x : left;
+		end = r.x + r.w < right ? r.x + r.w : right;
+		if (end <= start)
+			continue;
+		memcpy(row + (start - r.x), &frame[snapshot.y + dy][snapshot.x + start - placed.x],
+		       (end - start) * 4);
+		if (edge < radius && start == left)
+			row[start - r.x] = blend(wallpaper[y][start], EDGE, a);
+		if (edge < radius && end == right)
+			row[end - r.x - 1] = blend(wallpaper[y][end - 1], EDGE, a);
 	}
 }
 
-/* Translate the already rasterized window during a grab. Keep an exact
- * RAM shadow for the cursor and for fallback, even on an accelerated move.
- * On release re-rasterize at the final fractional layout phase.
+/* One direct copy from the original layer to scanout on the CPU, or two
+ * overlapping-safe blits between host textures on VirGL. No full-window
+ * memmove in guest RAM. Release redraws at the final fractional phase.
  */
 void slide_window(struct rect to)
 {
-	struct rect old = snapshot;
+	struct rect old = placed;
 	int x = px(to.x), y = px(to.y), w = old.w, h = old.h;
-	int top, bottom;
+	int top, bottom, radius = px(14);
 
 	if (x + w > fb_width)
 		x = fb_width - w;
 	if (y + h > px(540))
 		y = px(540) - h;
-	for (int i = 0; i < h; i++) {
-		int j = y > old.y ? h - i - 1 : i;
-
-		memmove(&frame[y + j][x], &frame[old.y + j][old.x], w * sizeof(uint32_t));
-	}
-	fb_present(frame, x, y, w, h, FB_MOVE, old.x, old.y);
-	snapshot = RECT(x, y, w, h);
-	repaint_pointer = true;
-	/* Restore only the strips of the old position now showing through. */
+	fb_present(&frame[snapshot.y][snapshot.x], x, y, w, h, FB_MOVE, old.x, old.y);
+	placed = RECT(x, y, w, h);
+	translated = repaint_pointer = true;
 	top = y > old.y ? y : old.y;
 	bottom = (y < old.y ? y : old.y) + h;
 	if (top >= bottom || abs(x - old.x) >= w) {
@@ -456,43 +523,72 @@ void slide_window(struct rect to)
 		uncover(RECT(old.x, top, x - old.x, bottom - top));
 		uncover(RECT(x + w, top, old.x - x, bottom - top));
 	}
-	corners(snapshot);
+	for (int i = 0; i < 4; i++) {
+		int cx = x + (i & 1 ? w - radius : 0);
+		int cy = y + (i & 2 ? h - radius : 0);
+
+		sample(RECT(cx, cy, radius, radius));
+		fb_present(patch[0], cx, cy, radius, radius, FB_PAINT, 0, 0);
+	}
 }
 
-/* The backing frame never contains the cursor. A move writes just the old
- * and new footprints, even when the pointer is clipped at a screen edge.
- */
+static bool over_view(struct rect r, bool read)
+{
+	int x = viewport.x + placed.x - snapshot.x, y = viewport.y + placed.y - snapshot.y;
+	int l = r.x > x ? r.x : x;
+	int t = r.y > y ? r.y : y;
+	int right = r.x + r.w < x + viewport.w ? r.x + r.w : x + viewport.w;
+	int bottom = r.y + r.h < y + viewport.h ? r.y + r.h : y + viewport.h;
+
+	if (!viewport.w || l >= right || t >= bottom)
+		return false;
+	if (read)
+		gpu_sample(&patch[t - r.y][l - r.x], l - x, t - y, right - l, bottom - t);
+	return true;
+}
+
 static void paint_cursor(int x, int y)
 {
 	const struct glyph *g = &icons[POINTER][fb_width == MAX_WIDTH];
-	uint32_t saved[32][32];
 	int w = g->width, h = g->height;
 
-	if (x < 0 || y < 0 || x >= fb_width || y >= fb_height ||
-	    w > (int)ARRAY_SIZE(saved[0]) || h > (int)ARRAY_SIZE(saved))
+	if (x < 0 || y < 0 || x >= fb_width || y >= fb_height || h > (int)ARRAY_SIZE(patch))
 		return;
 	if (x == pointer.x && y == pointer.y && pointer.w && !repaint_pointer)
 		return;
-	if (pointer.w && (x != pointer.x || y != pointer.y))
-		fb_present(frame, pointer.x, pointer.y, pointer.w, pointer.h,
+	if (pointer.w && (x != pointer.x || y != pointer.y)) {
+		const uint32_t *src = &frame[pointer.y][pointer.x];
+
+		if (translated) {
+			sample(pointer);
+			src = patch[0];
+		}
+		fb_present(src, pointer.x, pointer.y, pointer.w, pointer.h,
 			   FB_RESTORE, pointer.x, pointer.y);
+	}
 	if (x + w > fb_width)
 		w = fb_width - x;
 	if (y + h > fb_height)
 		h = fb_height - y;
 	pointer = RECT(x, y, w, h);
 	repaint_pointer = false;
-	for (int i = 0; i < h; i++)
-		memcpy(saved[i], &frame[y + i][x], w * sizeof(uint32_t));
-	paint(g, x, y, BLACK);
-	paint(&icons[POINTER_FILL][fb_width == MAX_WIDTH], x, y, WHITE);
-	fb_present(frame, x, y, w, h, FB_CURSOR, 0, 0);
-	for (int i = 0; i < h; i++)
-		memcpy(&frame[y + i][x], saved[i], w * sizeof(uint32_t));
+	sample(pointer);
+	over_view(pointer, true);
+	frame = patch;
+	paint(g, 0, 0, BLACK);
+	paint(&icons[POINTER_FILL][fb_width == MAX_WIDTH], 0, 0, WHITE);
+	frame = surface;
+	fb_present(patch[0], x, y, w, h, FB_CURSOR, 0, 0);
 }
 
-void cursor(int x, int y)
+bool cursor(int x, int y)
 {
+	if (pending_mesh) {
+		/* Compose after any full desktop paint, before the pointer. */
+		fb_present(NULL, viewport.x, viewport.y, viewport.w, viewport.h, FB_MESH, 0, 0);
+		repaint_pointer |= over_view(pointer, false);
+		pending_mesh = false;
+	}
 	paint_cursor(x, y);
-	fb_flush(frame);
+	return fb_flush();
 }

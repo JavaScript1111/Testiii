@@ -31,7 +31,7 @@ static inline bool contains(struct rect r, int x, int y)
 enum face { DETAIL, CAPTION, MONO, SMALL, BODY, BOLD, TITLE };
 enum artwork {
 	ART_COMPUTER, ART_NETWORK, ART_APPEARANCE, ART_FILES, ART_TERMINAL, ART_SNAKE,
-	ART_DOCUMENT
+	ART_DOCUMENT, ART_STUDIO
 };
 enum art_size { SMALL_ICON, LARGE_ICON, ORIGINAL_ICON };
 enum icon {
@@ -49,15 +49,21 @@ bool reload_artwork(void);
 int match_png(const char *data, size_t bytes);
 int icon_file(const char *name);
 void artwork(enum artwork id, int cx, int cy, enum art_size size);
+/* The native 1024-wide font needs one extra unit above the baseline for Й. */
+#define CELL_ASCENT (fb_width == WIDTH ? 10 : 11)
+void clear_cells(int x, int cy, int start, int end, uint32_t color);
+void present_cells(int x, int cy, int start, int end, int rows);
 void cell(int x, int cy, int column, wchar_t ch, uint32_t color, bool caret);
 void text(enum face face, int x, int cy, uint32_t color, const wchar_t *fmt, ...);
 int text_width(enum face face, const wchar_t *s);
 void center(enum face face, struct rect r, uint32_t color, const wchar_t *label);
 void value(enum face face, int x, int cy, int width, uint32_t color, const char *s, bool editing);
+struct mesh;
+bool draw_mesh(struct rect r, const struct mesh *mesh, bool partial, bool allow_gpu);
 void cache_wallpaper(void (*draw)(void));
 void restore_wallpaper(int height, struct rect window);
 void slide_window(struct rect to);
 void present(struct rect r);
-void cursor(int x, int y);
+bool cursor(int x, int y);
 
 #endif

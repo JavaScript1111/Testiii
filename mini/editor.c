@@ -19,6 +19,12 @@
 static const struct rect save = { 402, 10, 116, 42 }, run = { 526, 10, 116, 42 };
 static const struct rect cancel = { 128, 262, 175, 46 }, accept = { 348, 262, 182, 46 };
 static const struct rect code = { 14, 62, 628, 300 };
+struct code_cell {
+	wchar_t ch;
+	uint32_t ink;
+	int caret;
+};
+
 static struct {
 	enum { CLOSED, SOURCE, DISCARD, CONFIRM_ROOT, OUTPUT } mode;
 	struct document saved;
@@ -27,9 +33,12 @@ static struct {
 	wchar_t buf[TEXT_LIMIT + 1];
 	int length, pos, top, left, row, col, lines;
 	size_t bytes;
-	bool runnable, lua, dirty, all, run_after_save;
+	bool runnable, lua, c, exe, dirty, all, run_after_save;
 	bool painted, was_dirty, was_all, was_russian;
 	int first, last;
+	struct code_cell active[COLS];
+	const wchar_t *old_note;
+	bool had_error;
 } edit;
 
 static int advance(int col, wchar_t ch)
@@ -124,6 +133,9 @@ bool editor_open(const char *path, const char *name, const struct document *doc)
 	edit.bytes = strlen(doc->text);
 	edit.runnable = runtime != NULL;
 	edit.lua = runtime && !strcmp(runtime, LUA_BIN);
+	edit.c = runtime && !strcmp(runtime, WIN_APP);
+	if (edit.c && desktop_root())
+		edit.runnable = false;
 	locate();
 	return true;
 }
@@ -132,12 +144,26 @@ static void launch(void)
 {
 	const struct program app = { edit.path, edit.name, &edit.saved };
 
+	if (desktop_root() && (edit.c || edit.exe)) {
+		edit.note = tr(UI_GUEST_EXE);
+		return;
+	}
 	if (desktop_root() && edit.mode != CONFIRM_ROOT) {
 		edit.mode = CONFIRM_ROOT;
 		return;
 	}
 	program_start(&app);
 	edit.mode = OUTPUT;
+}
+
+void editor_exe(const char *path, const char *name, struct revision version)
+{
+	editor_close();
+	edit.exe = true;
+	edit.path = path;
+	edit.name = name;
+	edit.saved.version = version;
+	launch();
 }
 
 void editor_save(struct file_request *req)
@@ -227,6 +253,8 @@ enum editor_action editor_key(int key, int mods)
 
 	if (edit.mode == OUTPUT) {
 		if (key == GLFW_KEY_ESCAPE) {
+			if (edit.exe)
+				return EDIT_LEAVE;
 			program_close();
 			edit.mode = SOURCE;
 		} else {
@@ -333,22 +361,52 @@ static struct rect at(struct rect area, struct rect r)
 
 static bool starts_comment(int pos)
 {
+	if (edit.c)
+		return edit.buf[pos] == '/' && edit.buf[pos + 1] == '/';
 	if (!edit.lua)
 		return edit.buf[pos] == '#';
 	return (!pos && edit.buf[0] == '#' && edit.buf[1] == '!') ||
 	       (edit.buf[pos] == '-' && edit.buf[pos + 1] == '-');
 }
 
+/* Even a one-character edit can recolor an entire string or comment.
+ * Compare the styled cells, not just the old/new cursor positions.
+ */
+static void draw_line(int x, int cy, struct code_cell line[COLS], bool current, bool delta)
+{
+	int l = 0, r = COLS;
+
+	if (current && !edit.all)
+		line[edit.col - edit.left].caret = true;
+	if (delta) {
+		while (l < r && !memcmp(line + l, edit.active + l, sizeof(*line)))
+			l++;
+		while (l < r && !memcmp(line + r - 1, edit.active + r - 1, sizeof(*line)))
+			r--;
+		if (l == r)
+			return;
+		clear_cells(x, cy, l, r, ACTIVE_LINE);
+	}
+	for (int i = l; i < r; i++)
+		if (line[i].ch || line[i].caret)
+			cell(x, cy, i, line[i].ch, line[i].ink, line[i].caret);
+	if (current)
+		memcpy(edit.active, line, sizeof(edit.active));
+	if (delta)
+		present_cells(x, cy, l, r, 1);
+}
+
 static void draw_text(struct rect area, int first, int last, bool partial)
 {
 	int pos = position(first, 0);
-	struct rect dirty = RECT(area.x + 14, area.y + 72 + (first - edit.top) * 20,
-				 628, (last - first + 1) * 20);
+	int top = area.y + 82 - CELL_ASCENT + (first - edit.top) * 20;
+	struct rect dirty = RECT(area.x + 14, top, 628, (last - first + 1) * 20);
+	bool delta = partial && first == last && first == edit.row && !edit.all;
 
-	if (partial) {
+	if (partial && !delta) {
 		box(dirty, 0, CODE_BG);
 		box(RECT(area.x + 22, dirty.y, 46, dirty.h), 0, GUTTER);
-	} else {
+	} else if (!partial) {
 		box(at(area, code), 8, CODE_BG);
 		box(at(area, RECT(22, 62, 46, 300)), 0, GUTTER);
 	}
@@ -356,19 +414,21 @@ static void draw_text(struct rect area, int first, int last, bool partial)
 		int cy = area.y + 82 + 20 * (i - edit.top), col = 0;
 		bool current = i == edit.row, comment = false;
 		wchar_t quote = 0, number[8];
+		struct code_cell line[COLS] = { 0 };
 
-		if (current || edit.all)
-			box(RECT(area.x + 68, cy - 10, 569, 20), 0, edit.all ? BLUE : ACTIVE_LINE);
-		swprintf(number, ARRAY_SIZE(number), L"%d", i + 1);
-		text(DETAIL, area.x + 62 - text_width(DETAIL, number), cy,
-		     current ? WHITE : NUMBER, L"%ls", number);
+		if (!delta) {
+			if (current || edit.all)
+				box(RECT(area.x + 68, cy - CELL_ASCENT, 569, 20), 0,
+				    edit.all ? BLUE : ACTIVE_LINE);
+			swprintf(number, ARRAY_SIZE(number), L"%d", i + 1);
+			text(DETAIL, area.x + 62 - text_width(DETAIL, number), cy,
+			     current ? WHITE : NUMBER, L"%ls", number);
+		}
 		for (; pos <= edit.length; pos++) {
 			wchar_t ch = edit.buf[pos];
 			uint32_t ink = 0xf5f7fb;
 
 			if (!ch || ch == '\n') {
-				if (pos == edit.pos && !edit.all)
-					cell(area.x + 80, cy, col - edit.left, 0, WHITE, true);
 				pos++;
 				break;
 			}
@@ -387,13 +447,13 @@ static void draw_text(struct rect area, int first, int last, bool partial)
 					ink = 0xffc16e;
 				}
 			}
-			if (col >= edit.left && col < edit.left + COLS)
-				cell(area.x + 80, cy, col - edit.left, ch == '\t' ? 0 : ch,
-				     ink, pos == edit.pos && !edit.all);
+			if (col >= edit.left && col < edit.left + COLS && ch != '\t')
+				line[col - edit.left] = (struct code_cell){ ch, ink, false };
 			col = advance(col, ch);
 		}
+		draw_line(area.x + 80, cy, line, current, delta);
 	}
-	if (partial)
+	if (partial && !delta)
 		present(dirty);
 }
 
@@ -412,17 +472,31 @@ static void confirm(struct rect area)
 	center(SMALL, at(area, accept), WHITE, tr(root ? UI_RUN : UI_DISCARD));
 }
 
-static void draw_status(struct rect area, const wchar_t *error)
+static void draw_status(struct rect area, const wchar_t *error, bool partial)
 {
 	int x = area.x, y = area.y;
+	bool hint = !partial || error || edit.had_error || edit.note != edit.old_note;
+	struct rect status = at(area, RECT(14, 364, hint ? 628 : 236, 32));
 
+	if (partial)
+		box(status, 0, WHITE);
 	if (error) {
 		text(DETAIL, x + 16, y + 382, RED, L"%ls", error);
 	} else {
 		text(DETAIL, x + 16, y + 382, GRAY, tr(UI_EDIT_POS), edit.row + 1, edit.col + 1);
-		text(DETAIL, x + 254, y + 382, edit.note ? BLUE : GRAY, L"%ls",
-		     edit.note ? edit.note : tr(edit.runnable ? UI_EDIT_KEYS : UI_TEXT_KEYS));
+		if (hint) {
+			enum message help = edit.runnable ? UI_EDIT_KEYS : UI_TEXT_KEYS;
+
+			if (edit.c && !edit.runnable)
+				help = UI_GUEST_EXE;
+			text(DETAIL, x + 254, y + 382, edit.note ? BLUE : GRAY, L"%ls",
+			     edit.note ? edit.note : tr(help));
+		}
 	}
+	edit.old_note = edit.note;
+	edit.had_error = error != NULL;
+	if (partial)
+		present(status);
 }
 
 static void painted(bool russian)
@@ -438,8 +512,6 @@ static void painted(bool russian)
 /* Retain the toolbar, gutter and unchanged lines across key events. */
 bool editor_refresh(struct rect area, bool russian, const wchar_t *error)
 {
-	struct rect status = at(area, RECT(14, 364, 628, 32));
-
 	if (edit.mode == OUTPUT)
 		return program_refresh(area, russian);
 	if (edit.mode != SOURCE || !edit.painted || edit.was_dirty != edit.dirty ||
@@ -450,9 +522,7 @@ bool editor_refresh(struct rect area, bool russian, const wchar_t *error)
 			return false;
 		draw_text(area, edit.first, edit.last, true);
 	}
-	box(status, 0, WHITE);
-	draw_status(area, error);
-	present(status);
+	draw_status(area, error, true);
 	painted(russian);
 	return true;
 }
@@ -466,7 +536,7 @@ void editor_draw(struct rect area, bool russian, const wchar_t *error)
 		text(BOLD, x + 69, y + 31, BLUE, L"*");
 	value(SMALL, x + 86, y + 31, 230, INK, edit.name, false);
 	if (edit.mode == OUTPUT) {
-		program_draw(area, russian);
+		program_draw(area, russian, edit.exe);
 		return;
 	}
 	if (edit.mode != SOURCE) {
@@ -478,9 +548,9 @@ void editor_draw(struct rect area, bool russian, const wchar_t *error)
 	center(DETAIL, at(area, save), edit.runnable ? INK : WHITE, tr(UI_SAVE));
 	if (edit.runnable) {
 		box(at(area, run), 9, BLUE);
-		center(SMALL, at(area, run), WHITE, tr(UI_RUN));
+		center(SMALL, at(area, run), WHITE, tr(edit.c ? UI_BUILD_EXE : UI_RUN));
 	}
 	draw_text(area, edit.top, edit.top + ROWS - 1, false);
-	draw_status(area, error);
+	draw_status(area, error, false);
 	painted(russian);
 }

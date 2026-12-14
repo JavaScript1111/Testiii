@@ -72,6 +72,7 @@ static unsigned int removed;
 static wchar_t lines[256][60];
 static int count, offset, picture;
 static bool clipped, can_edit, binary;
+static enum pe_type pe;
 static struct document document;
 static int page_step;
 static char link_to[PATH_MAX];
@@ -316,6 +317,8 @@ static void preview(struct file_reply *reply)
 		return;
 	}
 	picture = -1;
+	pe = reply->pe;
+	document.version = reply->version;
 	can_edit = binary = false;
 	if (reply->png) {
 		picture = match_png(reply->content, reply->bytes);
@@ -330,7 +333,6 @@ static void preview(struct file_reply *reply)
 			hex_preview(reply);
 		} else if (!reply->truncated && !reply->mounted) {
 			can_edit = true;
-			document.version = reply->version;
 			memcpy(document.text, reply->content, reply->bytes + 1);
 			if (interpreter(current()->name))
 				start_editor();
@@ -387,6 +389,7 @@ bool files_read(void)
 	if (!pending || n != sizeof(reply) || reply.count < 0 || reply.count > PAGE_ENTRIES ||
 	    reply.total < reply.count || reply.offset < 0 ||
 	    reply.offset > reply.total - reply.count ||
+	    (unsigned int)reply.pe > PE_CONSOLE ||
 	    reply.bytes > (reply.png ? MAX_PNG : TEXT_LIMIT)) {
 		worker_failed(n < 0 ? errno : 0);
 		return true;
@@ -538,6 +541,11 @@ static void scroll_list(int step)
 	}
 }
 
+static int preview_lines(void)
+{
+	return pe == NOT_EXE ? LINES : LINES - 3;
+}
+
 void files_scroll(int steps)
 {
 	if (pending)
@@ -548,8 +556,8 @@ void files_scroll(int steps)
 		scroll_list(-steps);
 	} else if (view == PREVIEW && picture < 0) {
 		offset -= steps;
-		if (offset > count - LINES)
-			offset = count - LINES;
+		if (offset > count - preview_lines())
+			offset = count - preview_lines();
 		if (offset < 0)
 			offset = 0;
 	}
@@ -578,6 +586,9 @@ static void submit_dialog(void)
 	if (view == NEW_APP) {
 		if (!strchr(request.name, '.') && strlen(request.name) + 4 < sizeof(request.name))
 			strcat(request.name, ".lua");
+		/* A new .exe starts as editable C, not a renamed text file. */
+		if (exe_name(request.name) && strlen(request.name) > 4)
+			memcpy(strrchr(request.name, '.'), ".c", sizeof(".c"));
 		if (!interpreter(request.name)) {
 			error = tr(UI_APP_TYPE);
 			return;
@@ -648,7 +659,7 @@ bool files_key(int key, int mods)
 	} else if (key == GLFW_KEY_UP || key == GLFW_KEY_DOWN) {
 		files_scroll(key == GLFW_KEY_UP ? 1 : -1);
 	} else if (key == GLFW_KEY_PAGE_UP || key == GLFW_KEY_PAGE_DOWN) {
-		int page = view == LIST ? ROWS : LINES;
+		int page = view == LIST ? ROWS : preview_lines();
 
 		files_scroll(key == GLFW_KEY_PAGE_UP ? page : -page);
 	} else if (key == GLFW_KEY_HOME || key == GLFW_KEY_END) {
@@ -662,6 +673,9 @@ bool files_key(int key, int mods)
 			select_item(end ? folder.count - 1 : 0);
 	} else if (view == LIST) {
 		list_key(key);
+	} else if (pe == PE_CONSOLE && key == GLFW_KEY_ENTER &&
+		   (mods & GLFW_MOD_CONTROL) && !desktop_root()) {
+		editor_exe(path, current()->name, document.version);
 	} else if (can_edit && key == GLFW_KEY_E) {
 		start_editor();
 	}
@@ -727,8 +741,12 @@ void files_click(int x, int y)
 			}
 		}
 	} else if (view == PREVIEW) {
-		if (can_edit && contains(edit, x, y))
-			start_editor();
+		if (contains(edit, x, y)) {
+			if (pe == PE_CONSOLE)
+				files_key(GLFW_KEY_ENTER, GLFW_MOD_CONTROL);
+			else if (can_edit)
+				start_editor();
+		}
 	} else {
 		if (contains(cancel, x, y))
 			files_key(GLFW_KEY_ESCAPE, 0);
@@ -886,18 +904,35 @@ static void draw_preview(struct rect area)
 {
 	int x = area.x, y = area.y;
 
-	if (can_edit) {
+	if (can_edit || (pe == PE_CONSOLE && !desktop_root())) {
 		box(at(area, edit), 9, BLUE);
-		center(DETAIL, at(area, edit), WHITE, tr(UI_EDIT));
+		center(DETAIL, at(area, edit), WHITE, tr(pe == PE_CONSOLE ? UI_RUN : UI_EDIT));
 	}
 	box(at(area, RECT(14, 62, 628, 300)), 10, PAPER);
 	if (picture >= 0) {
 		artwork(picture, x + 328, y + 190, ORIGINAL_ICON);
 		center(BODY, at(area, RECT(14, 298, 628, 35)), INK, L"PNG · 192 × 192 · RGBA");
 	} else {
-		for (int j = 0; j < LINES && j + offset < count; j++)
+		int top = 81, rows = preview_lines();
+
+		if (pe != NOT_EXE) {
+			static const enum message kind[] = {
+				[PE_INVALID] = UI_PE_BAD, [PE_ARCH] = UI_PE_ARCH,
+				[PE_SUBSYSTEM] = UI_PE_TYPE, [PE_MANAGED] = UI_PE_CLR,
+				[PE_LARGE] = UI_PE_LARGE, [PE_CONSOLE] = UI_PE_RUN,
+			};
+			bool supported = pe == PE_CONSOLE;
+			enum message hint = supported && desktop_root() ? UI_GUEST_EXE : kind[pe];
+
+			text(BOLD, x + 30, y + 87, INK, supported ? L"Win32 · x86" : L"EXE");
+			text(DETAIL, x + (supported ? 204 : 103), y + 87,
+			     supported && !desktop_root() ? BLUE : RED, tr(hint));
+			text(DETAIL, x + 30, y + 115, GRAY, tr(UI_PE_WARNING));
+			top += 60;
+		}
+		for (int j = 0; j < rows && j + offset < count; j++)
 			for (size_t i = 0; i < ARRAY_SIZE(lines[0]); i++)
-				cell(x + 24, y + 81 + 20 * j, i, lines[offset + j][i], INK, false);
+				cell(x + 24, y + top + 20 * j, i, lines[offset + j][i], INK, false);
 		if (binary)
 			text(DETAIL, x + 125, y + 382, BLUE, L"Hex");
 		text(DETAIL, x + 180, y + 382, GRAY, tr(UI_LINE),
@@ -956,7 +991,8 @@ static void draw_dialog(struct rect area, bool russian)
 void files_draw(struct rect area, bool russian, bool partial)
 {
 	int x = area.x, y = area.y;
-	int width = view == LIST ? address.w : view == PREVIEW && can_edit ? 448 : 575;
+	int width = view == LIST ? address.w :
+		    view == PREVIEW && (can_edit || pe == PE_CONSOLE) ? 448 : 575;
 
 	if (partial && editor_refresh(area, russian, error))
 		return;

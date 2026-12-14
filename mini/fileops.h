@@ -38,6 +38,7 @@ struct file_reply {
 	int error, count, offset, total;
 	unsigned int removed, bytes;
 	bool truncated, mounted, binary, png;
+	enum pe_type pe;
 	struct revision version;
 	union {
 		struct entry entries[PAGE_ENTRIES];

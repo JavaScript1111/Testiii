@@ -13,6 +13,6 @@ void program_key(int key, int mods);
 void program_char(wchar_t ch);
 void program_scroll(int steps);
 bool program_refresh(struct rect area, bool russian);
-void program_draw(struct rect area, bool russian);
+void program_draw(struct rect area, bool russian, bool exe);
 
 #endif

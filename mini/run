@@ -11,13 +11,24 @@ case "${1:-}" in
 	--vga) video=vga; shift ;;
 esac
 custom=
+accel=auto
 for arg in "$@"; do
-	if [ "$custom" = next ]; then custom=$arg; break; fi
+	case "$arg" in
+		-accel|-enable-kvm|-no-kvm|-machine|-M) accel=custom ;;
+	esac
+	if [ "$custom" = next ]; then custom=$arg; continue; fi
 	case "$arg" in
 		-display) custom=next ;;
 		-nographic) custom=none ;;
 	esac
 done
+# KVM and VirGL are independent. Keep the same image usable without either,
+# including when /dev/kvm exists but the hypervisor denies initialization.
+machine=pc
+if [ "$accel" = auto ] && [ -r /dev/kvm ] && [ -w /dev/kvm ] &&
+	qemu-system-x86_64 -accel help 2>/dev/null | grep -qx kvm; then
+	machine=pc,accel=kvm:tcg
+fi
 if [ "$video" = auto ]; then
 	video=vga
 	if [ -z "$custom" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
@@ -96,6 +107,6 @@ case "$video" in
 	virtio) device=virtio-vga,xres=1024,yres=768 ;;
 	*) device=VGA ;;
 esac
-exec qemu-system-x86_64 -name 'Mini Linux' -nodefaults -machine pc -m 96M \
+exec qemu-system-x86_64 -name 'Mini Linux' -nodefaults -machine "$machine" -m 96M \
 	-device "$device" -device virtio-tablet-pci -device virtio-rng-pci \
 	-chardev stdio,id=term,signal=off -serial chardev:term "$@"

@@ -18,7 +18,11 @@ cmp "$kit/configs/linux.config" .cache/mini/linux/.config
 cmp "$kit/configs/busybox.config" .cache/mini/busybox-*/.config
 cmp "$kit/configs/wpa.config" mini/wpa.config
 cmp "$kit/configs/mozilla.list" .cache/mini/mozilla.list
-cmp "$kit/linux/.cache/mini/lua-5.4.8.tar.gz" .cache/mini/lua-5.4.8.tar.gz
+for source in lua-5.4.8 tcc-mob wibo-1.2.0 mini-mi winedll compiler-rt; do
+	cmp "$kit/linux/.cache/mini/$source.tar.gz" ".cache/mini/$source.tar.gz"
+done
+grep -Fq 'Ash Wolf & Decompals' "$package/LICENSES.txt"
+grep -Fq 'the Wine project authors' "$package/LICENSES.txt"
 grep -Fq 'Copyright (C) 1994-2025 Lua.org, PUC-Rio.' "$package/LICENSES.txt"
 for doc in BUILD.txt NOTICE.txt RELEASE.txt LICENSES.txt SECURE-BOOT.pem; do
 	cmp "$kit/$doc" "$package/$doc"

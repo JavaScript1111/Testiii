@@ -142,6 +142,8 @@ static int preview(int dir, const struct file_request *req, struct file_reply *o
 		error = -ESTALE;
 	if (!error) {
 		out->version = revision(&st);
+		if (!out->mounted && exe_name(req->source))
+			out->pe = pe_type(fd, st.st_size);
 		n = read(fd, out->content, sizeof(out->content));
 		if (n < 0)
 			error = -errno;
@@ -331,12 +333,16 @@ static int new_app(int dir, const char *name)
 
 	if (!program)
 		return -EINVAL;
-	sample = !strcmp(program, LUA_BIN) ? "/usr/share/mini/Counter.lua" :
-					       "/usr/share/mini/Hello.sh";
+	if (!strcmp(program, WIN_APP))
+		sample = "/usr/share/mini/Calc.c";
+	else if (!strcmp(program, LUA_BIN))
+		sample = "/usr/share/mini/Counter.lua";
+	else
+		sample = "/usr/share/mini/Hello.sh";
 	fd = live_open(AT_FDCWD, sample, 0);
 	if (fd < 0)
 		return -errno;
-	error = copy_file(dir, name, fd, 0700);
+	error = copy_file(dir, name, fd, !strcmp(program, WIN_APP) ? 0600 : 0700);
 	close(fd);
 	return error;
 }

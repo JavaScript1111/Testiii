@@ -4,6 +4,7 @@
  * a readback or a new upload of the window. Without 3D, use a dumb buffer.
  */
 #include "gpu.h"
+#include "virgl.h"
 #include <drm/virtgpu_drm.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -20,6 +21,9 @@ struct surface {
 
 static int card = -1;
 static struct surface front, scene;
+static struct surface color, depth, vertices;
+static int view_width;
+static bool mesh_error;
 static struct drm_mode_fb_cmd fb;
 static struct drm_clip_rect damage;
 static struct update {
@@ -113,26 +117,36 @@ static bool dumb_buffer(void)
 	return submit(DRM_IOCTL_MODE_MAP_DUMB, &map) && map_surface(&front, map.offset);
 }
 
-/* VirGL v1 wire values: PIPE_TEXTURE_2D, B8G8R8X8_UNORM and the render
- * target, sampler view and scanout bind bits (virgl_hw.h).
+/* VirGL v1 PIPE_BUFFER or PIPE_TEXTURE_2D. Map only textures shared
+ * with the CPU; the depth buffer and inline vertex uploads need no map.
  */
-static bool texture(struct surface *s)
+static bool resource(struct surface *s, int w, int h, enum virgl_format format, uint32_t bind)
 {
+	bool buffer = s == &vertices;
 	struct drm_virtgpu_resource_create create = {
-		.target = 2, .format = 2, .bind = (1 << 1) | (1 << 3),
-		.width = fb.width, .height = fb.height, .depth = 1, .array_size = 1,
-		.stride = fb.pitch, .size = fb.pitch * fb.height,
+		.target = buffer ? 0 : 2, .format = format, .bind = bind,
+		.width = w, .height = h, .depth = 1, .array_size = 1,
+		.stride = buffer ? w : w * 4, .size = buffer ? w : w * h * 4,
 	};
 	struct drm_virtgpu_map map = { 0 };
 
-	if (s == &front)
-		create.bind |= 1 << 18;
 	if (!submit(DRM_IOCTL_VIRTGPU_RESOURCE_CREATE, &create))
 		return false;
 	map.handle = s->handle = create.bo_handle;
 	s->resource = create.res_handle;
 	s->bytes = create.size;
+	if (buffer || s == &depth)
+		return true;
 	return submit(DRM_IOCTL_VIRTGPU_MAP, &map) && map_surface(s, map.offset);
+}
+
+static bool texture(struct surface *s, int w, int h)
+{
+	uint32_t bind = (1 << 1) | (1 << 3); /* render target + sampler view */
+
+	if (s == &front)
+		bind |= 1 << 18; /* scanout */
+	return resource(s, w, h, BGRX8_UNORM, bind);
 }
 
 static bool sync_surface(const struct surface *s)
@@ -152,21 +166,90 @@ static bool upload(const struct surface *s, int x, int y, int w, int h)
 	return submit(DRM_IOCTL_VIRTGPU_TRANSFER_TO_HOST, &transfer);
 }
 
-static bool blit(int sx, int sy, int x, int y, int w, int h, bool move)
+bool gpu_execute_mesh(const uint32_t *words, size_t bytes)
+{
+	uint32_t handles[] = { color.handle, depth.handle, vertices.handle };
+	struct drm_virtgpu_execbuffer exec = {
+		.command = (uintptr_t)words, .size = bytes,
+		.bo_handles = (uintptr_t)handles, .num_bo_handles = ARRAY_SIZE(handles),
+	};
+
+	return submit(DRM_IOCTL_VIRTGPU_EXECBUFFER, &exec);
+}
+
+/* Only the initial probe and the small footprint of a pointer over the
+ * viewport require a readback. Never download the whole 3D frame.
+ */
+void gpu_sample(uint32_t *dst, int x, int y, int w, int h)
+{
+	struct drm_virtgpu_3d_transfer_from_host readback = {
+		.bo_handle = color.handle, .offset = (y * view_width + x) * 4,
+		.box = { .x = x, .y = y, .w = w, .h = h, .d = 1 },
+	};
+
+	if (!submit(DRM_IOCTL_VIRTGPU_TRANSFER_FROM_HOST, &readback) || !sync_surface(&color)) {
+		mesh_error = true;
+		return;
+	}
+	for (int i = 0; i < h; i++)
+		memcpy(dst + i * MAX_WIDTH, color.map + (y + i) * view_width + x, w * 4);
+}
+
+static bool start_mesh(int w, int h)
+{
+	/* Cover the same point twice, far triangle last. Check the depth
+	 * attachment, vertex format, shaders and Y orientation before use.
+	 */
+	static const struct vertex probe[] = {
+		{ -.8f, -.8f, 0, 1, 0xff4090ec }, { .8f, -.8f, 0, 1, 0xff4090ec },
+		{ 0, .1f, 0, 1, 0xff4090ec },
+		{ -.8f, -.8f, .5f, 1, 0xff00ff00 }, { .8f, -.8f, .5f, 1, 0xff00ff00 },
+		{ 0, .1f, .5f, 1, 0xff00ff00 },
+	};
+	uint32_t pixel = 0;
+
+	view_width = w;
+	if (!texture(&color, w, h) || !resource(&depth, w, h, Z24X8_UNORM, 1) ||
+	    !resource(&vertices, 3 * MAX_TRIANGLES * sizeof(*probe), 1, R8_UNORM, 1 << 4) ||
+	    !virgl_setup(w, h, color.resource, depth.resource, vertices.resource) ||
+	    !virgl_draw(vertices.resource, probe, ARRAY_SIZE(probe)))
+		return false;
+	gpu_sample(&pixel, w / 2, h / 4, 1, 1);
+	return !mesh_error && (pixel & 0xffffff) == swap_channels(probe[0].rgba);
+}
+
+bool gpu_mesh(const struct mesh *mesh, int w, int h)
+{
+	if (!scene.map || mesh_error)
+		return false;
+	if (!color.handle && !start_mesh(w, h)) {
+		fputs("VirGL triangle test failed; using CPU rasterization\n", stderr);
+		mesh_error = true;
+		return false;
+	}
+	if (virgl_draw(vertices.resource, mesh->points, mesh->count))
+		return true;
+	mesh_error = true;
+	return false;
+}
+
+static bool blit(int sx, int sy, int x, int y, int w, int h, enum fb_op op)
 {
 	/* VIRGL_CCMD_RESOURCE_COPY_REGION (17), 13 payload dwords:
 	 * dst, level, xyz, src, level, xyz, extent. Only the first command
-	 * is needed unless updating the cache after an overlapping move.
+	 * is needed unless updating the cache after a move or 3D draw.
 	 */
+	bool update = op == FB_MOVE || op == FB_MESH;
+	uint32_t src = op == FB_MESH ? color.resource : scene.resource;
 	const uint32_t copy = (13U << 16) | 17;
 	uint32_t cmds[] = {
-		copy, front.resource, 0, x, y, 0, scene.resource, 0, sx, sy, 0, w, h, 1,
+		copy, front.resource, 0, x, y, 0, src, 0, sx, sy, 0, w, h, 1,
 		copy, scene.resource, 0, x, y, 0, front.resource, 0, x, y, 0, w, h, 1,
 	};
-	uint32_t handles[] = { scene.handle, front.handle };
+	uint32_t handles[] = { scene.handle, front.handle, color.handle };
 	struct drm_virtgpu_execbuffer exec = {
-		.command = (uintptr_t)cmds, .size = move ? sizeof(cmds) : sizeof(cmds) / 2,
-		.bo_handles = (uintptr_t)handles, .num_bo_handles = ARRAY_SIZE(handles),
+		.command = (uintptr_t)cmds, .size = update ? sizeof(cmds) : sizeof(cmds) / 2,
+		.bo_handles = (uintptr_t)handles, .num_bo_handles = op == FB_MESH ? 3 : 2,
 	};
 
 	return submit(DRM_IOCTL_VIRTGPU_EXECBUFFER, &exec);
@@ -183,7 +266,7 @@ static bool probe_3d(void)
 	};
 
 	scene.map[0] = 0x2381de;
-	return upload(&scene, 0, 0, 1, 1) && blit(0, 0, 1, 2, 1, 1, false) &&
+	return upload(&scene, 0, 0, 1, 1) && blit(0, 0, 1, 2, 1, 1, FB_PAINT) &&
 	       submit(DRM_IOCTL_VIRTGPU_TRANSFER_FROM_HOST, &readback) && sync_surface(&front) &&
 	       (front.map[readback.offset / 4] & 0xffffff) == scene.map[0];
 }
@@ -194,7 +277,10 @@ void gpu_close(void)
 		munmap(front.map, front.bytes);
 	if (scene.map)
 		munmap(scene.map, scene.bytes);
-	front = scene = (struct surface){ 0 };
+	if (color.map)
+		munmap(color.map, color.bytes);
+	front = scene = color = depth = vertices = (struct surface){ 0 };
+	mesh_error = false;
 	if (card >= 0)
 		close(card);
 	card = -1;
@@ -225,7 +311,8 @@ enum gpu_backend gpu_open(bool allow_3d)
 		.pitch = crtc.mode.hdisplay * 4, .bpp = 32, .depth = 24,
 	};
 	if (allow_3d && submit(DRM_IOCTL_VIRTGPU_GETPARAM, &param) && virgl) {
-		if (!texture(&scene) || !texture(&front) || !probe_3d()) {
+		if (!texture(&scene, fb.width, fb.height) ||
+		    !texture(&front, fb.width, fb.height) || !probe_3d()) {
 			fputs("VirGL blit test failed; using 2D scanout\n", stderr);
 			gpu_close();
 			return gpu_open(false);
@@ -247,7 +334,7 @@ fail:
 	return NO_DRM;
 }
 
-bool gpu_present(const uint32_t frame[][MAX_WIDTH], int x, int y, int w, int h,
+bool gpu_present(const uint32_t *src, int x, int y, int w, int h,
 		 enum fb_op op, int src_x, int src_y)
 {
 	struct surface *target = !scene.map || op == FB_CURSOR ? &front : &scene;
@@ -270,11 +357,11 @@ bool gpu_present(const uint32_t frame[][MAX_WIDTH], int x, int y, int w, int h,
 		damage.y2 = y + h;
 	if (scene.map) {
 		queue[queued++] = (struct update){ op, x, y, w, h, src_x, src_y };
-		if (op == FB_MOVE || op == FB_RESTORE)
+		if (op == FB_MOVE || op == FB_RESTORE || op == FB_MESH)
 			return true;
 	}
 	for (int i = y; i < y + h; i++)
-		memcpy(target->map + i * (fb.pitch / 4) + x, &frame[i][x], w * 4);
+		memcpy(target->map + i * (fb.pitch / 4) + x, src + (i - y) * MAX_WIDTH, w * 4);
 	return true;
 }
 
@@ -284,6 +371,10 @@ bool gpu_flush(void)
 		.fb_id = fb.fb_id, .num_clips = 1, .clips_ptr = (uintptr_t)&damage,
 	};
 
+	if (mesh_error) {
+		errno = EIO;
+		return false;
+	}
 	for (unsigned int i = 0; i < queued; i++) {
 		const struct update *u = &queue[i];
 		int x = u->x, y = u->y, w = u->w, h = u->h;
@@ -292,9 +383,9 @@ bool gpu_flush(void)
 			if (!upload(&front, x, y, w, h))
 				return false;
 		} else if (u->op == FB_PAINT) {
-			if (!upload(&scene, x, y, w, h) || !blit(x, y, x, y, w, h, false))
+			if (!upload(&scene, x, y, w, h) || !blit(x, y, x, y, w, h, FB_PAINT))
 				return false;
-		} else if (!blit(u->sx, u->sy, x, y, w, h, u->op == FB_MOVE)) {
+		} else if (!blit(u->sx, u->sy, x, y, w, h, u->op)) {
 			return false;
 		}
 	}

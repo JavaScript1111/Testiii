@@ -17,16 +17,21 @@
 extern int fb_width, fb_height;
 
 enum watch {
-	WATCH_PTY, WATCH_SHELL, WATCH_REQUEST, WATCH_AUTH, WATCH_FILES,
+	WATCH_NET, WATCH_PTY, WATCH_SHELL, WATCH_REQUEST, WATCH_AUTH, WATCH_FILES,
 	WATCH_APP, WATCH_APP_PID, WATCH_CANVAS, WATCH_COUNT
 };
 
 bool fb_attach(GLFWwindow *window, int wake_fd);
 void fb_watch(enum watch source, int fd);
-enum fb_op { FB_PAINT, FB_CURSOR, FB_RESTORE, FB_MOVE };
-void fb_present(const uint32_t frame[][MAX_WIDTH], int x, int y, int w, int h,
+bool fb_ready(enum watch source);
+
+/* src points at the first RAM pixel, stride MAX_WIDTH. Only GPU blits
+ * need the old coordinates as well. Redraw if the backend changes.
+ */
+enum fb_op { FB_PAINT, FB_CURSOR, FB_RESTORE, FB_MOVE, FB_MESH };
+void fb_present(const uint32_t *src, int x, int y, int w, int h,
 		enum fb_op op, int src_x, int src_y);
-void fb_flush(const uint32_t frame[][MAX_WIDTH]);
+bool fb_flush(void);
 const char *fb_renderer(void);
 
 #endif

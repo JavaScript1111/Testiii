@@ -25,7 +25,8 @@ countries. Указание авторства не передаёт прав н
 * Собственные программы Mini Linux, конфигурация, скрипты и сборка —
   GPL-2.0-only по их меткам SPDX. К этому же проекту относятся «Файлы»,
   «Терминал», «Змейка», графический редактор кода, модуль mini/luaui.c,
-  примеры Counter.lua и Hello.sh, Welcome.txt и значки /usr/share/icons/mini/.
+  «3D-студия» и её модели, загрузчик mini/winapp.c, примеры Counter.lua,
+  Hello.sh и Calc.c (в том числе Calc.exe), Welcome.txt и PNG из /usr/share/icons/mini/.
   PNG созданы программно, их исходник — mini/icons.py (GPL-2.0-only).
   Это не лицензия на весь состав ISO.
 * BusyBox — GPL-2.0-only. Изменения networking/wget.c от 12.12.2026
@@ -44,6 +45,20 @@ countries. Указание авторства не передаёт прав н
 * Lua 5.4.8 — Copyright (C) 1994-2025 Lua.org, PUC-Rio. Лицензия MIT:
   см. LICENSES.txt и /etc/Lua-LICENSE в системе. В /bin/lua к стандартной
   библиотеке добавлен модуль mini для взаимодействия с окном приложения.
+* Win32: wibo 1.2.0 (Ash Wolf & Decompals, MIT) и mimalloc (Microsoft,
+  Daan Leijen, MIT). Встроены msvcrt и ucrtbase, собранные из encounter/winedll
+  на основе Wine (LGPL-2.1-or-later). Для математических функций см. также
+  уведомления musl; для i386 builtins — LLVM compiler-rt (Apache-2.0 WITH
+  LLVM-exception). Изменения 12.12.2026: mini/wibo.diff — совместимость
+  с GNU ld и GCC 12; mini/winedll.diff — обработка пустой цепочки SEH
+  в setjmp. Библиотеки Microsoft Windows в комплект не входят.
+* TinyCC, Fabrice Bellard и другие авторы — GNU LGPL, см. COPYING версии 2.1
+  и метки отдельных файлов. Для lib/libtcc1.c действует особое разрешение
+  на компоновку; уведомления заголовков MinGW сохранены. Lua.exe — отдельная
+  сборка стандартного интерпретатора Lua, не порт Mini Linux на Windows.
+  Тексты и уведомления Win32 есть также в /etc/Win32-LICENSE. Разрешены
+  собственные изменения и обратная разработка для их отладки в рамках LGPL;
+  порядок повторной компоновки с изменениями см. в комплекте исходников.
 * Заголовки DRM ядра из include/uapi/drm/ — см. их уведомления в LICENSES.txt.
   Панель использует интерфейсы ядра, а не библиотеку Mesa. QEMU, драйверы
   OpenGL хоста и virglrenderer не входят в образ.

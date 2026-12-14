@@ -964,7 +964,8 @@ static void draw(void)
 			present(RECT(0, 0, WIDTH, HEIGHT));
 	}
 	dirty = 0;
-	cursor(mouse_x, mouse_y);
+	if (!cursor(mouse_x, mouse_y))
+		dirty |= PAGE;
 }
 
 int main(void)
@@ -998,15 +999,21 @@ int main(void)
 	glfwSetScrollCallback(window, on_scroll);
 	while (!glfwWindowShouldClose(window)) {
 		bool root = desktop_root();
-		double timeout;
+		double timeout, begin;
 
-		update_network();
+		if (fb_ready(WATCH_NET))
+			update_network();
+		begin = glfwGetTime();
 		timeout = desktop_update(page == DESKTOP);
 		/* The shell can exit while the network page is in front. */
 		if (root != desktop_root())
 			dirty |= PAGE;
 		draw();
-		glfwWaitEventsTimeout(timeout);
+		/* A frame budget includes the paint and scanout, not just sleep. */
+		if (!dirty) {
+			timeout -= glfwGetTime() - begin;
+			glfwWaitEventsTimeout(timeout > 0 ? timeout : 0);
+		}
 	}
 	desktop_shutdown();
 	forget_password();

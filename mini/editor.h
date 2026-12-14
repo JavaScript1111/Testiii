@@ -8,6 +8,7 @@
 enum editor_action { EDIT_NONE, EDIT_LEAVE, EDIT_SAVE };
 
 bool editor_open(const char *path, const char *name, const struct document *doc);
+void editor_exe(const char *path, const char *name, struct revision version);
 void editor_close(void);
 bool editor_active(void);
 bool editor_dirty(void);

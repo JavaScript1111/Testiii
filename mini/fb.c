@@ -112,7 +112,7 @@ static struct pointer_state devices[8];
 /* The main loop drains service notifications and PTY output, including
  * while a window is minimized. No periodic polling for a shell prompt.
  */
-enum { NET_FD = ARRAY_SIZE(devices), APP_FD, FD_COUNT = APP_FD + WATCH_COUNT };
+enum { APP_FD = ARRAY_SIZE(devices), NET_FD = APP_FD + WATCH_NET, FD_COUNT = APP_FD + WATCH_COUNT };
 static struct pollfd inputs[FD_COUNT] = {
 	[0 ... FD_COUNT - 1] = { .fd = -1, .events = POLLIN },
 };
@@ -120,6 +120,11 @@ static struct pollfd inputs[FD_COUNT] = {
 void fb_watch(enum watch source, int fd)
 {
 	inputs[APP_FD + source].fd = fd;
+}
+
+bool fb_ready(enum watch source)
+{
+	return inputs[APP_FD + source].revents != 0;
 }
 
 static int position(const struct input_absinfo *axis, int value, int size)
@@ -298,69 +303,68 @@ bool fb_attach(GLFWwindow *window, int wake_fd)
 	glfwSetWindowSize(window, fb_width, fb_height);
 	cursor_x = fb_width / 2;
 	cursor_y = fb_height / 2;
-	inputs[NET_FD].fd = wake_fd;
+	fb_watch(WATCH_NET, wake_fd);
 	_glfw.platform.waitEventsTimeout = wait_events;
 	return true;
 }
 
 /* All coordinates are native pixels. Never read back from video memory. */
-static void copy_frame(const uint32_t frame[][MAX_WIDTH], int x, int y, int w, int h)
+static void copy_frame(const uint32_t *src, int x, int y, int w, int h)
 {
 	if (!swap_rb && w == MAX_WIDTH && stride == MAX_WIDTH) {
-		memcpy(display + y * stride, frame[y], h * sizeof(frame[y]));
+		memcpy(display + y * stride, src, h * MAX_WIDTH * sizeof(*src));
 		return;
 	}
-	for (int i = y; i < y + h; i++) {
+	for (int i = y; i < y + h; i++, src += MAX_WIDTH) {
 		uint32_t *row = display + i * stride;
 
 		if (!swap_rb) {
-			memcpy(row + x, frame[i] + x, w * sizeof(*row));
+			memcpy(row + x, src, w * sizeof(*row));
 			continue;
 		}
 		for (int j = x; j < x + w; j++) {
-			uint32_t p = frame[i][j];
+			uint32_t p = src[j - x];
 
 			row[j] = ((p & 255) << 16) | (p & 0xff00) | ((p >> 16) & 255);
 		}
 	}
 }
 
-/* Keep the same layout and reconstruct the whole display from RAM if a
- * running GPU stops accepting uploads or damage notifications.
- */
-static void fallback(const uint32_t frame[][MAX_WIDTH])
-{
-	int w = fb_width, h = fb_height;
+static int gpu_error;
 
-	perror(fb_renderer());
-	gpu_close();
-	if (backend == VIRGL && gpu_open(false) && fb_width == w && fb_height == h) {
-		backend = VIRTIO_2D;
-		gpu_present(frame, 0, 0, w, h, FB_PAINT, 0, 0);
-		if (gpu_flush())
-			return;
-	}
-	gpu_close();
-	backend = NO_DRM;
-	fb_width = w;
-	fb_height = h;
-	if (map_framebuffer())
-		copy_frame(frame, 0, 0, w, h);
-}
-
-void fb_present(const uint32_t frame[][MAX_WIDTH], int x, int y, int w, int h,
+void fb_present(const uint32_t *src, int x, int y, int w, int h,
 		enum fb_op op, int src_x, int src_y)
 {
 	if (backend == NO_DRM) {
 		if (display)
-			copy_frame(frame, x, y, w, h);
-	} else if (!gpu_present(frame, x, y, w, h, op, src_x, src_y)) {
-		fallback(frame);
+			copy_frame(src, x, y, w, h);
+	} else if (!gpu_error && !gpu_present(src, x, y, w, h, op, src_x, src_y)) {
+		gpu_error = errno ? errno : EIO;
 	}
 }
 
-void fb_flush(const uint32_t frame[][MAX_WIDTH])
+/* A frame can now contain translated layers. Recompose from application
+ * state on failure, not from a stale RAM snapshot of a moving window.
+ */
+bool fb_flush(void)
 {
-	if (backend != NO_DRM && !gpu_flush())
-		fallback(frame);
+	int w = fb_width, h = fb_height;
+
+	if (backend == NO_DRM || (!gpu_error && gpu_flush()))
+		return true;
+	if (gpu_error)
+		errno = gpu_error;
+	perror(fb_renderer());
+	gpu_error = 0;
+	gpu_close();
+	if (backend == VIRGL && gpu_open(false) && fb_width == w && fb_height == h) {
+		backend = VIRTIO_2D;
+	} else {
+		gpu_close();
+		backend = NO_DRM;
+		fb_width = w;
+		fb_height = h;
+		map_framebuffer();
+	}
+	return false;
 }

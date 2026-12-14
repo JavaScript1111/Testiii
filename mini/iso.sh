@@ -51,6 +51,7 @@ ssl=$(dpkg-query -S /usr/lib/x86_64-linux-gnu/libssl.so.3 | cut -d: -f1)
 tls=(openssl "$ssl" libc6 ca-certificates)
 packages=("${grub[@]}" musl-dev fonts-dejavu-core "${tls[@]}")
 libgcc=libgcc-$(gcc -dumpversion)-dev
+libcpp=libstdc++-$(g++ -dumpversion)-dev
 repo=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-JavaScript1111/Testiii}
 {
 	if [[ -e .git ]] && revision=$(git rev-parse HEAD); then
@@ -80,7 +81,7 @@ repo=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-JavaScript111
 	grub-mkrescue --version
 	printf '\nBinary package / version / source package / source version:\n'
 	dpkg-query -W -f='${binary:Package}\t${Version}\t${source:Package}\t${source:Version}\n' \
-		"${packages[@]}" "$libgcc" linux-libc-dev
+		"${packages[@]}" "$libgcc" "$libcpp" linux-libc-dev
 	printf '\nInputs, relative to .cache/mini/ (SHA-256):\n'
 	cat "$cache/inputs.sha256"
 	printf '\nOpenSSL runtime and Mozilla CA bundle (SHA-256):\n'
@@ -104,7 +105,7 @@ repo=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-JavaScript111
 	printf '\n=== GLFW ===\n'
 	cat "$glfw/LICENSE.md"
 	printf '\n=== Lua ===\n'
-	cat "$cache/Lua-LICENSE"
+	cat "$cache/Lua-LICENSE" "$cache/Win32-LICENSE"
 	printf '\n=== wpa_supplicant and libwpa_client ===\n'
 	cat "$hostap/COPYING"
 	sed '/^Features$/,$d' "$hostap/wpa_supplicant/README"
@@ -118,12 +119,15 @@ repo=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-JavaScript111
 		printf '\n=== %s ===\n' "${file##*/}"
 		cat "$file"
 	done
-	for package in musl fonts-dejavu-core "$libgcc" "${grub[@]}" "${tls[@]}"; do
+	for package in musl fonts-dejavu-core "$libgcc" "$libcpp" "${grub[@]}" "${tls[@]}"; do
 		printf '\n=== %s ===\n' "$package"
 		file=/usr/share/doc/$package/copyright
 		if [[ $package == grub-*-bin ]] &&
 			cmp -s "$file" /usr/share/doc/grub-common/copyright; then
 			echo 'See grub-common above (identical notice).'
+		elif [[ $package == "$libcpp" ]] &&
+			cmp -s "$file" "/usr/share/doc/$libgcc/copyright"; then
+			echo 'See libgcc above (identical notice).'
 		else
 			cat "$file"
 		fi

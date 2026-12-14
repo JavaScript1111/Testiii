@@ -12,6 +12,16 @@
 #define FILES_W 656
 #define FILES_H 406
 
+#define STUDIO_W 646
+#define STUDIO_H 405
+
+void studio_open(void);
+void studio_turn(int dx, int dy);
+void studio_key(int key);
+bool studio_click(int x, int y);
+double studio_update(bool *dirty);
+void studio_draw(struct rect area, bool partial, bool covered);
+
 void snake_open(void);
 void snake_pause(void);
 void snake_key(int key);

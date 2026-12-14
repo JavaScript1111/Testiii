@@ -62,24 +62,30 @@ bool terminal_requested(void)
 bool terminal_read(void)
 {
 	unsigned char buf[4096];
-	ssize_t n;
 
 	if (shell.fd < 0)
 		return false;
-	/* Bound work per input cycle even for continuous output. */
-	n = read(shell.fd, buf, sizeof(buf));
-	if (n < 0 && (errno == EAGAIN || errno == EINTR) && !session_ended(&shell))
-		return false;
-	if (n <= 0 || (desktop_root() && session_ended(&shell))) {
-		int status = session_stop(&shell);
+	/* Drain a burst without a poll per packet, but bound work before
+	 * returning to the input loop even for continuous output.
+	 */
+	for (int i = 0; i < 4; i++) {
+		ssize_t n = read(shell.fd, buf, sizeof(buf));
 
-		notice = tr(UI_TERM_ENDED);
-		if (status) {
-			describe_failure(detail, ARRAY_SIZE(detail), 0, status);
-			notice = detail;
+		if (n < 0 && (errno == EAGAIN || errno == EINTR) && !session_ended(&shell))
+			return i != 0;
+		if (n <= 0 || (desktop_root() && session_ended(&shell))) {
+			int status = session_stop(&shell);
+
+			notice = tr(UI_TERM_ENDED);
+			if (status) {
+				describe_failure(detail, ARRAY_SIZE(detail), 0, status);
+				notice = detail;
+			}
+			break;
 		}
-	} else {
 		vt_write(&vt, buf, n);
+		if (n < 512)
+			break;
 	}
 	return true;
 }

@@ -1,0 +1,19 @@
+SPDX-License-Identifier: MIT
+
+Mini Linux, 2026-12-12: GNU ld image base and GCC 12 dependent assertion.
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -283,7 +283,7 @@
+         -Wl,-segprot,RESV32,-,-
+     )
+ else()
+-    target_link_options(wibo PRIVATE -no-pie -Wl,--image-base=0x70000000)
++    target_link_options(wibo PRIVATE -no-pie -Wl,-Ttext-segment=0x70000000)
+ endif()
+ if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+     target_compile_options(wibo PRIVATE -maccumulate-outgoing-args)
+--- a/src/handles.h
++++ b/src/handles.h
+@@ -87 +87 @@
+-		static_assert(false, "No kType on U and no typeMatches<U> specialization provided");
++		static_assert(!sizeof(T *), "No kType on U and no typeMatches<U> specialization provided");

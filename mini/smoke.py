@@ -171,7 +171,8 @@ def type_keys(stream, text):
     keys = {'>': ('shift', 'dot'), ';': ('semicolon',), ' ': ('spc',), '\n': ('ret',),
             '&': ('shift', '7'), '/': ('slash',), '!': ('shift', '1'), '$': ('shift', '4'),
             '.': ('dot',), '(': ('shift', '9'), ')': ('shift', '0'), '*': ('shift', '8'),
-            '"': ('shift', 'apostrophe'), '=': ('equal',), '-': ('minus',)}
+            '"': ('shift', 'apostrophe'), '=': ('equal',), '-': ('minus',),
+            '{': ('shift', 'bracket_left'), '}': ('shift', 'bracket_right')}
     for ch in text:
         if ch.isupper():
             key(stream, 'shift', ch.lower())
@@ -195,7 +196,7 @@ def click(stream, x, y):
 
 
 def taskbar(stream, app):
-    apps = ('computer', 'network', 'appearance', 'files', 'terminal', 'snake')
+    apps = ('computer', 'network', 'appearance', 'files', 'terminal', 'snake', 'studio')
     click(stream, 174 + 51 * apps.index(app), 570)
 
 
@@ -332,7 +333,7 @@ def desktop_controls(stream, ppm):
 def check_artwork(vm, stream, ppm):
     # The PNGs in the live filesystem must match the actual build inputs.
     output = console(vm, b'sha256sum /usr/share/icons/mini/*.png')
-    for name in ('computer', 'network', 'appearance', 'files', 'terminal', 'snake', 'document'):
+    for name in ('computer', 'network', 'appearance', 'files', 'terminal', 'snake', 'studio', 'document'):
         path = Path(__file__).with_name('icons') / (name + '.png')
         expected = f'{sha256(path.read_bytes()).hexdigest()}  /usr/share/icons/mini/{path.name}'
         if expected.encode() not in output:
@@ -344,7 +345,42 @@ def check_artwork(vm, stream, ppm):
         return sum(max(rgb) - min(rgb) > 50 for rgb in tile.getdata()) > 35
 
     wait_for_screen(stream, ppm, 'color application icons',
-                    lambda im: all(colorful(im, 174 + 51 * i) for i in range(6)))
+                    lambda im: all(colorful(im, 174 + 51 * i) for i in range(7)))
+
+
+def check_studio(stream, ppm):
+    view = (162, 87, 587, 412)
+    sky = (16, 27, 57)
+
+    def screen(state, matches):
+        wait_for_screen(stream, ppm, state, matches)
+
+    taskbar(stream, 'studio')
+    screen('3D lighthouse', lambda im: im.getpixel((610, 150)) == BLUE and
+           im.getpixel((172, 99)) == sky and im.getpixel((374, 250)) != sky)
+    initial = pixels(ppm, view)
+    screen('animated view', lambda im: im.crop(view).tobytes() != initial)
+    key(stream, 'spc')
+    screen('pause rotation', lambda im: im.getpixel((610, 390)) == BLUE)
+    still = pixels(ppm, view)
+    sleep(.2)
+    qmp(stream, 'screendump', filename=ppm)
+    if pixels(ppm, view) != still:
+        raise RuntimeError('Scene moved on pause')
+    key(stream, '2')
+    screen('3D trefoil', lambda im: im.getpixel((610, 196)) == BLUE and
+           im.getpixel((374, 250)) == sky and im.crop(view).tobytes() != still)
+    click(stream, 696, 243)
+    screen('3D robot', lambda im: im.getpixel((610, 242)) == BLUE and
+           im.getpixel((374, 250)) != sky)
+    robot = pixels(ppm, view)
+    key(stream, 'right')
+    screen('manual turn', lambda im: im.crop(view).tobytes() != robot)
+    key(stream, 'r')
+    screen('reset camera', lambda im: im.crop(view).tobytes() == robot)
+    key(stream, 'esc')
+    desktop(stream, ppm)
+    print('OK: 3D animation, pause, three models, manual turn and reset')
 
 
 def prompt(stream, ppm, y=131, root=False):
@@ -492,7 +528,7 @@ def check_apps(vm, stream, ppm, lang):
     row()
     require(vm, b'[ -f Documents/keep ] && [ -f Welcome.txt ]')
     place(285)
-    key(stream, 'end')  # Scroll to the seventh system PNG (terminal.png).
+    key(stream, 'end')  # Scroll to the last system PNG (terminal.png).
     key(stream, 'ret')
     screen('PNG preview', lambda im: im.getpixel((468, 260))[0] < 60 and
            im.getpixel((469, 305))[2] < 90)
@@ -526,6 +562,17 @@ def check_apps(vm, stream, ppm, lang):
     if b'/bin/fileops' in console(vm, b'ps'):
         raise RuntimeError('Files worker still running after closing its window')
     print('OK: PNG bytes, guest PTY, UTF-8, shared files, copy, move, recursive delete and denials')
+
+
+def check_win32(vm):
+    output = console(vm, b"wibo Apps/Lua.exe -e 'print(_VERSION,6*7);io.flush()'; echo rc=$?")
+    if b'\nLua 5.4\t42\nrc=0\n' not in output:
+        raise RuntimeError(output.decode(errors='replace'))
+    output = console(vm, b"tcc Apps/Calc.c -o cli.exe && echo '21 * 2' | wibo cli.exe; echo rc=$?")
+    if b'Win32 calculator' not in output or b'= 42\n' not in output or b'rc=0\n' not in output:
+        raise RuntimeError(output.decode(errors='replace'))
+    require(vm, b'rm cli.exe')
+    print('OK: Win32 Lua 5.4, TinyCC cross compiler and calculator')
 
 
 def check_workspace(vm, stream, ppm):
@@ -614,6 +661,10 @@ def check_workspace(vm, stream, ppm):
     source()
     key(stream, 'ctrl', 'a')
     type_keys(stream, 'print(6*7)\nos.execute("id>out")\n')
+    # The tablet and PS/2 keyboard are separate devices. Don't let a click
+    # overtake the final Enter on an emulated, heavily loaded display.
+    screen('third line caret', lambda im: im.getpixel((224, 192)) == WHITE and
+           im.getpixel((158, 391)) == (16, 28, 49))
     click(stream, 604, 101)  # Save
     screen('Lua source saved', lambda im: BLUE in im.crop((391, 439, 540, 465)).getdata())
     require(vm, b'[ "$(head -n 1 Apps/demo.lua)" = "print(6*7)" ] && [ ! -e Apps/out ]')
@@ -645,6 +696,78 @@ def check_workspace(vm, stream, ppm):
     key(stream, 'esc')
     key(stream, 'esc')
     listing()
+
+    def win32_prompt(y):
+        screen('Win32 console input', lambda im: program_button(im, RED) and
+               im.getpixel((190, y)) == WHITE and im.getpixel((706, 353)) == BLACK)
+        jobs = [row.split() for row in console(vm, b'ps').splitlines()]
+        members = console(vm, b'cat /sys/fs/cgroup/apps/cgroup.procs').splitlines()[1:-1]
+        if not any(row[1:2] == [b'guest'] and row[4:5] == [b'wibo'] and row[0] in members
+                   for row in jobs):
+            raise RuntimeError('No Win32 guest process in the app cgroup')
+
+    # An .exe name creates real C source. A pre-existing file must survive
+    # compilation; identical rebuilds must not fill RAM with copies.
+    require(vm, b'echo keep >Apps/win.exe && cp Apps/Lua.exe Apps/l.EXE')
+    key(stream, 'ctrl', 'p')
+    type_keys(stream, 'win.exe\n')
+    source()
+    for launch in ('click', 'shortcut'):
+        if launch == 'click':
+            click(stream, 722, 101)
+        else:
+            key(stream, 'ctrl', 'ret')
+        win32_prompt(212)
+        type_keys(stream, '6 * 7\nq\n')
+        result()
+        require(vm, b'[ "$(cat Apps/win.exe)" = keep ] && [ -s Apps/win-2.exe ] && '
+                b'[ ! -e Apps/win-3.exe ] && [ -f Apps/win.c ]')
+        key(stream, 'esc')
+        source()
+    key(stream, 'ctrl', 'a')
+    type_keys(stream, 'int main(){return 7;}')
+    key(stream, 'ctrl', 'ret')
+    result(error=True)
+    require(vm, b'wibo Apps/win-3.exe; [ "$?" = 7 ]')
+    key(stream, 'esc')
+    source()
+    key(stream, 'ctrl', 'a')
+    type_keys(stream, 'int (')
+    key(stream, 'ctrl', 'ret')
+    result(error=True)
+    require(vm, b'[ ! -e Apps/win-4.exe ]')
+    key(stream, 'esc')
+    key(stream, 'esc')
+    listing()
+    address('/home/guest/Apps/win.exe')
+    screen('invalid EXE', lambda im: RED in im.crop((245, 140, 725, 170)).getdata())
+    key(stream, 'ctrl', 'ret')
+    no_ptys(vm)
+    key(stream, 'esc')
+    listing()
+
+    def preview_exe():
+        address('/home/guest/Apps/l.EXE')
+        screen('Win32 preview', lambda im: program_button(im, BLUE) and
+               BLUE in im.crop((345, 140, 710, 170)).getdata())
+
+    preview_exe()
+    require(vm, b'mv Apps/l.EXE Apps/old && cp Apps/old Apps/l.EXE')
+    key(stream, 'ctrl', 'ret')
+    result(error=True)  # Replaced since preview; even identical bytes are a new file.
+    key(stream, 'esc')
+    listing()
+    preview_exe()
+    click(stream, 722, 101)
+    win32_prompt(172)
+    type_keys(stream, 'print(12*12)\n')
+    screen('Lua.exe REPL', lambda im: im.getpixel((190, 212)) == WHITE and
+           WHITE in im.crop((166, 184, 198, 201)).getdata())
+    key(stream, 'esc')
+    listing()
+    no_ptys(vm)
+    require(vm, b'grep -q "populated 0" /sys/fs/cgroup/apps/cgroup.events')
+    print('OK: PE preview and replacement, C build, no clobber, Win32 PTY, exit and stop')
     key(stream, 'esc')
     desktop(stream, ppm)
     print('OK: system mounts, binary, large folder, UTF-8 edits, conflict, Lua GUI, PTY and exit')
@@ -718,6 +841,13 @@ def check_root_app(vm, stream, ppm):
         screen('confirm running as root', lambda im: im.getpixel((500, 355)) == RED and
                im.getpixel((688, 550)) == RED)
 
+    key(stream, 'ctrl', 'l')
+    type_keys(stream, '/home/guest/Apps/Calc.exe\n')
+    screen('EXE preview as root', lambda im: RED in im.crop((345, 140, 710, 170)).getdata()
+           and im.getpixel((675, 104)) != BLUE)
+    key(stream, 'ctrl', 'ret')
+    processes(vm, True)
+    key(stream, 'esc')
     click(stream, 194, 156)
     screen('home of root', lambda im: im.getpixel((301, 156)) == HIGHLIGHT)
     key(stream, 'ret')  # /root/Apps
@@ -1207,7 +1337,8 @@ def smoke(tmp, args):
                 if not args.offline:
                     online(vm, stream, ppm, folder, args)
                 if args.package and not args.uefi and not args.usb:
-                    # Also verify the privilege switch on the actual optical ISO.
+                    # Test both runtimes and the privilege switch on the optical ISO.
+                    check_win32(vm)
                     key(stream, 'esc')
                     desktop(stream, ppm)
                     password = check_access(vm, stream, ppm)
@@ -1223,6 +1354,8 @@ def smoke(tmp, args):
                         # Test the two native layouts without booting extra guests.
                         check_artwork(vm, stream, ppm)
                         desktop_controls(stream, ppm)
+                        check_studio(stream, ppm)
+                        check_win32(vm)
                         check_apps(vm, stream, ppm, lang)
                         check_workspace(vm, stream, ppm)
                         password = check_access(vm, stream, ppm)

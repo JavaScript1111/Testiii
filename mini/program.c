@@ -72,9 +72,9 @@ disconnect:
 
 bool program_update(void)
 {
-	bool changed = read_frame();
+	bool changed = fb_ready(WATCH_CANVAS) && read_frame();
 
-	if (child.fd >= 0) {
+	if (child.fd >= 0 && (fb_ready(WATCH_APP) || fb_ready(WATCH_APP_PID))) {
 		unsigned char buffer[4096];
 		bool ended = session_ended(&child);
 
@@ -82,7 +82,7 @@ bool program_update(void)
 		 * behind. Wait for the actual exit status; on exit drain at
 		 * most eight buffers before stopping the entire job group.
 		 */
-		for (int i = 0; !hangup && i < (ended ? 8 : 1); i++) {
+		for (int i = 0; !hangup && i < (ended ? 8 : 4); i++) {
 			ssize_t n = read(child.fd, buffer, sizeof(buffer));
 
 			if (n <= 0) {
@@ -91,6 +91,8 @@ bool program_update(void)
 			}
 			vt_write(&output, buffer, n);
 			changed = true;
+			if (!ended && n < 512)
+				break;
 		}
 		if (ended) {
 			int result = session_stop(&child);
@@ -227,7 +229,7 @@ bool program_refresh(struct rect area, bool russian)
 	return true;
 }
 
-void program_draw(struct rect area, bool russian)
+void program_draw(struct rect area, bool russian, bool exe)
 {
 	int x = area.x, y = area.y;
 	struct rect button = RECT(x + stop.x, y + stop.y, stop.w, stop.h);
@@ -239,7 +241,7 @@ void program_draw(struct rect area, bool russian)
 		center(SMALL, button, WHITE, tr(UI_STOP));
 	} else {
 		box(button, 9, BLUE);
-		center(SMALL, button, WHITE, tr(UI_EDIT));
+		center(SMALL, button, WHITE, tr(exe ? UI_BACK : UI_EDIT));
 	}
 	if (graphical)
 		draw_canvas(x + LEFT, y + TOP);

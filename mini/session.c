@@ -75,14 +75,15 @@ int session_stop(struct session *child)
 	return status;
 }
 
-/* Only the child, with its final UID, resolves a user path. Execute
- * exactly the saved, reviewed bytes, even if another session replaces the
- * path between this check and the interpreter's open. Never feed a filename
- * or source string through shell command parsing. Stdin remains a real PTY.
+/* Only the child, with its final UID, resolves a user path. Seal the
+ * reviewed source, or pass the open PE file for a bounded, sealed copy
+ * in winapp. Never feed filenames or source through shell command parsing.
+ * Stdin remains a real PTY.
  */
 static void run_program(const struct program *app, bool root)
 {
-	const char *binary = interpreter(app->name);
+	bool exe = exe_name(app->name);
+	const char *binary = exe ? WIN_APP : interpreter(app->name);
 	const char *user = root ? "root" : "guest";
 	int fd, error;
 	ssize_t n;
@@ -91,6 +92,13 @@ static void run_program(const struct program *app, bool root)
 	if (!binary || strchr(app->name, '/') || app->path[0] != '/') {
 		errno = EINVAL;
 		return;
+	}
+	if (!strcmp(binary, WIN_APP)) {
+		if (root) {
+			errno = EPERM;
+			return;
+		}
+		close(4); /* Windows console apps do not speak the Lua UI protocol. */
 	}
 	umask(077);
 	if (setenv("HOME", root ? "/root" : "/home/guest", 1) || setenv("USER", user, 1) ||
@@ -104,6 +112,21 @@ static void run_program(const struct program *app, bool root)
 	fd = live_open(AT_FDCWD, app->name, 0);
 	if (fd < 0)
 		return;
+	if (exe) {
+		struct stat st;
+
+		if (fstat(fd, &st))
+			return;
+		if (!same_revision(&st, &app->source->version)) {
+			errno = ESTALE;
+			return;
+		}
+		/* Pass the open file, not its path, to the unprivileged runner. */
+		if (dup2(fd, 3) < 0 || fcntl(3, F_SETFD, 0))
+			return;
+		execl(binary, binary, (char *)NULL);
+		return;
+	}
 	error = check_document(fd, app->source);
 	close(fd);
 	if (error) {

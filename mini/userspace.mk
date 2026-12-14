@@ -8,7 +8,7 @@ endif
 
 rules := $(lastword $(MAKEFILE_LIST)) build.sh
 obj := $(WORK)/obj
-ui := panel language desktop draw fb gpu network wifi session auth restart terminal vt snake files editor program
+ui := panel language desktop draw fb gpu virgl network wifi session auth restart terminal vt snake studio models raster files editor program
 backend := context init input monitor platform vulkan window egl_context osmesa_context \
 	null_init null_monitor null_window null_joystick posix_module posix_thread posix_time
 panel_objs := $(ui:%=$(obj)/%.o) $(backend:%=$(obj)/glfw-%.o)
@@ -36,7 +36,7 @@ $(obj)/lua.o: $(lua)/lua.c $(rules) | $(obj)
 $(WORK)/lua: $(lua_objs)
 	musl-gcc -static -s -Wl,--gc-sections $^ -lm -o $@
 
-$(WORK)/fileops: $(obj)/fileops.o
+$(WORK)/fileops $(WORK)/winapp: $(WORK)/%: $(obj)/%.o
 	musl-gcc -static -s -Wl,--gc-sections $^ -o $@
 
 $(NL)/libnl-tiny.a: $(nl_objs)
@@ -55,4 +55,4 @@ $(obj)/glfw-%.o: $(GLFW)/src/%.c $(rules) | $(obj)
 $(obj)/%.o: mini/%.c $(rules) | $(obj)
 	$(compile) $(panel_flags)
 
--include $(panel_objs:.o=.d) $(nl_objs:.o=.d) $(obj)/fileops.d $(lua_objs:.o=.d)
+-include $(panel_objs:.o=.d) $(nl_objs:.o=.d) $(obj)/fileops.d $(obj)/winapp.d $(lua_objs:.o=.d)

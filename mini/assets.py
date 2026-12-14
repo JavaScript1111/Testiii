@@ -226,7 +226,7 @@ print('};')
 # premultiplied form, so transparent edges do not get a dark fringe.
 print('static const struct artwork_set sprites[] = {')
 largest = 0
-for name in ('computer', 'network', 'appearance', 'files', 'terminal', 'snake', 'document'):
+for name in ('computer', 'network', 'appearance', 'files', 'terminal', 'snake', 'document', 'studio'):
     path = Path(__file__).parent / 'icons' / (name + '.png')
     with Image.open(path) as source:
         if source.mode != 'RGBA' or source.size != (192, 192):

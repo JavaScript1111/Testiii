@@ -4,7 +4,19 @@ Click an icon or select it with arrows and press Enter.
 Super opens Start. F8 changes the keyboard layout.
 F10 powers off. Files live in RAM, not on disk.
 
-Make your own app in Files:
+3D Studio: drag the scene, turn it with the arrows or
+zoom with the wheel. 1–3 pick a model. Space pauses;
+R resets the camera. Look for VirGL or CPU below it.
+
+Windows console apps: as guest, open Apps/Calc.exe in
+Files. Press Ctrl+Enter, type 6 * 7, then Enter. Try
+Apps/Lua.exe too. Esc stops the app. Only some 32-bit
+x86 programs work, not GUI, x64 or .NET. Trust the code
+before running it. It can modify your files.
+To build an EXE, press Ctrl+P and enter my.exe. Edit
+my.c, then press Ctrl+Enter to build and run my.exe.
+
+Make a Lua app in Files:
   1. Open Apps and click + App (Ctrl+P).
   2. Type demo.lua and press Enter. Ctrl+Enter runs it.
      Click +1 in the window. Esc goes back to the code.

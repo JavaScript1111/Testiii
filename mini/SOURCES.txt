@@ -21,20 +21,24 @@ MiniLinux-Sources.tar.gz выполните sha256sum -c /путь/из/ZIP/SOUR
   В mini/fileops.c выполняются операции с файлами, в mini/rootfs.h — правила
   открытия путей, в mini/files.c — интерфейс и подтверждение удаления.
   В mini/editor.c — редактор, в mini/program.c и mini/vt.c — запуск
-  приложений, их вывод и псевдотерминал. Примеры — mini/Counter.lua и
-  mini/Hello.sh. Правила сборки /bin/lua и регистрации модуля mini/luaui.c —
-  в mini/userspace.mk. Архив Lua не изменён: при компиляции lua.c вызов
+  приложений, их вывод и псевдотерминал. Примеры — mini/Counter.lua,
+  mini/Hello.sh и mini/Calc.c. Правила сборки /bin/lua и регистрации
+  модуля mini/luaui.c — в mini/userspace.mk. Архив Lua не изменён:
+  при компиляции lua.c вызов
   luaL_openlibs перенаправляется в mini_openlibs, которая открывает штатные
   библиотеки и регистрирует модуль mini. В mini/draw.c, fb.c и gpu.c —
-  отрисовка и видеовывод. Заголовки DRM из этого ядра экспортирует цель
-  headers. Для сборки не нужны видеокарта, libdrm или Mesa на хосте.
+  отрисовка и видеовывод. «3D-студия»: mini/studio.c, models.c, raster.c
+  (программный вывод) и virgl.c (команды GPU). Заголовки DRM из этого ядра
+  экспортирует цель headers. Для сборки не нужны видеокарта, libdrm или Mesa
+  на хосте.
   Тексты интерфейса собраны в mini/messages.def. Памятки на английском
   и русском — mini/Welcome.txt и mini/Welcome.ru.txt. В mini/auth.c и
   mini/session.c — локальная проверка пароля и запуск сеансов. Перезагрузка:
   mini/restart.c, mini/inittab и mini/boot; выделенная память ВМ — mini/run.
   Пароли пользователей не входят ни в комплект исходников, ни в образ.
 * linux/.cache/mini/ — проверенные исходные архивы BusyBox, GLFW, hostap,
-  Lua 5.4.8, libnl-tiny и open-ath9k-htc-firmware 1.4.0 (включая части eCos).
+  Lua 5.4.8, libnl-tiny, open-ath9k-htc-firmware 1.4.0 (включая части eCos),
+  TinyCC (tcc-mob), wibo 1.2.0, mimalloc (mini-mi), winedll и compiler-rt.
   В firmware/ лежат неизменённые двоичные прошивки и их LICENCE.*.
   Это не исходники закрытых прошивок Realtek и Ralink/MediaTek.
 * configs/ — фактические конфигурации ядра, BusyBox и wpa_supplicant до
@@ -79,6 +83,18 @@ MiniLinux-Sources.tar.gz выполните sha256sum -c /путь/из/ZIP/SOUR
    Если отредактировать файл .c или заголовок библиотеки после сборки,
    снова запустите ./build.sh --iso: mini/userspace.mk обновит затронутые
    объекты, а build.sh передаст архив как зависимость wpa_supplicant.
+   Для Win32 скрипт mini/win32.sh пересобирает из исходников кросс-компилятор
+   TinyCC с библиотекой поддержки, Calc.exe, стандартный Lua.exe, wibo
+   и две встроенные DLL Wine. Вместо архива из vendor/ используются
+   собранные здесь функции LLVM compiler-rt. Патчи wibo и winedll лежат
+   в mini/*.diff. Чтобы заменить компоненты, измените распакованные файлы
+   в .cache/mini/{tcc-mob,wibo-1.2.0,mini-mi,winedll,compiler-rt}/ после
+   первого запуска. Для полной перекомпоновки удалите только каталоги
+   .cache/mini/dll-build и .cache/mini/wibo-build, выполните make clean
+   в .cache/mini/tcc-mob и снова запустите ./build.sh --iso. Скрипт заново
+   встраивает DLL через параметры MSVCRT_DLL и UCRTBASE_DLL. Для оконного
+   запуска в «Файлах» используется отдельная программа mini/winapp.c.
+
    Для полной замены дерева или смены инструментов начните со свежей
    распаковки. Битовая идентичность ISO не обещается: влияют версии
    инструментов, время сборки, подписи и идентификаторы образа.

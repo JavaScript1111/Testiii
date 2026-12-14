@@ -20,7 +20,8 @@ if [[ $(uname -sm) != 'Linux x86_64' ]]; then
 	echo 'Для сборки нужен Linux x86-64.' >&2
 	exit 1
 fi
-tools=(gcc ar make bc flex bison lz4 curl musl-gcc python3 patch timeout dpkg-query openssl)
+tools=(gcc g++ ar make bc flex bison lz4 curl musl-gcc python3 patch timeout dpkg-query openssl
+	cmake ninja clang ld.lld llvm-ar llvm-ranlib llvm-dlltool objdump readelf)
 if [[ -n $mode ]]; then
 	tools+=(grub-mkrescue grub-script-check xorriso mformat mmd mcopy zip)
 fi
@@ -119,6 +120,16 @@ fetch libnl-tiny https://codeload.github.com/openwrt/libnl-tiny/tar.gz/40493a655
 	a3f0456006b72352f0ccc9a653eb2428a03bc3ff3c6987a858b0c060ac19b181
 fetch lua-5.4.8 https://codeload.github.com/lua/lua/tar.gz/refs/tags/v5.4.8 \
 	d85b70a65f43c5d2254944d58d625e822c8e2e10d9c6a3bd9b5b657e46376a19
+fetch tcc-mob https://codeload.github.com/TinyCC/tinycc/tar.gz/f830a1697e159056b75de40a60464bc43ee670a3 \
+	7e7bffb841e3753d9f90bdb07bfcbaca88373dcfc85f4e49205ce9add942ebb2
+fetch wibo-1.2.0 https://codeload.github.com/decompals/wibo/tar.gz/refs/tags/1.2.0 \
+	2ad80a68f6dfff93b27fe1b417c0bb3c0f1dae280bbf3a374a050e59bee7bea0
+fetch mini-mi https://codeload.github.com/microsoft/mimalloc/tar.gz/69c5c5c402bf0414ff4a366697ecbd5c7578dc02 \
+	fd7e9e0dc1c067e1eb2eb9492f730be270ccf89a53d1ca0d63c573a3ab3d2cb9
+fetch winedll https://codeload.github.com/encounter/winedll/tar.gz/refs/tags/2026-07-10 \
+	c24a0a2a7a26c96e29fd2e0005fe3aa1f507c956a9b26c17075a1336c9b32874
+fetch compiler-rt https://codeload.github.com/llvm-mirror/compiler-rt/tar.gz/69445f095c22aac2388f939bedebf224a6efcdaf \
+	c09c6522bb3d998c3eab09eae8cbf1bc17c99f1b1fc4173ffd436a22b9c575f7
 nl=$work/libnl-tiny
 hostap=$work/hostap-2.12.2
 wpa=$hostap/wpa_supplicant
@@ -181,12 +192,13 @@ CFLAGS="${flags[*]}" make -s -C "$wpa" -j"$jobs" CC=musl-gcc PKG_CONFIG=true \
 	--eval="wpa_supplicant: $nl/libnl-tiny.a" \
 	LDFLAGS="-static -s -Wl,--gc-sections -L$nl" QUIET=1 wpa_supplicant libwpa_client.a
 
-echo '3/4  GLFW, DRM, Lua'
+echo '3/4  GLFW, DRM, Lua and Win32'
+./mini/win32.sh "$work" "$jobs"
 # Export the same DRM ABI that the guest kernel implements, even if the
 # build host has neither libdrm-dev nor a GPU. No install into /usr.
 kmake=(make -s -j"$jobs" ARCH=x86_64 O="$kernel" LOCALVERSION=)
 "${kmake[@]}" headers
-"${userspace[@]}" "$work/panel" "$work/fileops" "$work/lua"
+"${userspace[@]}" "$work/panel" "$work/fileops" "$work/winapp" "$work/lua"
 sed -n '/^\* Copyright (C) 1994-/,/^\*\+\/$/ { /^\*\+\/$/d; s/^\* \?//p; }' \
 	"$work/lua-5.4.8/lua.h" > "$work/Lua-LICENSE.new"
 grep -q 'THE SOFTWARE IS PROVIDED' "$work/Lua-LICENSE.new"
@@ -263,17 +275,19 @@ file /lib64/ld-linux-x86-64.so.2 /lib64/ld-linux-x86-64.so.2 0755 0 0
 file /etc/dhcp $root/mini/dhcp 0755 0 0
 file /bin/panel $work/panel 0755 0 0
 file /bin/fileops $work/fileops 0755 0 0
+file /bin/winapp $work/winapp 0755 0 0
 file /bin/lua $work/lua 0755 0 0
 file /etc/Lua-LICENSE $work/Lua-LICENSE 0644 0 0
 file /bin/wpa_supplicant $wpa/wpa_supplicant 0755 0 0
 EOF
+cat "$work/win32.list" >> "$list"
 # Debian/Ubuntu OpenSSL 3 is a separate program, not linked into BusyBox.
 # Whitelist its runtime instead of copying arbitrary ldd output.
 for lib in libc.so.6 libcrypto.so.3 libssl.so.3; do
 	path=/lib/x86_64-linux-gnu/$lib
 	echo "file $path $path 0755 0 0" >> "$list"
 done
-for icon in computer network appearance files terminal snake document; do
+for icon in computer network appearance files terminal snake document studio; do
 	echo "file /usr/share/icons/mini/$icon.png $root/mini/icons/$icon.png 0644 0 0" >> "$list"
 done
 "$bb/busybox" --list | sed 's|^.*$|slink /bin/& busybox 0777 0 0|' >> "$list"

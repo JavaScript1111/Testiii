@@ -16,12 +16,19 @@ static struct character *line_at(struct vt *v, int row)
 	return v->lines[(v->start + row + n) % n];
 }
 
+static void changed(struct vt *v, int row)
+{
+	if (row + v->offset < v->rows)
+		v->dirty |= 1U << (row + v->offset);
+}
+
 static void newline(struct vt *v)
 {
 	if (v->row < v->rows - 1) {
 		v->row++;
 		return;
 	}
+	v->dirty = (1U << v->rows) - 1;
 	v->start = (v->start + 1) % (v->rows + HISTORY);
 	v->history = clamp(v->history + 1, HISTORY);
 	if (v->offset)
@@ -82,6 +89,7 @@ static void control(struct vt *v, unsigned char command)
 		for (int y = 0; y < v->rows; y++) {
 			if (command == 'K' && y != v->row)
 				continue;
+			changed(v, y);
 			for (int i = 0; i < COLS; i++) {
 				int pos = (y - v->row) * COLS + i - x;
 
@@ -164,6 +172,7 @@ static void consume(struct vt *v, unsigned char c)
 		v->col = 0;
 		newline(v);
 	}
+	changed(v, v->row);
 	line_at(v, v->row)[v->col++] = (struct character){ ch, v->ink };
 }
 
@@ -181,45 +190,93 @@ void vt_scroll(struct vt *v, int lines)
 
 void vt_write(struct vt *v, const unsigned char *buf, size_t len)
 {
-	for (size_t i = 0; i < len; i++)
-		consume(v, buf[i]);
+	/* Decode a printable ASCII run directly into the ring. Never skip
+	 * the parser inside a control sequence or a split UTF-8 character.
+	 */
+	for (size_t i = 0; i < len;) {
+		struct character *line;
+
+		if (v->parser != PLAIN || buf[i] < 32 || buf[i] > 126 ||
+		    v->col == COLS || !mbsinit(&v->utf8)) {
+			consume(v, buf[i++]);
+			continue;
+		}
+		changed(v, v->row);
+		line = line_at(v, v->row);
+		do {
+			line[v->col++] = (struct character){ buf[i++], v->ink };
+		} while (i < len && v->col < COLS && buf[i] >= 32 && buf[i] < 127);
+	}
 }
 
-/* Adjacent changed rows share one damage region. A key echo usually
- * changes a single line, not all 1,080 cells and the entire window.
+/* The parser marks candidate rows. Compare only those, retaining the
+ * previous viewport so scrolling through blank columns stays inexpensive.
+ * Most key echoes dirty just two cells, including the old and new caret.
  */
 void vt_draw(struct vt *v, struct rect area, bool active, bool partial)
 {
 	int row = active && !v->offset ? v->row : -1, col = clamp(v->col, COLS - 1);
 	int scroll = v->history ? (v->history - v->offset) * (area.h - 60) / v->history : -1;
-	int first = v->rows, last = -1;
+	int x = area.x + 16, y = area.y + 20;
+	int first = v->rows, last = -1, left = COLS, right = 0;
+	bool moved = row != v->caret_row || col != v->caret_col;
 
 	if (!partial)
 		box(area, 0, BLACK);
-	for (int j = 0; j < v->rows; j++) {
+	if (!partial || v->offset != v->last_offset)
+		v->dirty = (1U << v->rows) - 1;
+	if (moved && row >= 0)
+		v->dirty |= 1U << row;
+	if (moved && v->caret_row >= 0)
+		v->dirty |= 1U << v->caret_row;
+	while (v->dirty) {
+		int j = __builtin_ctz(v->dirty);
 		const struct character *line = line_at(v, j - v->offset);
-		bool moved = row != v->caret_row || col != v->caret_col;
+		struct character *prev = v->visible[j];
+		int l = 0, r = COLS;
 
-		if (partial && (!moved || (j != row && j != v->caret_row)) &&
-		    !memcmp(line, v->visible[j], sizeof(v->visible[j])))
-			continue;
-		if (first > j)
-			first = j;
-		last = j;
-		memcpy(v->visible[j], line, sizeof(v->visible[j]));
-		if (partial)
-			box(RECT(area.x, area.y + 10 + 20 * j, area.w - 10, 20), 0, BLACK);
-		for (int i = 0; i < COLS; i++) {
+		v->dirty &= v->dirty - 1;
+		if (partial) {
+			while (l < r && !memcmp(line + l, prev + l, sizeof(*line)))
+				l++;
+			while (l < r && !memcmp(line + r - 1, prev + r - 1, sizeof(*line)))
+				r--;
+			if (l == r)
+				r = 0;
+			if (moved && j == row) {
+				if (col < l)
+					l = col;
+				if (col >= r)
+					r = col + 1;
+			}
+			if (moved && j == v->caret_row) {
+				if (v->caret_col < l)
+					l = v->caret_col;
+				if (v->caret_col >= r)
+					r = v->caret_col + 1;
+			}
+			if (l >= r)
+				continue;
+			if (first > j)
+				first = j;
+			last = j;
+			if (l < left)
+				left = l;
+			if (r > right)
+				right = r;
+			clear_cells(x, y + j * 20, l, r, BLACK);
+		}
+		memcpy(prev + l, line + l, (r - l) * sizeof(*line));
+		for (int i = l; i < r; i++) {
 			bool caret = row == j && col == i;
 
 			if (line[i].ch || caret)
-				cell(area.x + 16, area.y + 20 + 20 * j, i, line[i].ch,
-				     line[i].ink, caret);
+				cell(x, y + 20 * j, i, line[i].ch, line[i].ink, caret);
 		}
 	}
 	if (partial && first <= last)
-		present(RECT(area.x, area.y + 10 + 20 * first, area.w - 10,
-			     20 * (last - first + 1)));
+		present_cells(x, y + 20 * first, left, right, last - first + 1);
+	v->last_offset = v->offset;
 	if (!partial || v->scroll != scroll) {
 		struct rect bar = RECT(area.x + area.w - 8, area.y, 4, area.h);
 

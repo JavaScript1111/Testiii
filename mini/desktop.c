@@ -14,7 +14,7 @@
 #define PER_COLUMN 3
 
 enum item {
-	COMPUTER, NETWORK, STYLE, FILES, TERMINAL, SNAKE, APP_COUNT,
+	COMPUTER, NETWORK, STYLE, FILES, TERMINAL, SNAKE, STUDIO, APP_COUNT,
 	RESTART = APP_COUNT, SHUTDOWN, NONE
 };
 
@@ -28,6 +28,7 @@ static const struct {
 	[FILES] = { UI_FILES, ART_FILES },
 	[TERMINAL] = { UI_TERMINAL, ART_TERMINAL },
 	[SNAKE] = { UI_SNAKE, ART_SNAKE },
+	[STUDIO] = { UI_STUDIO, ART_STUDIO },
 	[RESTART] = { .label = UI_REBOOT },
 	[SHUTDOWN] = { .label = UI_SHUTDOWN },
 };
@@ -38,6 +39,7 @@ static struct rect positions[] = {
 	[FILES] = { 140, 18, FILES_W, TITLE_H + FILES_H },
 	[TERMINAL] = { 144, 18, TERM_W, TITLE_H + TERM_H },
 	[SNAKE] = { 278, 62, GAME_W, TITLE_H + GAME_H },
+	[STUDIO] = { 146, 18, STUDIO_W, TITLE_H + STUDIO_H },
 };
 
 static const struct {
@@ -49,18 +51,20 @@ static const struct {
 	{ UI_GRAPHITE, { 0x141414, 0x555555, 0xcecece } },
 };
 
-static const struct rect start = { 10, 546, 122, 48 }, tray = { 462, 540, 210, 60 };
+static const struct rect start = { 10, 546, 122, 48 }, tray = { 508, 540, 164, 60 };
 static const struct rect clock_box = { 674, 540, 126, 60 }, menu_box = { 10, 66, 288, 464 };
 static struct rect window;
 static enum item opened = NONE;
 static bool running[APP_COUNT], russian[APP_COUNT];
 static int focus = -1;
 static size_t theme;
-static bool menu, redraw, content, dragging, admin, sliding;
+static bool menu, redraw, content, dragging, turning, admin, sliding;
 static int grab_x, grab_y;
 
 static struct rect shortcut(int i)
 {
+	if (i == STUDIO)
+		return RECT(6, 369, 136, 108);
 	return RECT(6 + i / PER_COLUMN * 138, 15 + i % PER_COLUMN * 118, 136, 108);
 }
 
@@ -71,7 +75,7 @@ static struct rect pin(int i)
 
 static struct rect entry(int i)
 {
-	return RECT(menu_box.x + 10, menu_box.y + 65 + 49 * i, menu_box.w - 20, 46);
+	return RECT(menu_box.x + 10, menu_box.y + 65 + 43 * i, menu_box.w - 20, 41);
 }
 
 static struct rect control(int i)
@@ -179,14 +183,14 @@ static void hide_window(bool close)
 			files_close();
 	}
 	opened = NONE;
-	dragging = false;
+	turning = dragging = false;
 	redraw = true;
 }
 
 static enum desktop_action launch(enum item item)
 {
 	focus = -1;
-	menu = dragging = false;
+	menu = turning = dragging = false;
 	redraw = true;
 	if (opened == SNAKE && item != SNAKE)
 		snake_pause();
@@ -205,6 +209,8 @@ static enum desktop_action launch(enum item item)
 			terminal_open();
 		else if (item == SNAKE)
 			snake_open();
+		else if (item == STUDIO)
+			studio_open();
 	}
 	running[item] = true;
 	opened = item;
@@ -215,6 +221,7 @@ static enum desktop_action launch(enum item item)
 static void toggle_menu(bool keyboard)
 {
 	menu = !menu;
+	turning = false;
 	if (opened == SNAKE)
 		snake_pause();
 	dragging = false;
@@ -251,6 +258,8 @@ enum desktop_action desktop_key(int key, int mods)
 			russian[opened] = !russian[opened];
 		} else if (opened == SNAKE) {
 			snake_key(key);
+		} else if (opened == STUDIO) {
+			studio_key(key);
 		} else if (has_access_button() && key == GLFW_KEY_F6) {
 			toggle_access();
 		} else if (opened == TERMINAL) {
@@ -268,9 +277,14 @@ enum desktop_action desktop_key(int key, int mods)
 	} else if (key == GLFW_KEY_ENTER && focus >= 0) {
 		return launch(focus);
 	} else {
-		if (!menu && (key == GLFW_KEY_LEFT || key == GLFW_KEY_RIGHT))
-			focus = focus < 0 ? 0 : (focus + PER_COLUMN) % count;
-		else if (key == GLFW_KEY_UP || key == GLFW_KEY_LEFT)
+		if (!menu && (key == GLFW_KEY_LEFT || key == GLFW_KEY_RIGHT)) {
+			if (focus < 0)
+				focus = COMPUTER;
+			else if (focus == STUDIO)
+				focus = SNAKE;
+			else
+				focus = (focus + PER_COLUMN) % (2 * PER_COLUMN);
+		} else if (key == GLFW_KEY_UP || key == GLFW_KEY_LEFT)
 			focus = focus <= 0 ? count - 1 : focus - 1;
 		else if (key == GLFW_KEY_DOWN || key == GLFW_KEY_RIGHT || key == GLFW_KEY_TAB)
 			focus = (focus + 1) % count;
@@ -300,6 +314,8 @@ void desktop_char(wchar_t ch)
 		files_char(ch);
 	else if (opened == SNAKE)
 		snake_key(ch);
+	else if (opened == STUDIO)
+		studio_key(ch);
 	content = true;
 }
 
@@ -311,12 +327,19 @@ void desktop_scroll(int steps)
 		terminal_scroll(steps);
 	else if (opened == FILES)
 		files_scroll(steps);
+	else if (opened == STUDIO)
+		studio_key(steps > 0 ? '+' : '-');
 	content = true;
 }
 
 void desktop_move(int x, int y)
 {
-	if (dragging) {
+	if (turning && opened == STUDIO) {
+		studio_turn(x - grab_x, y - grab_y);
+		grab_x = x;
+		grab_y = y;
+		content = true;
+	} else if (dragging) {
 		window.x = x - grab_x;
 		window.y = y - grab_y;
 		if (window.x < 0)
@@ -343,6 +366,11 @@ static void click_window(int x, int y)
 		dragging = true;
 		grab_x = x - window.x;
 		grab_y = y - window.y;
+	} else if (opened == STUDIO) {
+		turning = studio_click(x - client().x, y - client().y);
+		grab_x = x;
+		grab_y = y;
+		content = true;
 	} else if (opened == STYLE) {
 		for (size_t i = 0; i < ARRAY_SIZE(themes); i++) {
 			struct rect r = sample(i);
@@ -368,7 +396,7 @@ static void click_window(int x, int y)
 
 enum desktop_action desktop_click(int x, int y, bool pressed)
 {
-	dragging = false;
+	turning = dragging = false;
 	if (!pressed)
 		return DESK_NONE;
 	if (auth_visible()) {
@@ -472,6 +500,8 @@ static void draw_client(void)
 {
 	if (opened == SNAKE)
 		snake_draw(client());
+	else if (opened == STUDIO)
+		studio_draw(client(), false, menu);
 	else if (opened == TERMINAL)
 		terminal_draw(client(), russian[opened], false);
 	else if (opened == FILES)
@@ -555,7 +585,7 @@ static void draw_bar(void)
 
 static void draw_tray(enum net_mode mode, bool leased)
 {
-	const wchar_t *name = mode == NET_OFFLINE ? tr(UI_OFFLINE) : tr(UI_DISCONNECTED);
+	const wchar_t *name = mode == NET_OFFLINE ? tr(UI_TRAY_OFFLINE) : tr(UI_DISCONNECTED);
 	enum icon image = DISCONNECTED;
 	int x;
 
@@ -571,28 +601,52 @@ static void draw_tray(enum net_mode mode, bool leased)
 
 double desktop_update(bool visible)
 {
+	static double next_output;
+	static bool output;
 	bool granted;
 
-	if (terminal_requested() && visible && opened == TERMINAL && !menu &&
-	    !auth_visible() && !restart_visible())
+	if (fb_ready(WATCH_REQUEST) && terminal_requested() && visible &&
+	    opened == TERMINAL && !menu && !auth_visible() && !restart_visible())
 		toggle_access();
-	if (auth_update(&granted)) {
+	if (fb_ready(WATCH_AUTH) && auth_update(&granted)) {
 		content = true;
 		if (granted)
 			switch_user(true);
 	}
-	if (terminal_read() && opened == TERMINAL && !auth_visible())
-		content = true;
+	if ((fb_ready(WATCH_PTY) || fb_ready(WATCH_SHELL)) && terminal_read() &&
+	    opened == TERMINAL && !auth_visible())
+		output = true;
 	if (admin && running[TERMINAL] && !terminal_active())
 		switch_user(false);
-	if (files_read() && opened == FILES)
+	if (fb_ready(WATCH_FILES) && files_read() && opened == FILES)
 		content = true;
 	if (program_update() && opened == FILES)
-		content = true;
+		output = true;
 	terminal_watch();
 	fb_watch(WATCH_FILES, files_fd());
 	fb_watch(WATCH_AUTH, auth_fd());
-	if (opened != SNAKE || menu)
+	/* Parse every PTY packet, but during floods show only the newest
+	 * state per display interval. Input and the first echo stay immediate.
+	 * A hidden window gets a full repaint when restored.
+	 */
+	if (dragging)
+		return 1;
+	if (!visible || menu || auth_visible() || restart_visible()) {
+		output = false;
+		return 1;
+	}
+	if (output && has_access_button()) {
+		double now = glfwGetTime();
+
+		if (!content && !redraw && next_output > now)
+			return next_output - now;
+		next_output = now + 1.0 / 60;
+		content = true;
+	}
+	output = false;
+	if (opened == STUDIO)
+		return studio_update(&content);
+	if (opened != SNAKE)
 		return 1;
 	content |= snake_step();
 	return snake_wait();
@@ -632,8 +686,8 @@ void desktop_draw(const struct network *net, const struct utsname *system, bool 
 		redraw = content = false;
 		return;
 	}
-	/* Re-read the seven small RAM files at most once per second,
-	 * not on every key or mouse event. Changes also reach the taskbar.
+	/* Revalidate the live icons at most once per second, not on every
+	 * key or mouse event. Changes also reach the taskbar.
 	 */
 	if (icons_at != now) {
 		icons_at = now;
@@ -675,6 +729,8 @@ void desktop_draw(const struct network *net, const struct utsname *system, bool 
 			terminal_draw(client(), russian[opened], true);
 		} else if (opened == FILES) {
 			files_draw(client(), russian[opened], true);
+		} else if (opened == STUDIO) {
+			studio_draw(client(), true, false);
 		} else {
 			draw_client();
 			present(client());

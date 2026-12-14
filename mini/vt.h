@@ -21,7 +21,8 @@ struct vt {
 	enum { PLAIN, ESCAPE, CSI, OSC, OSC_ESC } parser;
 	int args[8], last;
 	bool ignore;
-	int rows, caret_row, caret_col, scroll;
+	int rows, caret_row, caret_col, scroll, last_offset;
+	uint32_t dirty;
 	struct character visible[MAX_ROWS][COLS];
 };
 

@@ -160,6 +160,22 @@ def snake():
     paint(disc(96, 43, 2.5), 'fffacf')
 
 
+def studio():
+    # Faceted isometric cube, with a small luminous core.
+    a, b, c = (64, 7), (116, 34), (64, 62)
+    d, e, f, g = (12, 34), (12, 88), (64, 117), (116, 88)
+    paint(poly(a, b, c, d), 'bafcff', '56c7ff')
+    paint(poly(d, c, f, e), '59b4ff', '3655ee')
+    paint(poly(b, c, f, g), '9256ff', '4726c9')
+    paint(stroke([a, b, g, f, e, d, a], 3), 'd3f9ff', '818dff')
+    paint(stroke([d, c, b], 3), 'ffffff')
+    paint(stroke([c, f], 3), 'c5e4ff')
+    paint(poly((64, 23), (86, 35), (64, 47), (42, 35)), '254bc2', '593acf')
+    paint(poly((64, 23), (86, 35), (64, 47)), '735dff')
+    paint(poly((28, 58), (49, 69), (49, 92), (28, 80)), 'aaefff', '35c6fb')
+    paint(poly((78, 69), (100, 58), (100, 80), (78, 92)), 'ffbf69', 'ff5382')
+
+
 def document():
     paint(rect(19, 8, 109, 119, 13), '99caff', '4579ed')
     paint(rect(24, 13, 104, 114, 10), 'ffffff', 'e3edff')
@@ -169,7 +185,7 @@ def document():
 
 if __name__ == '__main__':
     OUT.mkdir(exist_ok=True)
-    for painter in (computer, files, network, appearance, terminal, snake, document):
+    for painter in (computer, files, network, appearance, terminal, snake, document, studio):
         canvas = Image.new('RGBA', SIZE)
         painter()
         image = Image.new('RGBA', SIZE)
