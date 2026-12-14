@@ -6,7 +6,9 @@ cd "$(dirname "$(realpath "$0")")/.."
 package=$(realpath -m "${1:?Specify a new extraction directory}")
 mkdir "$package"
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+# grub-mkrescue uses -r. xorriso restores directories as 0555, so even a
+# successful verification would fail to remove the extracted files as non-root.
+trap 'find "$tmp" -type d -exec chmod u+w {} +; rm -rf "$tmp"' EXIT
 unzip -q build/MiniLinux-WiFi-x86_64.zip -d "$package"
 (cd "$package" && sha256sum -c SHA256SUMS)
 (cd build && sha256sum MiniLinux-Sources.tar.gz) | cmp - "$package/SOURCES.sha256"
