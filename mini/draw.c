@@ -25,7 +25,9 @@ struct artwork_set {
 
 #include "assets.h"
 
-static uint32_t frame[MAX_HEIGHT][MAX_WIDTH];
+static uint32_t surface[MAX_HEIGHT][MAX_WIDTH], wallpaper[MAX_HEIGHT][MAX_WIDTH];
+static uint32_t (*frame)[MAX_WIDTH] = surface;
+static struct rect snapshot;
 static struct rect pointer;
 static bool repaint_pointer;
 
@@ -67,18 +69,44 @@ static uint32_t blend(uint32_t bg, uint32_t fg, unsigned int a)
 		       ((((bg & g) * b + (fg & g) * a + 0x8000) >> 8) & g));
 }
 
+static int corner(int radius, int edge, unsigned int *alpha)
+{
+	double dy = radius - edge - 0.5;
+	double cut = radius - sqrt(radius * radius - dy * dy);
+	int inset = (int)cut;
+
+	*alpha = (unsigned int)((1 + inset - cut) * 255);
+	return inset;
+}
+
 static void fill(struct rect r, int radius, uint32_t color)
 {
+	/* Solid rows dominate large windows. Use the libc bulk fill for
+	 * black, and copy the first row for other flat rectangles.
+	 */
+	if (!radius && r.w >= 32 && r.h > 0) {
+		uint32_t *first = &frame[r.y][r.x];
+
+		if (!color) {
+			for (int i = 0; i < r.h; i++)
+				memset(&frame[r.y + i][r.x], 0, r.w * sizeof(*first));
+		} else {
+			for (int j = 0; j < r.w; j++)
+				first[j] = color;
+			for (int i = 1; i < r.h; i++)
+				memcpy(&frame[r.y + i][r.x], first, r.w * sizeof(*first));
+		}
+		return;
+	}
+
 	for (int i = 0; i < r.h; i++) {
 		uint32_t *row = &frame[r.y + i][r.x];
 		int edge = i < r.h / 2 ? i : r.h - 1 - i;
 		int start = 0;
 
 		if (edge < radius) {
-			double dy = radius - edge - 0.5;
-			double cut = radius - sqrt(radius * radius - dy * dy);
-			int l = (int)cut, right = r.w - 1 - l;
-			unsigned int a = (unsigned int)((1 + l - cut) * 255);
+			unsigned int a;
+			int l = corner(radius, edge, &a), right = r.w - 1 - l;
 
 			row[l] = blend(row[l], color, a);
 			row[right] = blend(row[right], color, a);
@@ -330,19 +358,111 @@ void value(enum face face, int x, int cy, int width, uint32_t color, const char 
 	explicit_bzero(buf, sizeof(buf));
 }
 
-void present(struct rect r)
+static void commit(struct rect r)
 {
-	r = pixels(r);
-	fb_present(frame, r.x, r.y, r.w, r.h);
+	fb_present(frame, r.x, r.y, r.w, r.h, FB_PAINT, 0, 0);
 	if (r.x < pointer.x + pointer.w && r.x + r.w > pointer.x &&
 	    r.y < pointer.y + pointer.h && r.y + r.h > pointer.y)
 		repaint_pointer = true;
 }
 
+void present(struct rect r)
+{
+	commit(pixels(r));
+}
+
+void cache_wallpaper(void (*draw)(void))
+{
+	frame = wallpaper;
+	draw();
+	frame = surface;
+}
+
+static void uncover(struct rect r)
+{
+	if (r.w <= 0 || r.h <= 0)
+		return;
+	for (int y = r.y; y < r.y + r.h; y++)
+		memcpy(&frame[y][r.x], &wallpaper[y][r.x], r.w * sizeof(uint32_t));
+	commit(r);
+}
+
+void restore_wallpaper(int height, struct rect window)
+{
+	snapshot = pixels(window);
+	memcpy(frame, wallpaper, px(height) * sizeof(*frame));
+}
+
+/* Only the antialiased outside edge of the 14-unit window border blends
+ * with wallpaper. Rebuild it at the new position, not with old colours.
+ */
+static void corners(struct rect r)
+{
+	int radius = px(14);
+
+	for (int i = 0; i < radius; i++) {
+		unsigned int a;
+		int cut = corner(radius, i, &a);
+
+		for (int end = 0; end < 2; end++) {
+			int y = end ? r.y + r.h - 1 - i : r.y + i;
+			int l = r.x + cut, right = r.x + r.w - 1 - cut;
+
+			memcpy(&frame[y][r.x], &wallpaper[y][r.x], cut * sizeof(uint32_t));
+			memcpy(&frame[y][right + 1], &wallpaper[y][right + 1],
+			       cut * sizeof(uint32_t));
+			frame[y][l] = blend(wallpaper[y][l], EDGE, a);
+			frame[y][right] = blend(wallpaper[y][right], EDGE, a);
+		}
+	}
+	for (int i = 0; i < 4; i++) {
+		int x = r.x + (i & 1 ? r.w - radius : 0);
+		int y = r.y + (i & 2 ? r.h - radius : 0);
+
+		commit(RECT(x, y, radius, radius));
+	}
+}
+
+/* Translate the already rasterized window during a grab. Keep an exact
+ * RAM shadow for the cursor and for fallback, even on an accelerated move.
+ * On release re-rasterize at the final fractional layout phase.
+ */
+void slide_window(struct rect to)
+{
+	struct rect old = snapshot;
+	int x = px(to.x), y = px(to.y), w = old.w, h = old.h;
+	int top, bottom;
+
+	if (x + w > fb_width)
+		x = fb_width - w;
+	if (y + h > px(540))
+		y = px(540) - h;
+	for (int i = 0; i < h; i++) {
+		int j = y > old.y ? h - i - 1 : i;
+
+		memmove(&frame[y + j][x], &frame[old.y + j][old.x], w * sizeof(uint32_t));
+	}
+	fb_present(frame, x, y, w, h, FB_MOVE, old.x, old.y);
+	snapshot = RECT(x, y, w, h);
+	repaint_pointer = true;
+	/* Restore only the strips of the old position now showing through. */
+	top = y > old.y ? y : old.y;
+	bottom = (y < old.y ? y : old.y) + h;
+	if (top >= bottom || abs(x - old.x) >= w) {
+		uncover(old);
+	} else {
+		uncover(RECT(old.x, old.y, w, top - old.y));
+		uncover(RECT(old.x, bottom, w, old.y + h - bottom));
+		uncover(RECT(old.x, top, x - old.x, bottom - top));
+		uncover(RECT(x + w, top, old.x - x, bottom - top));
+	}
+	corners(snapshot);
+}
+
 /* The backing frame never contains the cursor. A move writes just the old
  * and new footprints, even when the pointer is clipped at a screen edge.
  */
-void cursor(int x, int y)
+static void paint_cursor(int x, int y)
 {
 	const struct glyph *g = &icons[POINTER][fb_width == MAX_WIDTH];
 	uint32_t saved[32][32];
@@ -354,7 +474,8 @@ void cursor(int x, int y)
 	if (x == pointer.x && y == pointer.y && pointer.w && !repaint_pointer)
 		return;
 	if (pointer.w && (x != pointer.x || y != pointer.y))
-		fb_present(frame, pointer.x, pointer.y, pointer.w, pointer.h);
+		fb_present(frame, pointer.x, pointer.y, pointer.w, pointer.h,
+			   FB_RESTORE, pointer.x, pointer.y);
 	if (x + w > fb_width)
 		w = fb_width - x;
 	if (y + h > fb_height)
@@ -365,7 +486,13 @@ void cursor(int x, int y)
 		memcpy(saved[i], &frame[y + i][x], w * sizeof(uint32_t));
 	paint(g, x, y, BLACK);
 	paint(&icons[POINTER_FILL][fb_width == MAX_WIDTH], x, y, WHITE);
-	fb_present(frame, x, y, w, h);
+	fb_present(frame, x, y, w, h, FB_CURSOR, 0, 0);
 	for (int i = 0; i < h; i++)
 		memcpy(&frame[y + i][x], saved[i], w * sizeof(uint32_t));
+}
+
+void cursor(int x, int y)
+{
+	paint_cursor(x, y);
+	fb_flush(frame);
 }

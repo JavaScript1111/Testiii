@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Single-window fbdev/evdev adapter for the GLFW 3.4 Null platform.
+ * Single-window DRM/fbdev/evdev adapter for the GLFW 3.4 Null platform.
  * Only this file uses GLFW internals. The application uses ordinary GLFW
- * callbacks and a software framebuffer, without a display server or Mesa.
+ * callbacks and a small compositor, without a guest display server or Mesa.
  */
 #include "internal.h"
 #include "fb.h"
+#include "gpu.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fb.h>
@@ -24,6 +25,7 @@ static uint32_t *display;
 static unsigned int stride;
 static int left, top, xres, yres, cursor_x, cursor_y;
 static bool swap_rb;
+static enum gpu_backend backend;
 
 /* The guest has no XKB. Translate the keyboard as US English. */
 static void keyboard(unsigned int code, int value)
@@ -220,11 +222,11 @@ static void wait_events(double timeout)
 	}
 }
 
-bool fb_attach(GLFWwindow *window, int wake_fd)
+static bool map_framebuffer(void)
 {
 	struct fb_var_screeninfo mode;
 	struct fb_fix_screeninfo info;
-	int fd = open("/dev/fb0", O_RDWR);
+	int fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
 	uint32_t *pixels;
 	size_t size;
 
@@ -258,13 +260,40 @@ bool fb_attach(GLFWwindow *window, int wake_fd)
 	}
 	xres = (int)mode.xres;
 	yres = (int)mode.yres;
-	fb_width = xres >= MAX_WIDTH && yres >= MAX_HEIGHT ? MAX_WIDTH : WIDTH;
+	if (fb_width && (xres < fb_width || yres < fb_height)) {
+		munmap(pixels, size);
+		return false;
+	}
+	if (!fb_width)
+		fb_width = xres >= MAX_WIDTH && yres >= MAX_HEIGHT ? MAX_WIDTH : WIDTH;
 	fb_height = fb_width == MAX_WIDTH ? MAX_HEIGHT : HEIGHT;
 	left = (xres - fb_width) / 2;
 	top = (yres - fb_height) / 2;
 	if (xres != fb_width || yres != fb_height)
 		memset(pixels, 0, size);
 	display = pixels + top * stride + left;
+	return true;
+}
+
+const char *fb_renderer(void)
+{
+	if (backend == VIRGL)
+		return "VirtIO / VirGL";
+	if (backend == VIRTIO_2D)
+		return "VirtIO / KMS 2D";
+	return "CPU / fbdev";
+}
+
+bool fb_attach(GLFWwindow *window, int wake_fd)
+{
+	backend = gpu_open(true);
+	if (backend != NO_DRM) {
+		xres = fb_width;
+		yres = fb_height;
+	} else if (!map_framebuffer()) {
+		return false;
+	}
+	fprintf(stderr, "Mini Linux | renderer: %s, %dx%d\n", fb_renderer(), fb_width, fb_height);
 	screen = (_GLFWwindow *)window;
 	glfwSetWindowSize(window, fb_width, fb_height);
 	cursor_x = fb_width / 2;
@@ -275,7 +304,7 @@ bool fb_attach(GLFWwindow *window, int wake_fd)
 }
 
 /* All coordinates are native pixels. Never read back from video memory. */
-void fb_present(const uint32_t frame[][MAX_WIDTH], int x, int y, int w, int h)
+static void copy_frame(const uint32_t frame[][MAX_WIDTH], int x, int y, int w, int h)
 {
 	if (!swap_rb && w == MAX_WIDTH && stride == MAX_WIDTH) {
 		memcpy(display + y * stride, frame[y], h * sizeof(frame[y]));
@@ -294,4 +323,44 @@ void fb_present(const uint32_t frame[][MAX_WIDTH], int x, int y, int w, int h)
 			row[j] = ((p & 255) << 16) | (p & 0xff00) | ((p >> 16) & 255);
 		}
 	}
+}
+
+/* Keep the same layout and reconstruct the whole display from RAM if a
+ * running GPU stops accepting uploads or damage notifications.
+ */
+static void fallback(const uint32_t frame[][MAX_WIDTH])
+{
+	int w = fb_width, h = fb_height;
+
+	perror(fb_renderer());
+	gpu_close();
+	if (backend == VIRGL && gpu_open(false) && fb_width == w && fb_height == h) {
+		backend = VIRTIO_2D;
+		gpu_present(frame, 0, 0, w, h, FB_PAINT, 0, 0);
+		if (gpu_flush())
+			return;
+	}
+	gpu_close();
+	backend = NO_DRM;
+	fb_width = w;
+	fb_height = h;
+	if (map_framebuffer())
+		copy_frame(frame, 0, 0, w, h);
+}
+
+void fb_present(const uint32_t frame[][MAX_WIDTH], int x, int y, int w, int h,
+		enum fb_op op, int src_x, int src_y)
+{
+	if (backend == NO_DRM) {
+		if (display)
+			copy_frame(frame, x, y, w, h);
+	} else if (!gpu_present(frame, x, y, w, h, op, src_x, src_y)) {
+		fallback(frame);
+	}
+}
+
+void fb_flush(const uint32_t frame[][MAX_WIDTH])
+{
+	if (backend != NO_DRM && !gpu_flush())
+		fallback(frame);
 }

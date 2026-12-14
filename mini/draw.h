@@ -54,6 +54,9 @@ void text(enum face face, int x, int cy, uint32_t color, const wchar_t *fmt, ...
 int text_width(enum face face, const wchar_t *s);
 void center(enum face face, struct rect r, uint32_t color, const wchar_t *label);
 void value(enum face face, int x, int cy, int width, uint32_t color, const char *s, bool editing);
+void cache_wallpaper(void (*draw)(void));
+void restore_wallpaper(int height, struct rect window);
+void slide_window(struct rect to);
 void present(struct rect r);
 void cursor(int x, int y);
 

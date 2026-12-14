@@ -4,12 +4,25 @@ Click an icon or select it with arrows and press Enter.
 Super opens Start. F8 changes the keyboard layout.
 F10 powers off. Files live in RAM, not on disk.
 
+Make your own app in Files:
+  1. Open Apps and click + App (Ctrl+P).
+  2. Type demo.lua and press Enter. Ctrl+Enter runs it.
+     Click +1 in the window. Esc goes back to the code.
+  3. Press Ctrl+A, then type print(6*7). Ctrl+S saves it.
+     Press Ctrl+Enter again. The result should be 42.
+For a shell script use a .sh name. See Apps/Counter.lua
+and Apps/Hello.sh. Only run code you trust. It runs with
+your permissions.
+
 Try this in Terminal:
   pwd
   ls -la
   echo hello > hello.txt
 
-In Files, press F5, select hello.txt and press Enter.
+In Files, click Home. Press F5, select hello.txt and Enter.
+Ctrl+E edits text. Ctrl+L opens paths like /proc/version.
+Filesystem / opens the root. End jumps to the last item.
+/dev, /proc and /sys are read-only in Files.
 Ctrl+C / Ctrl+X / Ctrl+V: copy, cut and paste.
 Delete removes a folder and all its contents.
 Enter confirms, Esc cancels. There is no trash folder.
@@ -18,7 +31,8 @@ The black arrow goes back. Space pauses Snake.
 For root, click the lock in Files or Terminal, press F6
 or type su in Terminal. Enter a password twice on first
 use (8–64 characters on the US keyboard). Keep it private.
-Both apps restart with full access. F6 returns to guest.
+Save before switching users. F6 returns to guest.
+Open Computer to check which display backend is active.
 
 Be careful with root: changing system files can stop
 programs from starting. A quick restart keeps the damage.

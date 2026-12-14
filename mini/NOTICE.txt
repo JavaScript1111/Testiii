@@ -24,7 +24,8 @@ countries. Указание авторства не передаёт прав н
 
 * Собственные программы Mini Linux, конфигурация, скрипты и сборка —
   GPL-2.0-only по их меткам SPDX. К этому же проекту относятся «Файлы»,
-  «Терминал», «Змейка», Welcome.txt и значки /usr/share/icons/mini/.
+  «Терминал», «Змейка», графический редактор кода, модуль mini/luaui.c,
+  примеры Counter.lua и Hello.sh, Welcome.txt и значки /usr/share/icons/mini/.
   PNG созданы программно, их исходник — mini/icons.py (GPL-2.0-only).
   Это не лицензия на весь состав ISO.
 * BusyBox — GPL-2.0-only. Изменения networking/wget.c от 12.12.2026
@@ -40,6 +41,12 @@ countries. Указание авторства не передаёт прав н
 * Корневые сертификаты — из набора Mozilla Contributors (MPL-2.0), пакет
   ca-certificates. Исходные данные, скрипты извлечения, список и применимые
   уведомления включены в комплект исходников. См. также LICENSES.txt.
+* Lua 5.4.8 — Copyright (C) 1994-2025 Lua.org, PUC-Rio. Лицензия MIT:
+  см. LICENSES.txt и /etc/Lua-LICENSE в системе. В /bin/lua к стандартной
+  библиотеке добавлен модуль mini для взаимодействия с окном приложения.
+* Заголовки DRM ядра из include/uapi/drm/ — см. их уведомления в LICENSES.txt.
+  Панель использует интерфейсы ядра, а не библиотеку Mesa. QEMU, драйверы
+  OpenGL хоста и virglrenderer не входят в образ.
 * GLFW — zlib, Marcus Geelnard и Camilla Löwy. Системная библиотека musl —
   MIT и уведомления отдельных файлов. Для частей среды исполнения GCC
   см. GCC Runtime Library Exception. Растровые символы получены из DejaVu

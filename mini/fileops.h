@@ -2,39 +2,46 @@
 #ifndef MINI_FILEOPS_H
 #define MINI_FILEOPS_H
 
-#include "rootfs.h"
-#include <stdbool.h>
-#include <stdint.h>
+#include "document.h"
+#include <limits.h>
 
-/* One bounded request/reply per user action over the private sequenced
- * socket. No shell commands, inherited directory handles or file execution.
+/* Bounded messages over the private session socket. The worker never
+ * executes files or shell commands. The panel never opens these paths.
  */
-enum file_action { LIST, PREVIEW, NEW_FILE, NEW_DIR, RENAME, UNLINK, REMOVE_DIR, COPY, MOVE };
-enum file_type { FOLDER, REGULAR, OTHER };
+enum file_action {
+	LIST, PREVIEW, NEW_FILE, NEW_DIR, RENAME, UNLINK, REMOVE_DIR, COPY, MOVE,
+	NEW_APP, SAVE_TEXT, LOCATION
+};
+enum file_type { FOLDER, REGULAR, LINK, OTHER };
 
 struct file_request {
 	enum file_action action;
+	bool end;
 	uint64_t inode;
-	char path[512], from[512], source[256], name[256];
+	char path[PATH_MAX], from[PATH_MAX], source[256], name[256];
+	struct document original;
+	char text[TEXT_LIMIT + 1];
 };
 
 struct entry {
 	char name[256];
 	enum file_type type;
+	uint32_t mode, uid, gid;
 	int64_t bytes;
 	uint64_t inode;
 };
 
-#define MAX_ENTRIES 192
+/* A sliding window on a sorted directory, not a maximum directory size. */
+#define PAGE_ENTRIES 64
 
 struct file_reply {
-	int error, count;
-	unsigned int removed, png_bytes;
-	bool truncated;
+	int error, count, offset, total;
+	unsigned int removed, bytes;
+	bool truncated, mounted, binary, png;
+	struct revision version;
 	union {
-		struct entry entries[MAX_ENTRIES];
-		char content[16384];
-		char png[MAX_PNG];
+		struct entry entries[PAGE_ENTRIES];
+		char content[MAX_PNG + 1];
 	};
 };
 

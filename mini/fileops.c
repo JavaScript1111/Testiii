@@ -19,21 +19,67 @@ static bool component(const char *name)
 	return name[0] && strcmp(name, ".") && strcmp(name, "..") && !strchr(name, '/');
 }
 
-static int compare(const void *left, const void *right)
+static int compare(const struct entry *a, const struct entry *b)
 {
-	const struct entry *a = left, *b = right;
-
 	if (a->type != b->type)
 		return a->type - b->type;
 	return strcmp(a->name, b->name);
 }
 
-static int list(DIR *dir, struct file_reply *out)
+static enum file_type kind(mode_t mode)
 {
+	if (S_ISDIR(mode))
+		return FOLDER;
+	if (S_ISREG(mode))
+		return REGULAR;
+	return S_ISLNK(mode) ? LINK : OTHER;
+}
+
+/* Keep the nearest page on either side of the requested name. This
+ * handles End, refresh and forward/backward paging without holding a
+ * complete (potentially huge) directory or trusting readdir order.
+ */
+struct batch {
+	struct entry items[PAGE_ENTRIES];
+	int count;
+};
+
+static void insert(struct batch *b, const struct entry *e, bool reverse)
+{
+	int lo = 0, hi = b->count < PAGE_ENTRIES ? b->count : PAGE_ENTRIES;
+	int last = hi == PAGE_ENTRIES ? hi - 1 : hi;
+
+	b->count++;
+	while (lo < hi) {
+		int mid = (lo + hi) / 2;
+
+		if ((compare(e, &b->items[mid]) < 0) != reverse)
+			hi = mid;
+		else
+			lo = mid + 1;
+	}
+	if (lo > last)
+		return;
+	if (lo < last)
+		memmove(&b->items[lo + 1], &b->items[lo], (last - lo) * sizeof(*e));
+	b->items[lo] = *e;
+}
+
+static int list(DIR *dir, const struct file_request *req, struct file_reply *out)
+{
+	struct batch before = { 0 }, after = { 0 };
+	struct entry pivot = { 0 };
+	struct stat st;
+	int left;
+
+	if (component(req->name) && !fstatat(dirfd(dir), req->name, &st, AT_SYMLINK_NOFOLLOW)) {
+		memcpy(pivot.name, req->name, sizeof(pivot.name));
+		pivot.type = kind(st.st_mode);
+	}
 	for (;;) {
 		struct dirent *de;
-		struct stat st;
-		struct entry *item;
+		struct entry item = { 0 };
+		bool earlier;
 
 		errno = 0;
 		de = readdir(dir);
@@ -49,62 +95,100 @@ static int list(DIR *dir, struct file_reply *out)
 				continue;
 			return -errno;
 		}
-		if (out->count == MAX_ENTRIES) {
-			out->truncated = true;
-			break;
-		}
-		item = &out->entries[out->count++];
-		snprintf(item->name, sizeof(item->name), "%s", de->d_name);
-		item->bytes = st.st_size;
-		item->inode = st.st_ino;
-		item->type = S_ISDIR(st.st_mode) ? FOLDER : S_ISREG(st.st_mode) ? REGULAR : OTHER;
+		snprintf(item.name, sizeof(item.name), "%s", de->d_name);
+		item.bytes = st.st_size;
+		item.inode = st.st_ino;
+		item.mode = st.st_mode;
+		item.uid = st.st_uid;
+		item.gid = st.st_gid;
+		item.type = kind(st.st_mode);
+		earlier = req->end || (pivot.name[0] && compare(&item, &pivot) < 0);
+		insert(earlier ? &before : &after, &item, earlier);
 	}
-	qsort(out->entries, out->count, sizeof(out->entries[0]), compare);
+	left = after.count < PAGE_ENTRIES / 2 ? PAGE_ENTRIES - after.count : PAGE_ENTRIES / 2;
+	if (left > before.count)
+		left = before.count;
+	out->offset = before.count - left;
+	out->total = before.count + after.count;
+	out->count = out->total < PAGE_ENTRIES ? out->total : PAGE_ENTRIES;
+	for (int i = 0; i < left; i++)
+		out->entries[i] = before.items[left - 1 - i];
+	memcpy(out->entries + left, after.items, (out->count - left) * sizeof(struct entry));
 	return 0;
 }
 
-static int read_preview(int fd, struct file_reply *out)
+static int preview(int dir, const struct file_request *req, struct file_reply *out)
 {
 	struct stat st;
 	ssize_t n;
+	int fd, error;
 
-	if (fstat(fd, &st))
+	if (fstatat(dir, req->source, &st, AT_SYMLINK_NOFOLLOW))
 		return -errno;
-	if (!S_ISREG(st.st_mode))
-		return -EINVAL;
-	n = read(fd, out->content, sizeof(out->content));
-	if (n < 0)
-		return -errno;
-	if (n >= 8 && !memcmp(out->content, "\x89PNG\r\n\x1a\n", 8)) {
-		if (st.st_size > MAX_PNG || st.st_size < n)
-			return -ENOTSUP;
-		if (n < st.st_size) {
-			ssize_t rest = read(fd, out->png + n, st.st_size - n);
-
-			if (rest < 0)
-				return -errno;
-			if (n + rest != st.st_size)
-				return -EIO;
-		}
-		out->png_bytes = st.st_size;
-	} else {
-		if (memchr(out->content, 0, n))
-			return -ENOEXEC;
-		out->truncated = n == sizeof(out->content);
-		out->content[sizeof(out->content) - 1] = 0;
+	if (st.st_ino != req->inode)
+		return -ESTALE;
+	if (S_ISLNK(st.st_mode)) {
+		n = readlinkat(dir, req->source, out->content, PATH_MAX - 1);
+		return n < 0 ? -errno : 0;
 	}
-	return 0;
-}
-
-static int preview(int dir, const char *name, struct file_reply *out)
-{
-	int fd = live_open(dir, name, 0);
-	int error;
-
+	/* Never open a device, socket or FIFO to determine its contents. */
+	if (!S_ISREG(st.st_mode))
+		return -ENODEV;
+	fd = live_open(dir, req->source, 0);
 	if (fd < 0)
 		return -errno;
-	error = read_preview(fd, out);
+	error = fstat(fd, &st) ? -errno : 0;
+	if (!error && (!S_ISREG(st.st_mode) || st.st_ino != req->inode))
+		error = -ESTALE;
+	if (!error) {
+		out->version = revision(&st);
+		n = read(fd, out->content, sizeof(out->content));
+		if (n < 0)
+			error = -errno;
+		else if (n >= 8 && !memcmp(out->content, "\x89PNG\r\n\x1a\n", 8)) {
+			out->png = true;
+			if (n > MAX_PNG || n != st.st_size)
+				error = -ENOTSUP;
+			else
+				out->bytes = n;
+		} else {
+			out->truncated = n > TEXT_LIMIT || (!out->mounted && n < st.st_size);
+			out->bytes = n > TEXT_LIMIT ? TEXT_LIMIT : n;
+			out->binary = memchr(out->content, 0, out->bytes) != NULL;
+			out->content[out->bytes] = 0;
+		}
+	}
 	close(fd);
+	return error;
+}
+
+/* Write through the descriptor just checked, never by reopening a path
+ * with O_TRUNC. Preserve owner, execute permissions and hard links.
+ */
+static int save(int parent, const struct file_request *req, struct file_reply *out)
+{
+	size_t len = strnlen(req->text, sizeof(req->text));
+	int fd, error;
+	struct stat st;
+
+	if (len > TEXT_LIMIT)
+		return -EFBIG;
+	fd = live_open(parent, req->source, O_RDWR);
+	if (fd < 0)
+		return -errno;
+	error = check_document(fd, &req->original);
+	if (!error) {
+		ssize_t n = pwrite(fd, req->text, len, 0);
+
+		if (n < 0 || (size_t)n != len)
+			error = n < 0 ? -errno : -EIO;
+		else if (ftruncate(fd, len) || fstat(fd, &st))
+			error = -errno;
+		else
+			out->version = revision(&st);
+	}
+	if (close(fd) && !error)
+		error = -errno;
 	return error;
 }
 
@@ -175,7 +259,7 @@ static int remove_tree(int parent, const char *name, ino_t inode, unsigned int *
 /* The rootfs lives in RAM. Never recursively copy a tree, consume unbounded
  * input, or truncate an existing destination. No file data crosses the GUI.
  */
-static int copy_file(int dir, const char *name, int source)
+static int copy_file(int dir, const char *name, int source, mode_t mode)
 {
 	char block[8192];
 	struct stat st;
@@ -187,7 +271,7 @@ static int copy_file(int dir, const char *name, int source)
 		return -EINVAL;
 	if (st.st_size > 8 * 1024 * 1024)
 		return -EFBIG;
-	dest = openat(dir, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+	dest = openat(dir, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode);
 	if (dest < 0)
 		return -errno;
 	while (st.st_size > 0) {
@@ -210,13 +294,18 @@ static int copy_file(int dir, const char *name, int source)
 
 static int transfer(int dest, const struct file_request *req)
 {
-	int src, error = 0;
+	int src, error;
 
 	if (!component(req->name) || req->from[0] != '/')
 		return -EINVAL;
 	src = live_open(AT_FDCWD, req->from, O_DIRECTORY);
 	if (src < 0)
 		return -errno;
+	error = same_entry(src, req->source, req->inode);
+	if (error) {
+		close(src);
+		return error;
+	}
 	if (req->action == MOVE) {
 		if (syscall(SYS_renameat2, src, req->source, dest, req->name, RENAME_NOREPLACE))
 			error = -errno;
@@ -226,7 +315,7 @@ static int transfer(int dest, const struct file_request *req)
 		if (fd < 0) {
 			error = -errno;
 		} else {
-			error = copy_file(dest, req->name, fd);
+			error = copy_file(dest, req->name, fd, 0600);
 			close(fd);
 		}
 	}
@@ -234,19 +323,46 @@ static int transfer(int dest, const struct file_request *req)
 	return error;
 }
 
+static int new_app(int dir, const char *name)
+{
+	const char *program = interpreter(name);
+	const char *sample;
+	int fd, error;
+
+	if (!program)
+		return -EINVAL;
+	sample = !strcmp(program, LUA_BIN) ? "/usr/share/mini/Counter.lua" :
+					       "/usr/share/mini/Hello.sh";
+	fd = live_open(AT_FDCWD, sample, 0);
+	if (fd < 0)
+		return -errno;
+	error = copy_file(dir, name, fd, 0700);
+	close(fd);
+	return error;
+}
+
 static int perform(DIR *dir, const struct file_request *req, struct file_reply *out)
 {
 	int fd, parent = dirfd(dir);
 
-	if ((req->action == RENAME || req->action == NEW_DIR || req->action == NEW_FILE) &&
-	    !component(req->name))
+	if ((req->action == RENAME || req->action == NEW_DIR || req->action == NEW_FILE ||
+	     req->action == NEW_APP) && !component(req->name))
 		return -EINVAL;
 	if (req->action != LIST && req->action != NEW_DIR && req->action != NEW_FILE &&
-	    !component(req->source))
+	    req->action != NEW_APP && !component(req->source))
 		return -EINVAL;
 	switch (req->action) {
 	case PREVIEW:
-		return preview(parent, req->source, out);
+		return preview(parent, req, out);
+	case SAVE_TEXT:
+		return save(parent, req, out);
+	case NEW_APP: {
+		int err = new_app(parent, req->name);
+
+		if (err)
+			return err;
+		break;
+	}
 	case NEW_DIR:
 		if (mkdirat(parent, req->name, 0700))
 			return -errno;
@@ -265,11 +381,16 @@ static int perform(DIR *dir, const struct file_request *req, struct file_reply *
 			return err;
 		break;
 	}
-	case RENAME:
+	case RENAME: {
+		int err = same_entry(parent, req->source, req->inode);
+
+		if (err)
+			return err;
 		if (syscall(SYS_renameat2, parent, req->source, parent, req->name,
 			    RENAME_NOREPLACE))
 			return -errno;
 		break;
+	}
 	case UNLINK:
 	case REMOVE_DIR: {
 		int err = same_entry(parent, req->source, req->inode);
@@ -289,7 +410,7 @@ static int perform(DIR *dir, const struct file_request *req, struct file_reply *
 	default:
 		return -EINVAL;
 	}
-	return list(dir, out);
+	return list(dir, req, out);
 }
 
 static int request(const struct file_request *req, struct file_reply *out)
@@ -303,6 +424,18 @@ static int request(const struct file_request *req, struct file_reply *out)
 	    !memchr(req->name, 0, sizeof(req->name)))
 		return -EINVAL;
 	fd = live_open(AT_FDCWD, req->path, O_DIRECTORY);
+	if (fd < 0 && errno == EXDEV && (req->action == LIST || req->action == PREVIEW)) {
+		/* Only browsing may enter other mounts. Mutation, recursive deletion,
+		 * editing, running code and clipboard transfers still use live_open.
+		 */
+		const struct open_how how = {
+			.flags = O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NONBLOCK,
+			.resolve = RESOLVE_NO_SYMLINKS,
+		};
+
+		fd = syscall(SYS_openat2, AT_FDCWD, req->path, &how, sizeof(how));
+		out->mounted = true;
+	}
 	if (fd < 0)
 		return -errno;
 	dir = fdopendir(fd);

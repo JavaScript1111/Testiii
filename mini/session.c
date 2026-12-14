@@ -4,19 +4,23 @@
  */
 #define _GNU_SOURCE
 #include "session.h"
+#include "document.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
 #include <pty.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define GROUP "/sys/fs/cgroup/terminal/"
+#define SHELL_GROUP "/sys/fs/cgroup/terminal/"
+#define APP_GROUP "/sys/fs/cgroup/apps/"
 
 static bool group_write(const char *path, char value)
 {
@@ -58,8 +62,9 @@ int session_stop(struct session *child)
 	/* A shell can have multiple job-control process groups. Stop them all,
 	 * but never signal the display, network service or serial console.
 	 */
-	if (child->terminal && !group_write(GROUP "cgroup.kill", '1'))
-		perror("terminal cgroup.kill");
+	if (child->terminal && !group_write(child->program ? APP_GROUP "cgroup.kill" :
+					    SHELL_GROUP "cgroup.kill", '1'))
+		perror("session cgroup.kill");
 	if (!exited)
 		kill(child->pid, SIGKILL);
 	while (waitpid(child->pid, &status, 0) < 0 && errno == EINTR)
@@ -70,20 +75,79 @@ int session_stop(struct session *child)
 	return status;
 }
 
+/* Only the child, with its final UID, resolves a user path. Execute
+ * exactly the saved, reviewed bytes, even if another session replaces the
+ * path between this check and the interpreter's open. Never feed a filename
+ * or source string through shell command parsing. Stdin remains a real PTY.
+ */
+static void run_program(const struct program *app, bool root)
+{
+	const char *binary = interpreter(app->name);
+	const char *user = root ? "root" : "guest";
+	int fd, error;
+	ssize_t n;
+	size_t len;
+
+	if (!binary || strchr(app->name, '/') || app->path[0] != '/') {
+		errno = EINVAL;
+		return;
+	}
+	umask(077);
+	if (setenv("HOME", root ? "/root" : "/home/guest", 1) || setenv("USER", user, 1) ||
+	    setenv("LOGNAME", user, 1) || setenv("TERM", "vt100", 1) ||
+	    setenv("MINI_SCRIPT", app->name, 1) || setenv("PWD", app->path, 1))
+		return;
+	fd = live_open(AT_FDCWD, app->path, O_DIRECTORY);
+	if (fd < 0 || fchdir(fd))
+		return;
+	close(fd);
+	fd = live_open(AT_FDCWD, app->name, 0);
+	if (fd < 0)
+		return;
+	error = check_document(fd, app->source);
+	close(fd);
+	if (error) {
+		errno = -error;
+		return;
+	}
+	fd = memfd_create("source", MFD_ALLOW_SEALING);
+	if (fd < 0)
+		return;
+	len = strlen(app->source->text);
+	n = write(fd, app->source->text, len);
+	if (n < 0)
+		return;
+	if ((size_t)n != len) {
+		errno = EIO;
+		return;
+	}
+	if (fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) ||
+	    lseek(fd, 0, SEEK_SET) < 0 || dup2(fd, 3) < 0)
+		return;
+	if (fd != 3)
+		close(fd);
+	execl(binary, binary, "/proc/self/fd/3", (char *)NULL);
+}
+
 /* Keep one close-on-exec pipe until the kernel has loaded the actual
  * program. The child reports errno on failure; success closes it without
  * sending any data. Never run an invalid executable as a shell script.
  */
-static void launch(bool tty, bool root, int channel, int report)
+static void launch(bool tty, bool root, int channel, int report, const struct program *app)
 {
 	gid_t id = root ? 0 : 1000;
-	int keep = tty && !root ? 4 : 3;
+	int keep = app ? 5 : tty && !root ? 4 : 3;
 	int error;
 
 	if (!tty) {
 		for (int i = 0; i < 3; i++)
 			if (dup2(channel, i) < 0)
 				goto failed;
+	} else if (app) {
+		/* Private UI socket, separate from both PTYs and the su pipe. */
+		if (dup2(channel, 4) < 0 || fcntl(4, F_SETFD, 0))
+			goto failed;
+		close(3);
 	} else if (!root) {
 		/* FD 3 can only request the trusted password dialog. */
 		if (dup2(channel, 3) < 0 || fcntl(3, F_SETFD, 0))
@@ -95,11 +159,13 @@ static void launch(bool tty, bool root, int channel, int report)
 	if (syscall(SYS_close_range, keep + 1, ~0U, 0) ||
 	    prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0))
 		goto failed;
-	if (tty && !group_write(GROUP "cgroup.procs", '0'))
+	if (tty && !group_write(app ? APP_GROUP "cgroup.procs" : SHELL_GROUP "cgroup.procs", '0'))
 		goto failed;
 	if (setgroups(1, &id) || setgid(id) || setuid(id))
 		goto failed;
-	if (tty)
+	if (app)
+		run_program(app, root);
+	else if (tty)
 		execl(SHELL_PATH, SHELL_PATH, (char *)NULL);
 	else
 		execl(FILES_PATH, FILES_PATH, root ? "--root" : NULL, (char *)NULL);
@@ -110,12 +176,13 @@ failed:
 	_exit(126);
 }
 
-bool session_start(struct session *child, const struct winsize *tty, bool root)
+bool session_start(struct session *child, const struct winsize *tty, bool root,
+		   const struct program *app)
 {
 	int pair[2] = { -1, -1 }, report[2], error;
 	ssize_t n;
 
-	if (tty) {
+	if (tty && !app) {
 		if (!root && pipe2(pair, O_CLOEXEC | O_NONBLOCK))
 			return false;
 	} else if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair)) {
@@ -127,7 +194,7 @@ bool session_start(struct session *child, const struct winsize *tty, bool root)
 	}
 	child->pid = tty ? forkpty(&child->fd, NULL, NULL, tty) : fork();
 	if (!child->pid)
-		launch(tty != NULL, root, pair[1], report[1]);
+		launch(tty != NULL, root, pair[1], report[1], app);
 	error = errno;
 	close(report[1]);
 	if (child->pid < 0) {
@@ -137,6 +204,7 @@ bool session_start(struct session *child, const struct winsize *tty, bool root)
 	if (pair[1] >= 0)
 		close(pair[1]);
 	child->terminal = tty != NULL;
+	child->program = app != NULL;
 	if (tty)
 		child->request = pair[0];
 	else

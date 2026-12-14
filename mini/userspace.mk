@@ -8,7 +8,7 @@ endif
 
 rules := $(lastword $(MAKEFILE_LIST)) build.sh
 obj := $(WORK)/obj
-ui := panel language desktop draw fb network wifi session auth restart terminal snake files
+ui := panel language desktop draw fb gpu network wifi session auth restart terminal vt snake files editor program
 backend := context init input monitor platform vulkan window egl_context osmesa_context \
 	null_init null_monitor null_window null_joystick posix_module posix_thread posix_time
 panel_objs := $(ui:%=$(obj)/%.o) $(backend:%=$(obj)/glfw-%.o)
@@ -19,6 +19,22 @@ panel_flags := -O2 -DNDEBUG -pthread -I$(GLFW)/include -I$(GLFW)/src -I$(WORK) -
 
 $(WORK)/panel: $(panel_objs) $(HOSTAP)/wpa_supplicant/libwpa_client.a
 	musl-gcc -static -s -Wl,--gc-sections $^ -pthread -lm -ldl -o $@
+
+$(obj)/gpu.o: panel_flags += -I$(WORK)/linux/usr/include
+
+# Upstream CLI with one statically registered module for the app canvas.
+lua := $(WORK)/lua-5.4.8
+lua_objs := $(obj)/onelua.o $(obj)/lua.o $(obj)/luaui.o
+$(obj)/luaui.o: panel_flags += -I$(lua)
+
+$(obj)/onelua.o: $(lua)/onelua.c $(rules) | $(obj)
+	$(compile) -Os -DLUA_USE_POSIX -DMAKE_LIB
+
+$(obj)/lua.o: $(lua)/lua.c $(rules) | $(obj)
+	$(compile) -Os -DLUA_USE_POSIX -DluaL_openlibs=mini_openlibs
+
+$(WORK)/lua: $(lua_objs)
+	musl-gcc -static -s -Wl,--gc-sections $^ -lm -o $@
 
 $(WORK)/fileops: $(obj)/fileops.o
 	musl-gcc -static -s -Wl,--gc-sections $^ -o $@
@@ -39,4 +55,4 @@ $(obj)/glfw-%.o: $(GLFW)/src/%.c $(rules) | $(obj)
 $(obj)/%.o: mini/%.c $(rules) | $(obj)
 	$(compile) $(panel_flags)
 
--include $(panel_objs:.o=.d) $(nl_objs:.o=.d) $(obj)/fileops.d
+-include $(panel_objs:.o=.d) $(nl_objs:.o=.d) $(obj)/fileops.d $(lua_objs:.o=.d)

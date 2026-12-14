@@ -92,12 +92,19 @@ repo=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-JavaScript111
 {
 	printf '=== Linux kernel: COPYING, syscall note and GPL version 2 ===\n'
 	cat COPYING LICENSES/exceptions/Linux-syscall-note LICENSES/preferred/GPL-2.0
+	printf '\n=== Linux DRM userspace headers ===\n'
+	for header in drm drm_mode virtgpu_drm; do
+		sed '/^#ifndef/,$d' "include/uapi/drm/$header.h"
+	done
+	sed '1,/^License-Text:/d' LICENSES/preferred/MIT
 	printf '\n=== BusyBox ===\n'
 	cat "$bb/AUTHORS" "$bb/LICENSE"
 	printf '\n=== BusyBox setuidgid: runit/chpst.c and libpwdgrp/uidgid_get.c ===\n'
 	sed -n '1,/^\*\//p' "$bb/runit/chpst.c"
 	printf '\n=== GLFW ===\n'
 	cat "$glfw/LICENSE.md"
+	printf '\n=== Lua ===\n'
+	cat "$cache/Lua-LICENSE"
 	printf '\n=== wpa_supplicant and libwpa_client ===\n'
 	cat "$hostap/COPYING"
 	sed '/^Features$/,$d' "$hostap/wpa_supplicant/README"

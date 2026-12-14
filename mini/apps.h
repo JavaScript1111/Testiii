@@ -29,16 +29,17 @@ bool terminal_read(void);
 void terminal_key(int key, int mods);
 void terminal_char(wchar_t ch);
 void terminal_scroll(int lines);
-void terminal_draw(struct rect area, bool russian);
+void terminal_draw(struct rect area, bool russian, bool partial);
 
 void files_open(void);
 void files_close(void);
 int files_fd(void);
 bool files_read(void);
-bool files_key(int key);
+bool files_may_close(void);
+bool files_key(int key, int mods);
 void files_char(wchar_t ch);
 void files_click(int x, int y);
 void files_scroll(int lines);
-void files_draw(struct rect area, bool russian);
+void files_draw(struct rect area, bool russian, bool partial);
 
 #endif

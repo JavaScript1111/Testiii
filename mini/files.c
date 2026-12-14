@@ -4,6 +4,7 @@
 #include "fileops.h"
 #include "session.h"
 #include "desktop.h"
+#include "editor.h"
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
@@ -25,7 +26,7 @@ static const struct {
 	{ UI_DOCUMENTS, { HOME "/Documents", ADMIN "/Documents" }, ART_DOCUMENT },
 	{ UI_DOWNLOADS, { HOME "/Downloads", ADMIN "/Downloads" }, ART_FILES },
 	{ UI_ICONS, { ICON_DIR }, ART_APPEARANCE },
-	{ UI_SYSTEM, { "/etc" }, ART_DOCUMENT },
+	{ UI_ETC, { "/etc" }, ART_DOCUMENT },
 	{ UI_ROOT_DIR, { "/" }, ART_COMPUTER },
 };
 static const struct {
@@ -33,11 +34,12 @@ static const struct {
 	enum message label;
 	int key;
 } actions[] = {
-	{ { 16, 358, 109, 38 }, UI_ADD_FOLDER, GLFW_KEY_N },
-	{ { 132, 358, 100, 38 }, UI_ADD_FILE, GLFW_KEY_INSERT },
-	{ { 239, 358, 164, 38 }, UI_RENAME, GLFW_KEY_F4 },
-	{ { 410, 358, 105, 38 }, UI_DELETE, GLFW_KEY_DELETE },
-	{ { 522, 358, 118, 38 }, UI_OPEN_FILE, GLFW_KEY_ENTER },
+	{ { 15, 358, 82, 38 }, UI_ADD_FOLDER, GLFW_KEY_N },
+	{ { 103, 358, 73, 38 }, UI_ADD_FILE, GLFW_KEY_INSERT },
+	{ { 182, 358, 135, 38 }, UI_ADD_APP, GLFW_KEY_P },
+	{ { 323, 358, 142, 38 }, UI_RENAME, GLFW_KEY_F4 },
+	{ { 471, 358, 80, 38 }, UI_DELETE, GLFW_KEY_DELETE },
+	{ { 557, 358, 84, 38 }, UI_OPEN_FILE, GLFW_KEY_ENTER },
 };
 static const struct {
 	struct rect r;
@@ -51,10 +53,12 @@ static const struct {
 static const struct rect up = { 14, 10, 44, 42 }, reload = { 598, 10, 44, 42 };
 static const struct rect cancel = { 132, 260, 160, 46 }, confirm = { 343, 260, 181, 46 };
 
+static const struct rect address = { 66, 10, 368, 42 }, edit = { 522, 10, 120, 42 };
 static struct session helper = SESSION_INIT;
 static struct file_request request;
 static struct {
 	enum file_action action;
+	uint64_t inode;
 	char path[sizeof(request.path)], name[sizeof(request.source)];
 } clipboard;
 static struct file_reply folder;
@@ -67,7 +71,10 @@ static wchar_t detail[96];
 static unsigned int removed;
 static wchar_t lines[256][60];
 static int count, offset, picture;
-static bool clipped;
+static bool clipped, can_edit, binary;
+static struct document document;
+static int page_step;
+static char link_to[PATH_MAX];
 
 static const char *place_path(size_t i)
 {
@@ -85,6 +92,7 @@ static const wchar_t *message(int err)
 	case EXDEV:
 	case ELOOP: return tr(UI_NO_LINKS);
 	case EINVAL: return tr(UI_INVALID_NAME);
+	case ENODEV: return tr(UI_SPECIAL_FILE);
 	default:
 		describe_failure(detail, ARRAY_SIZE(detail), err, 0);
 		return detail;
@@ -98,6 +106,7 @@ static struct entry *current(void)
 
 static void select_item(int index)
 {
+	link_to[0] = 0;
 	selected = index;
 	if (selected >= folder.count)
 		selected = folder.count - 1;
@@ -117,10 +126,14 @@ static void worker_failed(int err)
 	int status = session_stop(&helper);
 
 	pending = false;
+	describe_failure(detail, ARRAY_SIZE(detail), err, status);
+	if (editor_active()) {
+		error = detail;
+		return;
+	}
 	view = LIST;
 	first = selected = 0;
 	folder = (struct file_reply){ 0 };
-	describe_failure(detail, ARRAY_SIZE(detail), err, status);
 	error = NULL;
 }
 
@@ -129,7 +142,7 @@ static void send_request(void)
 	ssize_t n;
 
 	error = NULL;
-	if (helper.fd < 0 && !session_start(&helper, NULL, desktop_root())) {
+	if (helper.fd < 0 && !session_start(&helper, NULL, desktop_root(), NULL)) {
 		worker_failed(errno);
 		return;
 	}
@@ -139,9 +152,10 @@ static void send_request(void)
 		worker_failed(n < 0 ? errno : 0);
 }
 
-static void navigate(const char *to, const char *highlight)
+static void load_page(const char *to, const char *highlight, bool end, int step)
 {
-	request = (struct file_request){ .action = LIST };
+	page_step = step;
+	request = (struct file_request){ .action = LIST, .end = end };
 	if (strlen(to) >= sizeof(request.path)) {
 		error = message(ENAMETOOLONG);
 		return;
@@ -150,6 +164,11 @@ static void navigate(const char *to, const char *highlight)
 	if (highlight)
 		snprintf(request.name, sizeof(request.name), "%s", highlight);
 	send_request();
+}
+
+static void navigate(const char *to, const char *highlight)
+{
+	load_page(to, highlight, false, 0);
 }
 
 static void parent_dir(void)
@@ -172,8 +191,20 @@ void files_open(void)
 		navigate(path, current() ? current()->name : NULL);
 }
 
+bool files_may_close(void)
+{
+	if (!editor_dirty())
+		return true;
+	if (!pending)
+		editor_key(GLFW_KEY_ESCAPE, 0);
+	return false;
+}
+
 void files_close(void)
 {
+	editor_close();
+	explicit_bzero(&document, sizeof(document));
+	explicit_bzero(link_to, sizeof(link_to));
 	session_stop(&helper);
 	pending = false;
 	view = LIST;
@@ -186,6 +217,24 @@ void files_close(void)
 	explicit_bzero(&clipboard, sizeof(clipboard));
 	explicit_bzero(&folder, sizeof(folder));
 	explicit_bzero(lines, sizeof(lines));
+}
+
+static void editor_action(enum editor_action action)
+{
+	if (action == EDIT_LEAVE) {
+		editor_close();
+		view = LIST;
+		files_open();
+	} else if (action == EDIT_SAVE) {
+		editor_save(&request);
+		send_request();
+	}
+}
+
+static void start_editor(void)
+{
+	if (!editor_open(path, current()->name, &document))
+		error = tr(UI_NOT_TEXT);
 }
 
 int files_fd(void)
@@ -212,14 +261,12 @@ static bool decode(const struct file_reply *reply)
 			return false;
 		p += n;
 		left -= n;
-		if (ch == '\r')
+		/* Validate the entire document even if the preview runs out of lines. */
+		if (ch == '\r' || count > (int)ARRAY_SIZE(lines))
 			continue;
 		if (ch == '\n' || column == ARRAY_SIZE(lines[0])) {
-			if (count == (int)ARRAY_SIZE(lines)) {
-				clipped = true;
-				break;
-			}
-			count++;
+			if (++count > (int)ARRAY_SIZE(lines))
+				continue;
 			column = 0;
 			if (ch == '\n')
 				continue;
@@ -229,7 +276,102 @@ static bool decode(const struct file_reply *reply)
 		else
 			lines[count - 1][column++] = ch;
 	}
+	if (count > (int)ARRAY_SIZE(lines)) {
+		clipped = true;
+		count = ARRAY_SIZE(lines);
+	}
 	return true;
+}
+
+/* Binary files are inspectable, not silently interpreted as scripts. */
+static void hex_preview(const struct file_reply *reply)
+{
+	const unsigned char *data = (const unsigned char *)reply->content;
+	const wchar_t *hex = L"0123456789abcdef";
+
+	memset(lines, 0, sizeof(lines));
+	count = 0;
+	for (unsigned int i = 0; i < reply->bytes && count < (int)ARRAY_SIZE(lines); i += 12) {
+		wchar_t *row = lines[count++];
+
+		swprintf(row, 8, L"%06x", i);
+		for (unsigned int j = 0; j < 12 && i + j < reply->bytes; j++) {
+			unsigned char byte = data[i + j];
+
+			row[8 + 3 * j] = hex[byte >> 4];
+			row[9 + 3 * j] = hex[byte & 15];
+			row[46 + j] = byte >= 32 && byte < 127 ? byte : '.';
+		}
+	}
+	clipped = reply->truncated || reply->bytes > ARRAY_SIZE(lines) * 12;
+}
+
+static void preview(struct file_reply *reply)
+{
+	if (!current())
+		return;
+	if (current()->type == LINK) {
+		memcpy(link_to, reply->content, sizeof(link_to));
+		link_to[sizeof(link_to) - 1] = 0;
+		return;
+	}
+	picture = -1;
+	can_edit = binary = false;
+	if (reply->png) {
+		picture = match_png(reply->content, reply->bytes);
+		if (picture < 0) {
+			error = tr(UI_BAD_PNG);
+			return;
+		}
+	} else {
+		reply->content[reply->bytes] = 0;
+		binary = reply->binary || !decode(reply);
+		if (binary) {
+			hex_preview(reply);
+		} else if (!reply->truncated && !reply->mounted) {
+			can_edit = true;
+			document.version = reply->version;
+			memcpy(document.text, reply->content, reply->bytes + 1);
+			if (interpreter(current()->name))
+				start_editor();
+		}
+	}
+	view = PREVIEW;
+	offset = 0;
+}
+
+static void open_item(const struct entry *item);
+
+static void listed(const struct file_reply *reply)
+{
+	bool direct = view == LOCATION && request.name[0];
+
+	if (strcmp(path, request.path) || reply->offset != folder.offset || view == LOCATION) {
+		memcpy(path, request.path, sizeof(path));
+		first = selected = 0;
+	}
+	folder = *reply;
+	if (request.action == MOVE)
+		clipboard.action = LIST;
+	view = LIST;
+	if (request.end)
+		selected = folder.count - 1;
+	else if (request.action == LIST && !request.name[0])
+		selected = 0;
+	for (int i = 0; i < folder.count; i++) {
+		char *name = folder.entries[i].name;
+
+		name[sizeof(folder.entries[i].name) - 1] = 0;
+		if (!strcmp(name, request.name))
+			selected = i + (request.action == LIST ? page_step : 0);
+	}
+	select_item(selected);
+	if (direct || request.action == NEW_APP) {
+		if (current() && !strcmp(current()->name, request.name))
+			open_item(current());
+		else
+			error = tr(UI_ITEM_CHANGED);
+	}
 }
 
 bool files_read(void)
@@ -239,54 +381,47 @@ bool files_read(void)
 
 	if (helper.fd < 0)
 		return false;
-	n = recv(helper.fd, &reply, sizeof(reply), 0);
+	n = recv(helper.fd, &reply, sizeof(reply), MSG_TRUNC);
 	if (n < 0 && (errno == EINTR || errno == EAGAIN))
 		return false;
-	if (!pending || n != sizeof(reply) || reply.count < 0 || reply.count > MAX_ENTRIES ||
-	    reply.png_bytes > MAX_PNG) {
+	if (!pending || n != sizeof(reply) || reply.count < 0 || reply.count > PAGE_ENTRIES ||
+	    reply.total < reply.count || reply.offset < 0 ||
+	    reply.offset > reply.total - reply.count ||
+	    reply.bytes > (reply.png ? MAX_PNG : TEXT_LIMIT)) {
 		worker_failed(n < 0 ? errno : 0);
 		return true;
 	}
 	pending = false;
 	if (reply.error) {
+		/* An absolute filename in the address bar: locate its entry in
+		 * the parent before previewing it. Never follow a link.
+		 */
+		if (view == LOCATION && !request.name[0] &&
+		    (reply.error == ENOTDIR || reply.error == ELOOP)) {
+			char parent[sizeof(path)], *slash;
+
+			memcpy(parent, request.path, sizeof(parent));
+			slash = strrchr(parent, '/');
+			if (slash && slash[1]) {
+				*slash = 0;
+				navigate(*parent ? parent : "/", slash + 1);
+				return true;
+			}
+		}
 		if (request.action == LIST && !strcmp(request.path, path)) {
 			first = selected = 0;
 			folder = (struct file_reply){ 0 };
 		}
 		removed += reply.removed;
 		error = message(reply.error);
+		if (view == LOCATION)
+			memcpy(request.from, request.path, sizeof(request.from));
 	} else if (request.action == PREVIEW) {
-		picture = -1;
-		if (reply.png_bytes) {
-			picture = match_png(reply.png, reply.png_bytes);
-			if (picture < 0)
-				error = tr(UI_BAD_PNG);
-		} else {
-			reply.content[sizeof(reply.content) - 1] = 0;
-			if (!decode(&reply))
-				error = tr(UI_NOT_TEXT);
-		}
-		if (!error) {
-			view = PREVIEW;
-			offset = 0;
-		}
+		preview(&reply);
+	} else if (request.action == SAVE_TEXT) {
+		editor_saved(&request, &reply.version);
 	} else {
-		if (strcmp(path, request.path)) {
-			memcpy(path, request.path, sizeof(path));
-			first = selected = 0;
-		}
-		folder = reply;
-		if (request.action == MOVE)
-			clipboard.action = LIST;
-		view = LIST;
-		for (int i = 0; i < folder.count; i++) {
-			char *name = folder.entries[i].name;
-
-			name[sizeof(folder.entries[i].name) - 1] = 0;
-			if (!strcmp(name, request.name))
-				selected = i;
-		}
-		select_item(selected);
+		listed(&reply);
 	}
 	return true;
 }
@@ -298,13 +433,13 @@ static void open_item(const struct entry *item)
 	if (item->type == FOLDER) {
 		snprintf(to, sizeof(to), "%s%s%s", path, strcmp(path, "/") ? "/" : "", item->name);
 		navigate(to, NULL);
-	} else if (item->type == REGULAR) {
-		request.action = PREVIEW;
+	} else if (item->type == REGULAR || item->type == LINK) {
+		request = (struct file_request){ .action = PREVIEW, .inode = item->inode };
 		memcpy(request.source, item->name, sizeof(request.source));
 		memcpy(request.path, path, sizeof(path));
 		send_request();
 	} else {
-		error = message(ELOOP);
+		error = message(ENODEV);
 	}
 }
 
@@ -316,6 +451,7 @@ static void dialog(enum file_action action)
 	request = (struct file_request){ .action = action };
 	memcpy(request.path, path, sizeof(path));
 	if (action == COPY || action == MOVE) {
+		request.inode = clipboard.inode;
 		memcpy(request.from, clipboard.path, sizeof(request.from));
 		memcpy(request.source, clipboard.name, sizeof(request.source));
 	} else if (current()) {
@@ -325,12 +461,24 @@ static void dialog(enum file_action action)
 	replace = action == RENAME || action == COPY || action == MOVE;
 	if (replace)
 		memcpy(request.name, request.source, sizeof(request.name));
+	if (action == LOCATION) {
+		memcpy(request.from, path, sizeof(path));
+		replace = true;
+	} else if (action == NEW_APP) {
+		memcpy(request.name, "app.lua", sizeof("app.lua"));
+		replace = true;
+	}
+}
+
+static char *input(void)
+{
+	return view == LOCATION ? request.from : request.name;
 }
 
 static bool editing(void)
 {
 	return view == RENAME || view == NEW_FILE || view == NEW_DIR ||
-	       view == COPY || view == MOVE;
+	       view == COPY || view == MOVE || view == NEW_APP || view == LOCATION;
 }
 
 static void remember(const struct entry *item, int key)
@@ -341,6 +489,7 @@ static void remember(const struct entry *item, int key)
 	}
 	error = NULL;
 	clipboard.action = key == GLFW_KEY_C ? COPY : MOVE;
+	clipboard.inode = item->inode;
 	memcpy(clipboard.path, path, sizeof(clipboard.path));
 	memcpy(clipboard.name, item->name, sizeof(clipboard.name));
 }
@@ -349,32 +498,54 @@ void files_char(wchar_t ch)
 {
 	char bytes[MB_LEN_MAX];
 	mbstate_t state = { 0 };
-	size_t n, len;
+	size_t n, len, limit = view == LOCATION ? sizeof(request.from) : sizeof(request.name);
 
-	if (pending || !editing() || ch < 32)
+	if (pending || ch < 32)
 		return;
-	if (ch == '/') {
+	if (editor_active()) {
+		error = NULL;
+		editor_char(ch);
+		return;
+	}
+	if (!editing())
+		return;
+	if (ch == '/' && view != LOCATION) {
 		error = tr(UI_SLASH);
 		return;
 	}
 	n = wcrtomb(bytes, ch, &state);
-	len = replace ? 0 : strlen(request.name);
-	if (n >= sizeof(request.name) - len) {
+	len = replace ? 0 : strlen(input());
+	if (n >= limit - len) {
 		error = message(ENAMETOOLONG);
 		return;
 	}
-	memcpy(request.name + len, bytes, n);
-	request.name[len + n] = 0;
+	memcpy(input() + len, bytes, n);
+	input()[len + n] = 0;
 	error = NULL;
 	replace = false;
+}
+
+static void scroll_list(int step)
+{
+	int next = selected + step;
+
+	if ((next < 0 && folder.offset) ||
+	    (next >= folder.count && folder.offset + folder.count < folder.total)) {
+		if (current())
+			load_page(path, current()->name, false, step);
+	} else {
+		select_item(next);
+	}
 }
 
 void files_scroll(int steps)
 {
 	if (pending)
 		return;
-	if (view == LIST) {
-		select_item(selected - steps);
+	if (editor_active()) {
+		editor_scroll(steps);
+	} else if (view == LIST) {
+		scroll_list(-steps);
 	} else if (view == PREVIEW && picture < 0) {
 		offset -= steps;
 		if (offset > count - LINES)
@@ -384,13 +555,75 @@ void files_scroll(int steps)
 	}
 }
 
-/* Escape returns from the preview or cancels a dialog before closing Files. */
-bool files_key(int key)
+static void submit_dialog(void)
+{
+	if (editing() && !input()[0]) {
+		error = tr(UI_NEED_NAME);
+		return;
+	}
+	if (view == LOCATION) {
+		char to[sizeof(path)];
+		size_t len = strlen(input());
+
+		if (input()[0] != '/') {
+			error = tr(UI_ABSOLUTE_PATH);
+			return;
+		}
+		memcpy(to, input(), len + 1);
+		while (len > 1 && to[len - 1] == '/')
+			to[--len] = 0;
+		navigate(to, NULL);
+		return;
+	}
+	if (view == NEW_APP) {
+		if (!strchr(request.name, '.') && strlen(request.name) + 4 < sizeof(request.name))
+			strcat(request.name, ".lua");
+		if (!interpreter(request.name)) {
+			error = tr(UI_APP_TYPE);
+			return;
+		}
+	}
+	send_request();
+}
+
+static void list_key(int key)
 {
 	struct entry *item = current();
 
+	if (key == GLFW_KEY_BACKSPACE)
+		parent_dir();
+	else if (key == GLFW_KEY_F5)
+		files_open();
+	else if (item && key == GLFW_KEY_ENTER)
+		open_item(item);
+	else if (folder.mounted)
+		error = tr(UI_READ_ONLY);
+	else if (key == GLFW_KEY_N)
+		dialog(NEW_DIR);
+	else if (key == GLFW_KEY_P)
+		dialog(NEW_APP);
+	else if (key == GLFW_KEY_INSERT)
+		dialog(NEW_FILE);
+	else if (item && (key == GLFW_KEY_C || key == GLFW_KEY_X))
+		remember(item, key);
+	else if (key == GLFW_KEY_V && clipboard.action != LIST)
+		dialog(clipboard.action);
+	else if (item && key == GLFW_KEY_F4)
+		dialog(RENAME);
+	else if (item && key == GLFW_KEY_DELETE)
+		dialog(item->type == FOLDER ? REMOVE_DIR : UNLINK);
+}
+
+/* Escape returns from the preview or cancels a dialog before closing Files. */
+bool files_key(int key, int mods)
+{
 	if (pending)
 		return true;
+	if (editor_active()) {
+		error = NULL;
+		editor_action(editor_key(key, mods));
+		return true;
+	}
 	if (helper.fd < 0 && key != GLFW_KEY_F5 && key != GLFW_KEY_ESCAPE)
 		return true;
 	if (key == GLFW_KEY_ESCAPE || (view == PREVIEW && key == GLFW_KEY_BACKSPACE)) {
@@ -398,18 +631,17 @@ bool files_key(int key)
 			return false;
 		view = LIST;
 		error = NULL;
+	} else if ((view == LIST || view == PREVIEW) && key == GLFW_KEY_L) {
+		dialog(LOCATION);
 	} else if (view != LIST && view != PREVIEW) {
 		if (key == GLFW_KEY_ENTER) {
-			if (editing() && !request.name[0])
-				error = tr(UI_NEED_NAME);
-			else
-				send_request();
+			submit_dialog();
 		} else if (editing() && key == GLFW_KEY_BACKSPACE) {
-			size_t n = strlen(request.name);
+			size_t n = strlen(input());
 
-			while (n && (request.name[--n] & 0xc0) == 0x80)
+			while (n && (input()[--n] & 0xc0) == 0x80)
 				;
-			request.name[n] = 0;
+			input()[n] = 0;
 			replace = false;
 			error = NULL;
 		}
@@ -420,26 +652,18 @@ bool files_key(int key)
 
 		files_scroll(key == GLFW_KEY_PAGE_UP ? page : -page);
 	} else if (key == GLFW_KEY_HOME || key == GLFW_KEY_END) {
-		files_scroll(key == GLFW_KEY_HOME ? 1000 : -1000);
+		bool end = key == GLFW_KEY_END;
+
+		if (view == PREVIEW)
+			files_scroll(end ? -count : count);
+		else if (end ? folder.offset + folder.count < folder.total : folder.offset > 0)
+			load_page(path, NULL, end, 0);
+		else
+			select_item(end ? folder.count - 1 : 0);
 	} else if (view == LIST) {
-		if (key == GLFW_KEY_BACKSPACE)
-			parent_dir();
-		else if (key == GLFW_KEY_F5)
-			files_open();
-		else if (key == GLFW_KEY_N)
-			dialog(NEW_DIR);
-		else if (key == GLFW_KEY_INSERT)
-			dialog(NEW_FILE);
-		else if (item && (key == GLFW_KEY_C || key == GLFW_KEY_X))
-			remember(item, key);
-		else if (key == GLFW_KEY_V && clipboard.action != LIST)
-			dialog(clipboard.action);
-		else if (item && key == GLFW_KEY_ENTER)
-			open_item(item);
-		else if (item && key == GLFW_KEY_F4)
-			dialog(RENAME);
-		else if (item && key == GLFW_KEY_DELETE)
-			dialog(item->type == FOLDER ? REMOVE_DIR : UNLINK);
+		list_key(key);
+	} else if (can_edit && key == GLFW_KEY_E) {
+		start_editor();
 	}
 	return true;
 }
@@ -458,18 +682,25 @@ void files_click(int x, int y)
 {
 	if (pending)
 		return;
-	if (helper.fd < 0 && !contains(reload, x, y))
+	if (helper.fd < 0 && !editor_active() && !contains(reload, x, y))
 		return;
 	if (contains(up, x, y)) {
-		files_key(view == LIST ? GLFW_KEY_BACKSPACE : GLFW_KEY_ESCAPE);
+		files_key(view == LIST ? GLFW_KEY_BACKSPACE : GLFW_KEY_ESCAPE, 0);
+	} else if (editor_active()) {
+		error = NULL;
+		editor_action(editor_click(x, y));
 	} else if (view == LIST) {
+		if (contains(address, x, y)) {
+			dialog(LOCATION);
+			return;
+		}
 		if (contains(reload, x, y)) {
 			files_open();
 			return;
 		}
 		for (size_t i = 0; i < ARRAY_SIZE(tools); i++) {
 			if (contains(tools[i].r, x, y)) {
-				files_key(tools[i].key);
+				files_key(tools[i].key, 0);
 				return;
 			}
 		}
@@ -481,7 +712,7 @@ void files_click(int x, int y)
 		}
 		for (size_t i = 0; i < ARRAY_SIZE(actions); i++) {
 			if (contains(actions[i].r, x, y)) {
-				files_key(actions[i].key);
+				files_key(actions[i].key, 0);
 				return;
 			}
 		}
@@ -495,11 +726,14 @@ void files_click(int x, int y)
 				return;
 			}
 		}
-	} else if (view != PREVIEW) {
+	} else if (view == PREVIEW) {
+		if (can_edit && contains(edit, x, y))
+			start_editor();
+	} else {
 		if (contains(cancel, x, y))
-			files_key(GLFW_KEY_ESCAPE);
+			files_key(GLFW_KEY_ESCAPE, 0);
 		else if (contains(confirm, x, y))
-			files_key(GLFW_KEY_ENTER);
+			files_key(GLFW_KEY_ENTER, 0);
 	}
 }
 
@@ -508,6 +742,32 @@ static struct rect at(struct rect area, struct rect r)
 	r.x += area.x;
 	r.y += area.y;
 	return r;
+}
+
+/* Long absolute paths keep their final components in view. */
+static const char *tail(const char *name)
+{
+	size_t len = strlen(name);
+
+	if (len > 480) {
+		name += len - 480;
+		while ((*name & 0xc0) == 0x80)
+			name++;
+	}
+	return name;
+}
+
+static enum message type_name(const struct entry *item)
+{
+	if (item->type == FOLDER)
+		return UI_FOLDER;
+	if (item->type == LINK)
+		return UI_LINK;
+	if (S_ISCHR(item->mode) || S_ISBLK(item->mode))
+		return UI_DEVICE;
+	if (S_ISFIFO(item->mode))
+		return UI_PIPE;
+	return S_ISSOCK(item->mode) ? UI_SOCKET : UI_OTHER;
 }
 
 static void draw_item(struct rect area, int i)
@@ -535,8 +795,7 @@ static void draw_item(struct rect area, int i)
 		}
 		text(DETAIL, r.x + 332, cy, GRAY, L"%lld %ls", size, tr(units[unit]));
 	} else {
-		text(DETAIL, r.x + 332, cy, GRAY,
-		     item->type == FOLDER ? tr(UI_FOLDER) : tr(UI_LINK));
+		text(DETAIL, r.x + 332, cy, GRAY, L"%ls", tr(type_name(item)));
 	}
 	icon(FORWARD, r.x + 436, cy, BLUE);
 }
@@ -547,7 +806,8 @@ static void draw_list(struct rect area)
 
 	for (size_t i = 0; i < ARRAY_SIZE(tools); i++) {
 		bool paste = tools[i].key == GLFW_KEY_V;
-		bool enabled = helper.fd >= 0 && (paste ? clipboard.action != LIST : folder.count);
+		bool enabled = helper.fd >= 0 && !folder.mounted &&
+			       (paste ? clipboard.action != LIST : folder.count);
 		struct rect r = at(area, tools[i].r);
 
 		box(r, 9, paste && enabled ? HIGHLIGHT : PAPER);
@@ -576,28 +836,46 @@ static void draw_list(struct rect area)
 	} else if (!folder.count && !error && !pending) {
 		center(BODY, at(area, RECT(182, 140, 450, 100)), GRAY, tr(UI_EMPTY));
 	}
-	if (folder.count > ROWS) {
-		int top = 87 + first * 234 / folder.count;
+	if (folder.total > ROWS) {
+		int h = ROWS * 234 / folder.total;
+		int top;
 
-		box(RECT(x + 643, y + top, 4, ROWS * 234 / folder.count), 2, BLUE);
+		if (h < 6)
+			h = 6;
+		top = (int64_t)(first + folder.offset) * (234 - h) / (folder.total - ROWS);
+		box(RECT(x + 643, y + 87 + top, 4, h), 2, BLUE);
 	}
 	if (helper.fd < 0)
 		text(DETAIL, x + 16, y + 339, GRAY, tr(UI_FILES_RETRY));
 	else if (error)
 		text(DETAIL, x + 16, y + 339, RED, L"%ls", error);
-	else if (clipboard.action != LIST) {
+	else if (link_to[0]) {
+		text(DETAIL, x + 16, y + 339, RED, L"%ls", tr(UI_LINK_TO));
+		value(DETAIL, x + 102, y + 339, 526, GRAY, tail(link_to), false);
+	} else if (!folder.mounted && clipboard.action != LIST) {
 		text(DETAIL, x + 16, y + 339, BLUE, L"%ls · Ctrl+V",
 		     clipboard.action == COPY ? tr(UI_COPY) : tr(UI_MOVE));
 		value(DETAIL, x + 177, y + 339, 450, GRAY, clipboard.name, false);
-	} else if (folder.truncated)
-		text(DETAIL, x + 16, y + 339, GRAY, tr(UI_FIRST_ITEMS), folder.count);
-	else
-		text(DETAIL, x + 16, y + 339, GRAY, tr(UI_ITEM_COUNT), folder.count);
+	} else if (current()) {
+		const struct entry *e = current();
+
+		text(DETAIL, x + 16, y + 339, GRAY, tr(UI_PROPERTIES),
+		     folder.offset + selected + 1, folder.total, e->mode & 07777, e->uid, e->gid);
+		text(DETAIL, x + 482, y + 339, GRAY, L"%ls",
+		     folder.mounted ? tr(UI_MOUNTED) : L"Ctrl+L     F5");
+	} else {
+		text(DETAIL, x + 16, y + 339, GRAY, tr(UI_ITEM_COUNT), folder.total);
+	}
 	for (size_t i = 0; i < ARRAY_SIZE(actions); i++) {
 		struct rect r = at(area, actions[i].r);
-		bool active = helper.fd >= 0 && (i < 2 || folder.count);
-		bool primary = actions[i].key == GLFW_KEY_ENTER && active;
+		bool open = actions[i].key == GLFW_KEY_ENTER;
+		bool active = helper.fd >= 0 && (i < 3 || folder.count) &&
+			      (open || !folder.mounted);
+		bool primary = open && active;
 		uint32_t fg = actions[i].key == GLFW_KEY_DELETE ? RED : INK;
+
+		if (actions[i].key == GLFW_KEY_P)
+			fg = BLUE;
 
 		box(r, 9, primary ? BLUE : PAPER);
 		center(DETAIL, r, primary ? WHITE : active ? fg : 0x767676, tr(actions[i].label));
@@ -608,6 +886,10 @@ static void draw_preview(struct rect area)
 {
 	int x = area.x, y = area.y;
 
+	if (can_edit) {
+		box(at(area, edit), 9, BLUE);
+		center(DETAIL, at(area, edit), WHITE, tr(UI_EDIT));
+	}
 	box(at(area, RECT(14, 62, 628, 300)), 10, PAPER);
 	if (picture >= 0) {
 		artwork(picture, x + 328, y + 190, ORIGINAL_ICON);
@@ -616,6 +898,8 @@ static void draw_preview(struct rect area)
 		for (int j = 0; j < LINES && j + offset < count; j++)
 			for (size_t i = 0; i < ARRAY_SIZE(lines[0]); i++)
 				cell(x + 24, y + 81 + 20 * j, i, lines[offset + j][i], INK, false);
+		if (binary)
+			text(DETAIL, x + 125, y + 382, BLUE, L"Hex");
 		text(DETAIL, x + 180, y + 382, GRAY, tr(UI_LINE),
 		     offset + 1, count, clipped ? tr(UI_TRUNCATED) : L"PgUp / PgDn");
 	}
@@ -628,7 +912,8 @@ static void draw_dialog(struct rect area, bool russian)
 		[NEW_DIR] = UI_NEW_FOLDER, [NEW_FILE] = UI_NEW_FILE,
 		[RENAME] = UI_RENAME, [UNLINK] = UI_DELETE_FILE,
 		[COPY] = UI_CREATE_COPY, [MOVE] = UI_MOVE_ITEM,
-		[REMOVE_DIR] = UI_DELETE_FOLDER
+		[REMOVE_DIR] = UI_DELETE_FOLDER, [NEW_APP] = UI_NEW_APP,
+		[LOCATION] = UI_LOCATION
 	};
 	const wchar_t *label = view == RENAME ? tr(UI_SAVE) : tr(UI_CREATE);
 	struct rect button = at(area, confirm);
@@ -636,12 +921,14 @@ static void draw_dialog(struct rect area, bool russian)
 
 	if (view == COPY || view == MOVE)
 		label = tr(UI_PASTE);
+	else if (view == LOCATION)
+		label = tr(UI_GO);
 	box(at(area, RECT(56, 82, 544, 264)), 15, PAPER);
 	text(BOLD, x + 82, y + 121, INK, L"%ls", tr(titles[view]));
 	if (editing()) {
 		text(DETAIL, x + 494, y + 121, GRAY, russian ? tr(UI_RU_KEYS) : L"EN  F8");
 		border(at(area, RECT(82, 151, 492, 53)), 9, 2, BLUE, WHITE);
-		value(BODY, x + 95, y + 177, 460, replace ? BLUE : INK, request.name, true);
+		value(BODY, x + 95, y + 177, 460, replace ? BLUE : INK, tail(input()), true);
 	} else {
 		value(BOLD, x + 82, y + (removed ? 160 : 177), 492, INK, request.source, false);
 		if (removed)
@@ -652,6 +939,10 @@ static void draw_dialog(struct rect area, bool russian)
 	else if (!editing())
 		text(DETAIL, x + 82, y + 229, RED,
 		     tr(view == REMOVE_DIR ? UI_DELETE_TREE : UI_NO_UNDO));
+	else if (view == NEW_APP)
+		text(DETAIL, x + 82, y + 229, GRAY, tr(UI_APP_SUFFIX));
+	else if (view == LOCATION)
+		text(DETAIL, x + 82, y + 229, GRAY, tr(UI_ABSOLUTE_PATH));
 	else if (replace)
 		text(DETAIL, x + 82, y + 229, GRAY, tr(UI_REPLACE_HINT));
 	box(at(area, cancel), 9, WHITE);
@@ -662,21 +953,30 @@ static void draw_dialog(struct rect area, bool russian)
 	center(SMALL, button, WHITE, label);
 }
 
-void files_draw(struct rect area, bool russian)
+void files_draw(struct rect area, bool russian, bool partial)
 {
 	int x = area.x, y = area.y;
+	int width = view == LIST ? address.w : view == PREVIEW && can_edit ? 448 : 575;
 
+	if (partial && editor_refresh(area, russian, error))
+		return;
 	box(RECT(x + 1, y + 1, FILES_W - 2, FILES_H - 14), 0, WHITE);
 	box(RECT(x + 14, y + FILES_H - 14, FILES_W - 28, 13), 0, WHITE);
 	box(at(area, up), 9, PAPER);
 	icon(BACK, x + 36, y + 31, BLACK);
-	box(at(area, RECT(66, 10, view == LIST ? 368 : 575, 42)), 9, PAPER);
-	value(SMALL, x + 79, y + 31, view == LIST ? 342 : 548, INK,
-	      view == PREVIEW ? current()->name : path, false);
-	if (view == LIST)
-		draw_list(area);
-	else if (view == PREVIEW)
-		draw_preview(area);
-	else
-		draw_dialog(area, russian);
+	if (editor_active()) {
+		editor_draw(area, russian, error);
+	} else {
+		box(at(area, RECT(66, 10, width, 42)), 9, PAPER);
+		value(SMALL, x + 79, y + 31, width - 26, INK,
+		      view == PREVIEW ? current()->name : tail(path), false);
+		if (view == LIST)
+			draw_list(area);
+		else if (view == PREVIEW)
+			draw_preview(area);
+		else
+			draw_dialog(area, russian);
+	}
+	if (partial)
+		present(area);
 }

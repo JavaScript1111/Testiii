@@ -20,13 +20,21 @@ MiniLinux-Sources.tar.gz выполните sha256sum -c /путь/из/ZIP/SOUR
   (до 48 КиБ на PNG). При пересборке обновится кэш масштабированных версий.
   В mini/fileops.c выполняются операции с файлами, в mini/rootfs.h — правила
   открытия путей, в mini/files.c — интерфейс и подтверждение удаления.
+  В mini/editor.c — редактор, в mini/program.c и mini/vt.c — запуск
+  приложений, их вывод и псевдотерминал. Примеры — mini/Counter.lua и
+  mini/Hello.sh. Правила сборки /bin/lua и регистрации модуля mini/luaui.c —
+  в mini/userspace.mk. Архив Lua не изменён: при компиляции lua.c вызов
+  luaL_openlibs перенаправляется в mini_openlibs, которая открывает штатные
+  библиотеки и регистрирует модуль mini. В mini/draw.c, fb.c и gpu.c —
+  отрисовка и видеовывод. Заголовки DRM из этого ядра экспортирует цель
+  headers. Для сборки не нужны видеокарта, libdrm или Mesa на хосте.
   Тексты интерфейса собраны в mini/messages.def. Памятки на английском
   и русском — mini/Welcome.txt и mini/Welcome.ru.txt. В mini/auth.c и
   mini/session.c — локальная проверка пароля и запуск сеансов. Перезагрузка:
   mini/restart.c, mini/inittab и mini/boot; выделенная память ВМ — mini/run.
   Пароли пользователей не входят ни в комплект исходников, ни в образ.
 * linux/.cache/mini/ — проверенные исходные архивы BusyBox, GLFW, hostap,
-  libnl-tiny и open-ath9k-htc-firmware 1.4.0 (включая части eCos).
+  Lua 5.4.8, libnl-tiny и open-ath9k-htc-firmware 1.4.0 (включая части eCos).
   В firmware/ лежат неизменённые двоичные прошивки и их LICENCE.*.
   Это не исходники закрытых прошивок Realtek и Ralink/MediaTek.
 * configs/ — фактические конфигурации ядра, BusyBox и wpa_supplicant до

@@ -3,205 +3,24 @@
 #include "apps.h"
 #include "session.h"
 #include "desktop.h"
+#include "vt.h"
 #include <errno.h>
 #include <limits.h>
 #include <string.h>
 #include <unistd.h>
 
-#define COLS 60
-#define ROWS 18
-#define HISTORY 128
-
-struct character {
-	wchar_t ch;
-	uint32_t ink;
-};
-
+static struct vt vt;
 static struct session shell = SESSION_INIT;
 static const wchar_t *notice;
 static wchar_t detail[96];
-static struct {
-	struct character lines[ROWS + HISTORY][COLS];
-	int row, col, start, history, offset;
-	uint32_t ink;
-	mbstate_t utf8;
-	enum { PLAIN, ESCAPE, CSI, OSC, OSC_ESC } parser;
-	int args[8], last;
-	bool ignore;
-} vt;
-
-static int clamp(int n, int max)
-{
-	return n < 0 ? 0 : n > max ? max : n;
-}
-
-/* A negative row indexes scrollback. Only clear the line being recycled. */
-static struct character *line_at(int row)
-{
-	int n = ROWS + HISTORY;
-
-	return vt.lines[(vt.start + row + n) % n];
-}
-
-static void newline(void)
-{
-	if (vt.row < ROWS - 1) {
-		vt.row++;
-		return;
-	}
-	vt.start = (vt.start + 1) % (ROWS + HISTORY);
-	vt.history = clamp(vt.history + 1, HISTORY);
-	if (vt.offset)
-		vt.offset = clamp(vt.offset + 1, vt.history);
-	memset(line_at(vt.row), 0, sizeof(vt.lines[0]));
-}
-
-static void colors(void)
-{
-	static const uint32_t palette[] = {
-		0x8995b2, 0xff7779, 0x67e798, 0xffcf77, 0x81aaff, 0xe6aaff, 0x61d9ed, 0xe6ebff,
-		0xa1b0cb, 0xff8996, 0x84f9b8, 0xffdf89, 0x9cbbff, 0xeeadff, 0x8eeeff, WHITE
-	};
-
-	for (int i = 0; i <= vt.last; i++) {
-		int code = vt.args[i];
-
-		if (!code || code == 39)
-			vt.ink = WHITE;
-		else if (code >= 30 && code <= 37)
-			vt.ink = palette[code - 30];
-		else if (code >= 90 && code <= 97)
-			vt.ink = palette[code - 90 + 8];
-	}
-}
-
-/* The editing sequences emitted by ash, plus the usual clear and color
- * commands. Ignore unsupported commands; output never triggers input or I/O.
- */
-static void control(unsigned char command)
-{
-	int mode = vt.args[0], count = mode ? mode : 1;
-	int x = clamp(vt.col, COLS - 1);
-
-	switch (command) {
-	case 'A':
-		vt.row = clamp(vt.row - count, ROWS - 1);
-		break;
-	case 'B':
-		vt.row = clamp(vt.row + count, ROWS - 1);
-		break;
-	case 'C':
-		vt.col = clamp(x + count, COLS - 1);
-		break;
-	case 'D':
-		vt.col = clamp(x - count, COLS - 1);
-		break;
-	case 'G':
-		vt.col = clamp(count - 1, COLS - 1);
-		break;
-	case 'f':
-	case 'H':
-		vt.row = clamp(count - 1, ROWS - 1);
-		vt.col = clamp(vt.args[1] - 1, COLS - 1);
-		break;
-	case 'K':
-	case 'J':
-		for (int y = 0; y < ROWS; y++) {
-			if (command == 'K' && y != vt.row)
-				continue;
-			for (int i = 0; i < COLS; i++) {
-				int pos = (y - vt.row) * COLS + i - x;
-
-				if (mode == 2 || (!mode && pos >= 0) || (mode == 1 && pos <= 0))
-					line_at(y)[i].ch = 0;
-			}
-		}
-		break;
-	case 'm':
-		colors();
-		break;
-	}
-}
-
-static void escape(unsigned char c)
-{
-	int *value = &vt.args[vt.last];
-
-	if (vt.parser == ESCAPE) {
-		vt.parser = c == '[' ? CSI : c == ']' ? OSC : PLAIN;
-		vt.ignore = false;
-		vt.last = 0;
-		memset(vt.args, 0, sizeof(vt.args));
-	} else if (vt.parser == OSC || vt.parser == OSC_ESC) {
-		if (c == '\a' || (vt.parser == OSC_ESC && c == '\\'))
-			vt.parser = PLAIN;
-		else
-			vt.parser = c == 27 ? OSC_ESC : OSC;
-	} else if (c >= 0x40 && c <= 0x7e) {
-		if (!vt.ignore)
-			control(c);
-		vt.parser = PLAIN;
-	} else if (c >= '0' && c <= '9' && *value < 1000) {
-		*value = *value * 10 + c - '0';
-	} else if (c == ';' && vt.last < (int)ARRAY_SIZE(vt.args) - 1) {
-		vt.last++;
-	} else {
-		vt.ignore = true;
-	}
-}
-
-static void consume(unsigned char c)
-{
-	wchar_t ch;
-	size_t n;
-
-	if (vt.parser != PLAIN) {
-		escape(c);
-		return;
-	}
-	if (c < 32 || c == 127) {
-		vt.utf8 = (mbstate_t){ 0 };
-		switch (c) {
-		case 27:
-			vt.parser = ESCAPE;
-			break;
-		case '\r':
-			vt.col = 0;
-			break;
-		case '\n':
-			newline();
-			break;
-		case '\b':
-			vt.col = clamp(vt.col - 1, COLS - 1);
-			break;
-		case '\t':
-			vt.col = clamp((vt.col / 8 + 1) * 8, COLS - 1);
-			break;
-		}
-		return;
-	}
-	n = mbrtowc(&ch, (const char *)&c, 1, &vt.utf8);
-	if (n == (size_t)-2)
-		return;
-	if (n == (size_t)-1) {
-		vt.utf8 = (mbstate_t){ 0 };
-		ch = L'?';
-	}
-	if (vt.col == COLS) {
-		vt.col = 0;
-		newline();
-	}
-	line_at(vt.row)[vt.col++] = (struct character){ ch, vt.ink };
-}
 
 void terminal_open(void)
 {
-	const struct winsize tty = { .ws_row = ROWS, .ws_col = COLS };
+	const struct winsize tty = { .ws_row = MAX_ROWS, .ws_col = COLS };
 
-	memset(&vt, 0, sizeof(vt));
-	vt.ink = WHITE;
+	vt_init(&vt, MAX_ROWS);
 	notice = NULL;
-	if (!session_start(&shell, &tty, desktop_root())) {
+	if (!session_start(&shell, &tty, desktop_root(), NULL)) {
 		describe_failure(detail, ARRAY_SIZE(detail), errno, 0);
 		notice = tr(UI_TERM_FAILED);
 	}
@@ -260,15 +79,14 @@ bool terminal_read(void)
 			notice = detail;
 		}
 	} else {
-		for (ssize_t i = 0; i < n; i++)
-			consume(buf[i]);
+		vt_write(&vt, buf, n);
 	}
 	return true;
 }
 
 void terminal_scroll(int lines)
 {
-	vt.offset = clamp(vt.offset + lines, vt.history);
+	vt_scroll(&vt, lines);
 }
 
 static void send_input(const char *data, size_t len)
@@ -305,7 +123,7 @@ void terminal_key(int key, int mods)
 	};
 
 	if (key == GLFW_KEY_PAGE_UP || key == GLFW_KEY_PAGE_DOWN) {
-		terminal_scroll(key == GLFW_KEY_PAGE_UP ? ROWS - 2 : 2 - ROWS);
+		terminal_scroll(key == GLFW_KEY_PAGE_UP ? MAX_ROWS - 2 : 2 - MAX_ROWS);
 		return;
 	}
 	if (shell.fd < 0) {
@@ -321,31 +139,22 @@ void terminal_key(int key, int mods)
 		send_input(seq[key], strlen(seq[key]));
 }
 
-void terminal_draw(struct rect area, bool russian)
+void terminal_draw(struct rect area, bool russian, bool partial)
 {
+	static bool last_layout;
+	static const wchar_t *last_notice;
 	int x = area.x, y = area.y;
 	struct rect layout = RECT(x + TERM_W - 100, y + 390, 82, 28);
+	bool full = !partial || notice != last_notice || notice == tr(UI_TERM_FAILED);
 
-	box(RECT(x + 1, y + 1, TERM_W - 2, 380), 0, BLACK);
-	for (int j = 0; j < ROWS; j++) {
-		const struct character *line = line_at(j - vt.offset);
-
-		for (int i = 0; i < COLS; i++) {
-			bool caret = !vt.offset && shell.fd >= 0 && vt.row == j &&
-				i == clamp(vt.col, COLS - 1);
-
-			if (line[i].ch || caret)
-				cell(x + 17, y + 21 + 20 * j, i, line[i].ch, line[i].ink, caret);
-		}
-	}
+	vt_draw(&vt, RECT(x + 1, y + 1, TERM_W - 2, 380), shell.fd >= 0, !full);
+	if (!full && russian == last_layout)
+		return;
+	last_notice = notice;
+	last_layout = russian;
 	if (notice == tr(UI_TERM_FAILED)) {
 		text(MONO, x + 18, y + 28, WHITE, L"" SHELL_PATH);
 		text(MONO, x + 18, y + 56, WHITE, L"%ls", detail);
-	}
-	if (vt.history) {
-		int top = (vt.history - vt.offset) * 320 / vt.history;
-
-		box(RECT(x + TERM_W - 9, y + 10 + top, 4, 40), 2, 0x909090);
 	}
 	box(RECT(x + 12, y + 383, TERM_W - 24, 38), 0, WHITE);
 	if (notice)
@@ -355,4 +164,6 @@ void terminal_draw(struct rect area, bool russian)
 		text(DETAIL, x + 18, y + 404, GRAY, tr(UI_TERM_HINT));
 	box(layout, 7, MIST);
 	center(DETAIL, layout, INK, russian ? tr(UI_RU_KEYS) : L"EN  F8");
+	if (partial)
+		present(full ? area : layout);
 }

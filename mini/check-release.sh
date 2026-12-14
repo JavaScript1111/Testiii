@@ -18,6 +18,8 @@ cmp "$kit/configs/linux.config" .cache/mini/linux/.config
 cmp "$kit/configs/busybox.config" .cache/mini/busybox-*/.config
 cmp "$kit/configs/wpa.config" mini/wpa.config
 cmp "$kit/configs/mozilla.list" .cache/mini/mozilla.list
+cmp "$kit/linux/.cache/mini/lua-5.4.8.tar.gz" .cache/mini/lua-5.4.8.tar.gz
+grep -Fq 'Copyright (C) 1994-2025 Lua.org, PUC-Rio.' "$package/LICENSES.txt"
 for doc in BUILD.txt NOTICE.txt RELEASE.txt LICENSES.txt SECURE-BOOT.pem; do
 	cmp "$kit/$doc" "$package/$doc"
 done
@@ -41,7 +43,7 @@ usb() {
 	python3 mini/smoke.py --package "$package" --usb
 	python3 mini/smoke.py --package "$package" --usb --uefi
 	python3 mini/smoke.py --package "$package" --usb --secure-boot
-	python3 mini/smoke.py --offline
+	python3 mini/smoke.py --offline --virtio
 }
 
 # Separate work trees for the two makes. Neither touches the ISO or the

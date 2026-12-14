@@ -30,8 +30,7 @@ RED = (185, 39, 56)
 WHITE = (255, 255, 255)
 
 
-def read_until(vm, marker, timeout):
-    output = b''
+def read_until(vm, marker, timeout, output=b''):
     end = monotonic() + timeout
     while marker not in output:
         if not select([vm.stdout], [], [], max(0, end - monotonic()))[0]:
@@ -59,6 +58,10 @@ def guest_console(vm, args):
     banner = read_until(vm, b'Please press Enter to activate this console.', 75)
     if args.secure_boot and b'Mini Linux | UEFI Secure Boot enabled' not in banner:
         raise RuntimeError('Kernel did not confirm Secure Boot')
+    if args.virtio:
+        renderer = b'Mini Linux | renderer: VirtIO / KMS 2D'
+        read_until(vm, renderer, 20, banner)
+        print('OK: VirtIO / KMS 2D scanout')
     console(vm, b'')
     output = console(vm, b'id -u; id -g; id -G; grep ^CapEff /proc/self/status; '
                      b'[ -w . ] && [ ! -w /etc ] && [ ! -w /run ] && [ ! -r /root ]; echo rc=$?')
@@ -166,7 +169,9 @@ def key(stream, *codes):
 
 def type_keys(stream, text):
     keys = {'>': ('shift', 'dot'), ';': ('semicolon',), ' ': ('spc',), '\n': ('ret',),
-            '&': ('shift', '7'), '/': ('slash',), '!': ('shift', '1'), '$': ('shift', '4')}
+            '&': ('shift', '7'), '/': ('slash',), '!': ('shift', '1'), '$': ('shift', '4'),
+            '.': ('dot',), '(': ('shift', '9'), ')': ('shift', '0'), '*': ('shift', '8'),
+            '"': ('shift', 'apostrophe'), '=': ('equal',), '-': ('minus',)}
     for ch in text:
         if ch.isupper():
             key(stream, 'shift', ch.lower())
@@ -299,13 +304,17 @@ def desktop_controls(stream, ppm):
     desktop(stream, ppm)
     taskbar(stream, 'computer')
     window()
-    for down, x, y in [(True, 353, 132), (False, 403, 172)]:
-        button = {'type': 'btn', 'data': {'button': 'left', 'down': down}}
-        qmp(stream, 'input-send-event', events=pointer(x, y) + [button])
-        sleep(0.1)
+    button = {'type': 'btn', 'data': {'button': 'left', 'down': True}}
+    qmp(stream, 'input-send-event', events=pointer(353, 132) + [button])
+    sleep(0.1)
+    # Observe the cached move while grabbed, not just the redraw on release.
+    qmp(stream, 'input-send-event', events=pointer(403, 172))
     wait_for_screen(stream, ppm, 'window moved by dragging its title',
                     lambda im: im.getpixel((246, 285)) == WHITE and
                     im.getpixel((196, 250))[0] < 120)
+    button['data']['down'] = False
+    qmp(stream, 'input-send-event', events=[button])
+    sleep(0.1)
     key(stream, 'esc')
     click(stream, 78, 280)
     wait_for_screen(stream, ppm, 'gradient choices',
@@ -519,6 +528,127 @@ def check_apps(vm, stream, ppm, lang):
     print('OK: PNG bytes, guest PTY, UTF-8, shared files, copy, move, recursive delete and denials')
 
 
+def check_workspace(vm, stream, ppm):
+    def screen(state, matches):
+        wait_for_screen(stream, ppm, state, matches)
+
+    def address(path):
+        key(stream, 'ctrl', 'l')
+        type_keys(stream, path + '\n')
+
+    def listing():
+        screen('directory rows', lambda im: HIGHLIGHT in im.crop((578, 160, 590, 387)).getdata()
+               and BLUE in im.crop((710, 432, 767, 438)).getdata())
+
+    def source():
+        screen('editable document', lambda im: im.getpixel((158, 391)) == (16, 28, 49))
+
+    def program_button(im, color):
+        return im.getpixel((675, 104)) == color
+
+    def result(error=False):
+        screen('program exit status', lambda im: im.getpixel((706, 353)) == BLACK and
+               program_button(im, BLUE) and
+               (RED in im.crop((155, 438, 670, 465)).getdata()) == error)
+
+    # The addresses are resolved by the session worker. These mounts used
+    # to be excluded entirely, even for listing and reading ordinary files.
+    taskbar(stream, 'files')
+    listing()
+    address('/proc/version')
+    screen('live /proc/version', lambda im: im.getpixel((562, 307)) == PAPER and
+           INK in im.crop((163, 142, 408, 161)).getdata() and program_button(im, PAPER))
+    key(stream, 'esc')
+    for path in ('/sys', '/dev'):
+        address(path)
+        listing()
+        screen(path + ' read-only', lambda im: BLUE not in im.crop((354, 431, 441, 460)).getdata())
+    address('/bin/busybox')
+    screen('binary hex preview', lambda im: BLUE in im.crop((264, 439, 315, 464)).getdata()
+           and INK in im.crop((163, 142, 408, 161)).getdata())
+    key(stream, 'esc')
+    require(vm, b'mkdir many && cd many && touch $(seq 1 240) && echo old >z && cd ..')
+    address('/home/guest/many')
+    listing()
+    key(stream, 'end')
+    screen('last file on a later page', lambda im: im.getpixel((581, 372)) == HIGHLIGHT)
+    key(stream, 'ret')
+    screen('text edit available', lambda im: program_button(im, BLUE))
+    key(stream, 'ctrl', 'e')
+    source()
+    key(stream, 'ctrl', 'a')
+    key(stream, 'f8')
+    type_keys(stream, 'vbh\n')
+    key(stream, 'f8')
+    key(stream, 'ctrl', 's')
+    screen('UTF-8 saved', lambda im: BLUE in im.crop((391, 439, 540, 465)).getdata())
+    require(vm, '[ "$(cat many/z)" = мир ] && echo external >many/z'.encode())
+    type_keys(stream, 'unsaved')
+    key(stream, 'ctrl', 's')
+    screen('refuse stale save', lambda im: RED in im.crop((156, 436, 720, 466)).getdata())
+    key(stream, 'esc')
+    screen('discard confirmation', lambda im: im.getpixel((500, 355)) == RED)
+    key(stream, 'ret')
+    listing()
+    require(vm, b'[ "$(cat many/z)" = external ]')
+
+    # Launch is always explicit. Test actual canvas input and a real Lua
+    # process on its own PTY, not just a pre-rendered sample window.
+    address('/home/guest/Apps')
+    listing()
+    click(stream, 398, 446)  # + App
+    type_keys(stream, 'demo\n')
+    source()
+    require(vm, b'[ -x Apps/demo.lua ] && [ ! -e Apps/out ] && '
+            b'[ ! -w /sys/fs/cgroup/apps/cgroup.kill ]')
+    key(stream, 'ctrl', 'ret')
+    screen('Lua canvas', lambda im: im.getpixel((315, 281)) == BLUE and program_button(im, RED))
+    label = (390, 195, 535, 235)
+    initial = pixels(ppm, label)
+    click(stream, 372, 298)
+    screen('Lua counter click', lambda im: im.crop(label).tobytes() != initial)
+    rows = [line.split() for line in console(vm, b'ps').splitlines()]
+    if not any(row[1:2] == [b'guest'] and row[4:5] == [b'/bin/lua'] for row in rows):
+        raise RuntimeError('No guest Lua process')
+    key(stream, 'esc')
+    source()
+    key(stream, 'ctrl', 'a')
+    type_keys(stream, 'print(6*7)\nos.execute("id>out")\n')
+    click(stream, 604, 101)  # Save
+    screen('Lua source saved', lambda im: BLUE in im.crop((391, 439, 540, 465)).getdata())
+    require(vm, b'[ "$(head -n 1 Apps/demo.lua)" = "print(6*7)" ] && [ ! -e Apps/out ]')
+    click(stream, 722, 101)  # Run
+    result()
+    require(vm, b'grep -q "uid=1000(guest) gid=1000(guest)" Apps/out')
+    key(stream, 'esc')
+    source()
+    key(stream, 'ctrl', 'a')
+    type_keys(stream, 'print(')
+    key(stream, 'ctrl', 'ret')  # Save, then surface the interpreter's real error.
+    result(error=True)
+    screen('Lua syntax error on PTY', lambda im: WHITE in im.crop((166, 139, 540, 165)).getdata())
+    key(stream, 'esc')
+    key(stream, 'esc')
+    listing()
+    key(stream, 'ctrl', 'p')
+    type_keys(stream, 'input.sh\n')
+    source()
+    key(stream, 'ctrl', 'a')
+    type_keys(stream, 'read x\necho $x>answer\nexit 7\n')
+    key(stream, 'ctrl', 'ret')
+    screen('interactive shell app', lambda im: im.getpixel((706, 353)) == BLACK
+           and program_button(im, RED))
+    type_keys(stream, 'hello\n')
+    result(error=True)
+    require(vm, b'[ "$(cat Apps/answer)" = hello ] && [ ! -e /dev/pts/0 ]')
+    key(stream, 'esc')
+    key(stream, 'esc')
+    listing()
+    key(stream, 'esc')
+    desktop(stream, ppm)
+    print('OK: system mounts, binary, large folder, UTF-8 edits, conflict, Lua GUI, PTY and exit')
+
+
 def password_dialog(stream, ppm, error=False):
     wait_for_screen(stream, ppm, 'root password' + (' rejected' if error else ''),
                     lambda im: im.getpixel((151, 342)) == (RED if error else BLUE) and
@@ -548,6 +678,43 @@ def files_home(stream, ppm, root):
                     lambda im: im.getpixel((663, 33)) == im.getpixel((688, 550)) == badge and
                     im.getpixel((694, 105)) == PAPER and im.getpixel((301, 156)) == HIGHLIGHT and
                     im.getpixel((580, 177)) == HIGHLIGHT)
+
+
+def check_root_app(vm, stream, ppm):
+    # Files is at /etc as root; the already running root Terminal must not
+    # share its PTY or cgroup with this program. Use only disposable VM files.
+    def screen(state, matches):
+        wait_for_screen(stream, ppm, state, matches)
+
+    def source():
+        screen('root script editor', lambda im: im.getpixel((158, 391)) == (16, 28, 49))
+
+    def confirm():
+        key(stream, 'ctrl', 'ret')
+        screen('confirm running as root', lambda im: im.getpixel((500, 355)) == RED and
+               im.getpixel((688, 550)) == RED)
+
+    click(stream, 194, 156)
+    screen('home of root', lambda im: im.getpixel((301, 156)) == HIGHLIGHT)
+    key(stream, 'ret')  # /root/Apps
+    screen('empty Apps', lambda im: im.getpixel((301, 156)) == PAPER and
+           im.getpixel((580, 177)) == WHITE)
+    key(stream, 'ctrl', 'p')
+    type_keys(stream, 'proof.sh\n')
+    source()
+    key(stream, 'ctrl', 'a')
+    type_keys(stream, 'umask 022\nid>/etc/app\nsleep 74 &\nread x\n')
+    confirm()
+    key(stream, 'esc')
+    source()
+    require(vm, b'[ ! -e /etc/app ] && [ ! -e /dev/pts/1 ]')
+    confirm()
+    key(stream, 'ret')
+    screen('root app PTY', lambda im: im.getpixel((706, 353)) == BLACK and
+           im.getpixel((675, 104)) == RED)
+    require(vm, b'[ -e /dev/pts/1 ] && grep -q "uid=0(root) gid=0(root)" /etc/app')
+    # Leave both the script and a background job running until logout.
+    print('OK: root app requires confirmation, cancellation, separate PTY and UID 0')
 
 
 def check_access(vm, stream, ppm):
@@ -594,16 +761,19 @@ def check_access(vm, stream, ppm):
     type_keys(stream, 'admin\n')
     screen('root file created', lambda im: im.getpixel((301, 328)) == HIGHLIGHT)
     require(vm, b'[ -f /etc/admin ] && [ ! -w /etc/admin ] && [ "$(id -u)" = 1000 ]')
+    check_root_app(vm, stream, ppm)
     taskbar(stream, 'terminal')
     prompt(stream, ppm, root=True)
     type_keys(stream, 'umask 022;id>/etc/r;pwd>>/etc/r;sleep 73 &\n')
     processes(vm, True, background=True)
+    require(vm, b'grep -q . /sys/fs/cgroup/apps/cgroup.procs')
     output = console(vm, b'cat /etc/r')
     if b'uid=0(root) gid=0(root) groups=0(root)\n/root\n' not in output:
         raise RuntimeError('The graphical shell did not become root in /root')
     type_keys(stream, 'exit\n')
     prompt(stream, ppm)
     files(False)  # Neither the root worker, clipboard nor sleep may survive.
+    require(vm, b'[ ! -e /dev/pts/1 ] && ! grep -q . /sys/fs/cgroup/apps/cgroup.procs')
     taskbar(stream, 'terminal')
     key(stream, 'f8')  # Root passwords must still use US keys.
     click(stream, 594, 40)
@@ -979,7 +1149,7 @@ def smoke(tmp, args):
     root = Path(__file__).resolve().parents[1]
     wifi = args.wifi
     folder = root / ('.cache/mini/wifi-test' if wifi else 'build')
-    cmd = [folder / 'run']
+    cmd = [folder / 'run', '--virtio' if args.virtio else '--vga']
     if args.offline:
         cmd += ['--offline']
     elif args.dual:
@@ -989,6 +1159,8 @@ def smoke(tmp, args):
         cmd += ['-append', 'vga=0x343']
     if args.package:
         cmd = media_command(tmp, args.package, args.uefi, args.usb, args.secure_boot)
+        if args.virtio:
+            cmd.append('--virtio')
     monitor = f'{tmp}/qmp'
     ppm = f'{tmp}/screen.ppm'
     start = monotonic()
@@ -1027,6 +1199,7 @@ def smoke(tmp, args):
                         check_artwork(vm, stream, ppm)
                         desktop_controls(stream, ppm)
                         check_apps(vm, stream, ppm, lang)
+                        check_workspace(vm, stream, ppm)
                         password = check_access(vm, stream, ppm)
                         check_snake(stream, ppm)
                         if args.offline:
@@ -1054,6 +1227,7 @@ if __name__ == '__main__':
     source.add_argument('--offline', action='store_true', help='test desktop with no NIC')
     source.add_argument('--wifi', action='store_true', help='use the image from smoke-wifi.sh')
     source.add_argument('--package', type=Path, help='directory containing the extracted ZIP')
+    parser.add_argument('--virtio', action='store_true', help='use VirtIO KMS instead of VESA')
     parser.add_argument('--dual', action='store_true', help='also provide a client Ethernet NIC')
     parser.add_argument('--usb', action='store_true', help='boot the ISO as a raw USB drive')
     parser.add_argument('--uefi', action='store_true', help='boot with OVMF instead of SeaBIOS')
@@ -1061,6 +1235,8 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if args.secure_boot:
         args.uefi = True
+    if args.virtio and (args.uefi or args.usb or args.wifi):
+        parser.error('--virtio requires direct kernel or BIOS CD boot')
     if args.dual and not args.wifi:
         parser.error('--dual requires --wifi')
     if (args.usb or args.uefi) and not args.package:

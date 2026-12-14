@@ -117,6 +117,8 @@ fetch hostap-2.12.2 https://codeload.github.com/sailfishos-mirror/hostap/tar.gz/
 	3446594cb40a82efbe64aa34b30254fd140e68b4e48a51de08a062c4ec8f7064
 fetch libnl-tiny https://codeload.github.com/openwrt/libnl-tiny/tar.gz/40493a655d8caa2ccf5206dde1e733abe2920432 \
 	a3f0456006b72352f0ccc9a653eb2428a03bc3ff3c6987a858b0c060ac19b181
+fetch lua-5.4.8 https://codeload.github.com/lua/lua/tar.gz/refs/tags/v5.4.8 \
+	d85b70a65f43c5d2254944d58d625e822c8e2e10d9c6a3bd9b5b657e46376a19
 nl=$work/libnl-tiny
 hostap=$work/hostap-2.12.2
 wpa=$hostap/wpa_supplicant
@@ -142,7 +144,7 @@ if [[ ! -x $bb/busybox || $script -nt $bb/busybox || $bb/networking/wget.c -nt $
 		-e UNICODE_SUPPORT --set-val LAST_SUPPORTED_WCHAR 1105 \
 		-e CAT -e LS -e FEATURE_LS_SORTFILES -e FEATURE_LS_WIDTH \
 		-e FEATURE_LS_FILETYPES -e FEATURE_LS_USERNAME \
-		-e RM -e MV -e CP -e LN -e TOUCH -e MKDIR -e RMDIR \
+		-e RM -e MV -e CP -e LN -e TOUCH -e MKDIR -e RMDIR -e CHMOD -e READLINK \
 		-e HEAD -e TAIL -e WC -e SEQ -e SORT -e ENV \
 		-e TTY -e CLEAR -e WHOAMI -e FALSE -e DATE -e SHA256SUM -e ASH_HELP \
 		-e PS -e UNAME -e DMESG -e FREE -e SLEEP \
@@ -179,8 +181,16 @@ CFLAGS="${flags[*]}" make -s -C "$wpa" -j"$jobs" CC=musl-gcc PKG_CONFIG=true \
 	--eval="wpa_supplicant: $nl/libnl-tiny.a" \
 	LDFLAGS="-static -s -Wl,--gc-sections -L$nl" QUIET=1 wpa_supplicant libwpa_client.a
 
-echo '3/4  GLFW'
-"${userspace[@]}" "$work/panel" "$work/fileops"
+echo '3/4  GLFW, DRM, Lua'
+# Export the same DRM ABI that the guest kernel implements, even if the
+# build host has neither libdrm-dev nor a GPU. No install into /usr.
+kmake=(make -s -j"$jobs" ARCH=x86_64 O="$kernel" LOCALVERSION=)
+"${kmake[@]}" headers
+"${userspace[@]}" "$work/panel" "$work/fileops" "$work/lua"
+sed -n '/^\* Copyright (C) 1994-/,/^\*\+\/$/ { /^\*\+\/$/d; s/^\* \?//p; }' \
+	"$work/lua-5.4.8/lua.h" > "$work/Lua-LICENSE.new"
+grep -q 'THE SOFTWARE IS PROVIDED' "$work/Lua-LICENSE.new"
+update_input "$work/Lua-LICENSE"
 
 # Use only enabled Mozilla roots supplied by the distribution. Never import
 # the builder's local trust anchors, OpenSSL config or private key directory.
@@ -193,16 +203,24 @@ openssl x509 -in "$work/cert.pem.new" -noout
 update_input "$work/cert.pem"
 
 # Kbuild generates the initramfs (including /dev/console) without root or cpio.
+# Give the user copies separate inodes and dependencies from the templates.
+install -C -m 0644 mini/Counter.lua mini/Hello.sh "$work/"
 list=$kernel/rootfs.list.new
 cat > "$list" <<EOF
 dir /bin 0755 0 0
 dir /etc 0755 0 0
 dir /home 0755 0 0
 dir /home/guest 0700 1000 1000
+dir /home/guest/Apps 0700 1000 1000
+file /home/guest/Apps/Counter.lua $work/Counter.lua 0700 1000 1000
+file /home/guest/Apps/Hello.sh $work/Hello.sh 0700 1000 1000
 dir /home/guest/Documents 0700 1000 1000
 dir /home/guest/Downloads 0700 1000 1000
 dir /usr 0755 0 0
 dir /usr/share 0755 0 0
+dir /usr/share/mini 0755 0 0
+file /usr/share/mini/Counter.lua $root/mini/Counter.lua 0644 0 0
+file /usr/share/mini/Hello.sh $root/mini/Hello.sh 0644 0 0
 dir /usr/share/icons 0755 0 0
 dir /usr/share/icons/mini 0755 0 0
 dir /usr/lib 0755 0 0
@@ -223,6 +241,7 @@ file /run/start/ru.txt $root/mini/Welcome.ru.txt 0600 1000 1000
 dir /run/wpa 0700 0 0
 dir /tmp 1777 0 0
 dir /root 0700 0 0
+dir /root/Apps 0700 0 0
 dir /root/Documents 0700 0 0
 dir /root/Downloads 0700 0 0
 nod /dev/console 0600 0 0 c 5 1
@@ -244,6 +263,8 @@ file /lib64/ld-linux-x86-64.so.2 /lib64/ld-linux-x86-64.so.2 0755 0 0
 file /etc/dhcp $root/mini/dhcp 0755 0 0
 file /bin/panel $work/panel 0755 0 0
 file /bin/fileops $work/fileops 0755 0 0
+file /bin/lua $work/lua 0755 0 0
+file /etc/Lua-LICENSE $work/Lua-LICENSE 0644 0 0
 file /bin/wpa_supplicant $wpa/wpa_supplicant 0755 0 0
 EOF
 # Debian/Ubuntu OpenSSL 3 is a separate program, not linked into BusyBox.
@@ -278,7 +299,6 @@ firmware LICENCE.ralink_a_mediatek_company_firmware 8568352b57f3574f9d5b2753cdb7
 
 update_input "$kernel/rootfs.list"
 echo '4/4  Linux x86-64'
-kmake=(make -s -j"$jobs" ARCH=x86_64 O="$kernel" LOCALVERSION=)
 "${kmake[@]}" KCONFIG_ALLCONFIG="$root/mini/kernel.config" allnoconfig
 # Catch options silently rejected by Kconfig before building an unusable image.
 if missing=$(grep '^CONFIG_' mini/kernel.config | grep -Fvx -f "$kernel/.config"); then

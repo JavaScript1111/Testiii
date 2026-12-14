@@ -16,9 +16,9 @@ else
 	mount -t devpts none /dev/pts
 	mount -t proc none /proc
 	mount -t sysfs none /sys
-	# A fresh terminal session must not inherit any jobs from the previous one.
+	# Keep terminal jobs and app jobs independent, including after logout.
 	if mount -t cgroup2 none /sys/fs/cgroup; then
-		mkdir /sys/fs/cgroup/terminal
+		mkdir /sys/fs/cgroup/terminal /sys/fs/cgroup/apps
 	fi
 fi
 

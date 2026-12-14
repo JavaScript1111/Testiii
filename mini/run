@@ -2,6 +2,31 @@
 # SPDX-License-Identifier: GPL-2.0-only
 set -eu
 
+# An explicit video option goes before the network option. Respect callers
+# supplying their own -display (in particular headless QMP tests).
+video=auto
+case "${1:-}" in
+	--gpu) video=gpu; shift ;;
+	--virtio) video=virtio; shift ;;
+	--vga) video=vga; shift ;;
+esac
+custom=
+for arg in "$@"; do
+	if [ "$custom" = next ]; then custom=$arg; break; fi
+	case "$arg" in
+		-display) custom=next ;;
+		-nographic) custom=none ;;
+	esac
+done
+if [ "$video" = auto ]; then
+	video=vga
+	if [ -z "$custom" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+		for node in /dev/dri/renderD*; do
+			if [ -r "$node" ] && [ -w "$node" ]; then video=gpu; break; fi
+		done
+	fi
+fi
+
 if [ "${1:-}" = --offline ]; then
 	shift
 	set -- -nic none "$@"
@@ -38,6 +63,39 @@ if [ "${MINI_VM_LOGIN:-1}" = 1 ] &&
 	set -- -object memory-backend-ram,id=login,size=4K,share=off,merge=off,dump=off \
 		-device ivshmem-plain,memdev=login,master=on,addr=1c.0,acpi-index=12777 "$@"
 fi
-exec qemu-system-x86_64 -name 'Mini Linux' -nodefaults -machine pc -m 64M \
-	-device VGA -device virtio-tablet-pci -device virtio-rng-pci \
+# A 3D guest additionally needs a GL-capable QEMU display and host driver.
+# If a backend is absent the same kernel also handles plain KMS and VESA.
+if [ "$video" = gpu ]; then
+	display=
+	if qemu-system-x86_64 -device virtio-vga-gl,help >/dev/null 2>&1; then
+		case "$custom" in
+			egl-headless*|*,gl=on*|*,gl=core*|*,gl=es*) display=custom ;;
+			'')
+				if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+					backends=$(qemu-system-x86_64 -display help)
+					case "$backends" in
+						*gtk*) display=gtk ;;
+						*sdl*) display=sdl ;;
+					esac
+				fi ;;
+		esac
+	fi
+	if [ -z "$display" ]; then
+		echo 'Нет графического режима VirGL в QEMU, пробуем VirtIO 2D.' >&2
+		video=virtio
+	elif [ "$display" != custom ]; then
+		set -- -display "$display,gl=on" "$@"
+	fi
+fi
+if [ "$video" = virtio ] && ! qemu-system-x86_64 -device virtio-vga,help >/dev/null 2>&1; then
+	echo 'Нет VirtIO VGA в QEMU, используем VGA.' >&2
+	video=vga
+fi
+case "$video" in
+	gpu) device=virtio-vga-gl,xres=1024,yres=768 ;;
+	virtio) device=virtio-vga,xres=1024,yres=768 ;;
+	*) device=VGA ;;
+esac
+exec qemu-system-x86_64 -name 'Mini Linux' -nodefaults -machine pc -m 96M \
+	-device "$device" -device virtio-tablet-pci -device virtio-rng-pci \
 	-chardev stdio,id=term,signal=off -serial chardev:term "$@"
