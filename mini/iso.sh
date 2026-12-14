@@ -165,10 +165,13 @@ esp=$cdroot/efi.img
 mformat -i "$esp" -C -T 32768 ::
 mmd -i "$esp" ::/EFI ::/EFI/BOOT
 mcopy -i "$esp" "$efi" ::/EFI/BOOT/BOOTX64.EFI
-modules='normal linux boot all_video configfile echo test iso9660 fat search loopback'
+# --install-modules only copies loose ELF files. Put the entire BIOS path
+# in the El Torito core instead, so GRUB never has to fetch .mod files from
+# a virtual CD. mkrescue's early config also loads every partition map.
+modules='normal linux boot all_video configfile echo test iso9660 fat search loopback cpuid serial memrw read'
 parts=$(cat "$grubdir/partmap.lst")
 grub-mkrescue -d "$grubdir" -o "$pkg/MiniLinux.iso" --fonts='' --themes='' --locales='' \
-	--install-modules="$modules $parts" -volid MINI_LINUX \
+	--modules="$modules $parts" --install-modules='' -volid MINI_LINUX \
 	-J --efi-boot efi.img -efi-boot-part --efi-boot-image "$cdroot"
 
 # The source kit has its own checksum. The boot ZIP can be verified on its own.

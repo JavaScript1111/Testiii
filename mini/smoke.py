@@ -1448,6 +1448,25 @@ def online(vm, stream, ppm, folder, args):
             raise RuntimeError('Stale Wi-Fi lease after disconnect')
 
 
+def check_bios_cd(iso):
+    # Cold-start a plain IDE CD at 2 GiB as well as testing the 96 MiB launcher.
+    # A 32-bit-only emulator must explain the requirement before switching to VBE.
+    for cpu, expected in [('qemu64', b'Mini Linux | guest console:'),
+                          ('qemu32', b'Mini Linux requires an x86-64 CPU (long mode).')]:
+        cmd = ['qemu-system-x86_64', '-nodefaults', '-machine', 'pc', '-m', '2048M',
+               '-cpu', cpu, '-device', 'VGA', '-display', 'none', '-serial', 'stdio',
+               '-cdrom', iso, '-boot', 'order=d', '-no-reboot']
+        with Popen(cmd, stdin=DEVNULL, stdout=PIPE, stderr=STDOUT) as vm:
+            try:
+                banner = read_until(vm, expected, 75)
+                loading = b'Mini Linux | BIOS: loading x86-64 kernel' in banner
+                if loading != (cpu == 'qemu64'):
+                    raise RuntimeError(f'Wrong BIOS kernel selection for {cpu}')
+            finally:
+                vm.terminate()
+        print('OK: BIOS CD, 2048 MiB,', cpu, expected.decode())
+
+
 def media_command(tmp, package, uefi, usb, secure_boot):
     iso = package / 'MiniLinux.iso'
     if not iso.is_file() or (package / 'bzImage').exists():
@@ -1501,6 +1520,8 @@ def smoke(tmp, args):
         cmd += ['-append', 'vga=0x343']
     if args.package:
         cmd = media_command(tmp, args.package, args.uefi, args.usb, args.secure_boot)
+        if not args.uefi and not args.usb:
+            check_bios_cd(args.package / 'MiniLinux.iso')
         if args.virtio:
             cmd.append('--virtio')
     monitor = f'{tmp}/qmp'

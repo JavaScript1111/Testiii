@@ -10,6 +10,10 @@ to work offline or press Enter after DHCP. Click a desktop icon, use the
 arrows and Enter, or open Start with Super. F8 changes the keyboard layout,
 not the UI language. See Welcome.txt in Files. F10 powers off the VM.
 
+If switching from another CD, power off the VM first and attach the new
+ISO before starting it. A BIOS boot needs a CPU with x86-64 long mode;
+32-bit-only emulators can run GRUB but cannot run this kernel.
+
 In Files choose Filesystem / or press Ctrl+L and enter an absolute path
 such as /proc/version. Home and End reach both ends of a large directory.
 Ctrl+E edits a text preview. To write an app, open Apps, click + App
@@ -95,6 +99,15 @@ MiniLinux-WiFi-x86_64.zip в разделе Artifacts. Распакуйте ZIP 
 * Это Live-система в оперативной памяти, а не установщик. Диск не нужен,
   файлы и настройки не сохраняются после выключения. Набор драйверов
   минимальный; совместимость со всеми физическими ПК не гарантируется.
+
+Если после смены CD появились «no module name found» или «invalid
+arch-independent ELF magic», это ошибка GRUB до запуска Linux. Выключите
+ВМ, проверьте ISO по SHA256SUMS из того же ZIP и подключите новый образ
+до включения ВМ. Не восстанавливайте снимок с предыдущим диском. В режиме
+BIOS на экране и на COM1 (115200) должна появиться строка «Mini Linux |
+BIOS: loading x86-64 kernel». Если вместо неё видно «Mini Linux requires
+an x86-64 CPU (long mode)», выберите эмулятор с поддержкой x86-64.
+Увеличение ОЗУ не добавляет процессору этот режим.
 
 Запуск распакованного образа на Debian/Ubuntu:
 
@@ -224,7 +237,8 @@ python3 с соответствующим python3-clang. Вместо пути �
 run дают ВМ 96 МиБ ОЗУ по умолчанию. Для программ можно добавить -m 256M.
 На ISO одна копия ядра с initramfs: EFI/BOOT/BOOTX64.EFI внутри efi.img.
 В режиме BIOS ядро с этого раздела читает GRUB, в UEFI — сама прошивка.
-Скрипт run рядом с ISO использует виртуальный CD-ROM и BIOS.
+Модули GRUB встроены в загрузочный образ El Torito, их не нужно загружать
+по одному с CD. Скрипт run рядом с ISO использует виртуальный CD-ROM и BIOS.
 
 Первый запуск и рабочий стол
 ----------------------------
@@ -774,8 +788,10 @@ GitHub Actions выполняет ./build.sh --release для каждого pus
 — с файлами из ZIP. System/ и System.tsv сверяются с упакованным initramfs,
 Pictures/ — с графикой сборки. Проверяется повторная сборка из исходников с отдельно
 распакованной libnl-tiny. Один ISO загружается с CD-ROM и USB в трёх режимах:
-BIOS, UEFI, UEFI Secure Boot. Проверяется и отказ sbverify после изменения
-байта в ядре. Для push в master предусмотрена отдельная аттестация GitHub
+BIOS, UEFI, UEFI Secure Boot. Дополнительно с CD через BIOS при 2048 МиБ
+проверяются запуск ядра на qemu64 и сообщение об отсутствии 64-битного
+режима на qemu32. Проверяется и отказ sbverify после изменения байта в ядре.
+Для push в master предусмотрена отдельная аттестация GitHub
 для ZIP, ISO и исходников. Для PR она отключена. После слияния проверьте
 аттестацию сборки master актуальной версией GitHub CLI:
 

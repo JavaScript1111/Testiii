@@ -16,12 +16,19 @@ cmp build/MiniLinux.iso "$package/MiniLinux.iso"
 cmp mini/NOTICE.txt "$package/NOTICE.txt"
 cmp mini/RELEASE.txt "$package/RELEASE.txt"
 
-# Check the actual FAT partition, not a second file alongside the boot path.
-extract=(-extract /efi.img "$tmp/efi.img" -extract /System "$tmp/System"
-	-extract /System.tsv "$tmp/System.tsv" -extract /Pictures "$tmp/Pictures")
+# Check the actual BIOS loader and FAT partition, not a second kernel.
+extract=(-extract /boot/grub "$tmp/grub" -extract /efi.img "$tmp/efi.img"
+	-extract /System "$tmp/System" -extract /System.tsv "$tmp/System.tsv"
+	-extract /Pictures "$tmp/Pictures")
 docs=(README.txt NOTICE.txt RELEASE.txt LICENSES.txt BUILD.txt SOURCES.sha256 SECURE-BOOT.pem)
 for doc in "${docs[@]}"; do extract+=(-extract "/$doc" "$tmp/$doc"); done
 xorriso -osirrox on -indev "$package/MiniLinux.iso" "${extract[@]}"
+cmp mini/grub.cfg "$tmp/grub/grub.cfg"
+test -s "$tmp/grub/i386-pc/eltorito.img"
+if [[ -n $(find "$tmp/grub" -name '*.mod' -print -quit) ]]; then
+	echo 'Unexpected external GRUB modules on the ISO' >&2
+	exit 1
+fi
 python3 mini/export.py --check .cache/mini/linux/usr/initramfs_data.cpio "$tmp"
 diff -r "$tmp/Pictures/Apps" mini/icons
 for width in 800 1024; do
