@@ -19,6 +19,7 @@ struct character {
 
 static struct session shell = SESSION_INIT;
 static const wchar_t *notice;
+static wchar_t detail[96];
 static struct {
 	struct character lines[ROWS + HISTORY][COLS];
 	int row, col, start, history, offset;
@@ -199,7 +200,11 @@ void terminal_open(void)
 
 	memset(&vt, 0, sizeof(vt));
 	vt.ink = WHITE;
-	notice = session_start(&shell, &tty, desktop_root()) ? NULL : tr(UI_TERM_FAILED);
+	notice = NULL;
+	if (!session_start(&shell, &tty, desktop_root())) {
+		describe_failure(detail, ARRAY_SIZE(detail), errno, 0);
+		notice = tr(UI_TERM_FAILED);
+	}
 }
 
 void terminal_close(void)
@@ -247,8 +252,13 @@ bool terminal_read(void)
 	if (n < 0 && (errno == EAGAIN || errno == EINTR) && !session_ended(&shell))
 		return false;
 	if (n <= 0 || (desktop_root() && session_ended(&shell))) {
-		session_stop(&shell);
+		int status = session_stop(&shell);
+
 		notice = tr(UI_TERM_ENDED);
+		if (status) {
+			describe_failure(detail, ARRAY_SIZE(detail), 0, status);
+			notice = detail;
+		}
 	} else {
 		for (ssize_t i = 0; i < n; i++)
 			consume(buf[i]);
@@ -327,6 +337,10 @@ void terminal_draw(struct rect area, bool russian)
 			if (line[i].ch || caret)
 				cell(x + 17, y + 21 + 20 * j, i, line[i].ch, line[i].ink, caret);
 		}
+	}
+	if (notice == tr(UI_TERM_FAILED)) {
+		text(MONO, x + 18, y + 28, WHITE, L"" SHELL_PATH);
+		text(MONO, x + 18, y + 56, WHITE, L"%ls", detail);
 	}
 	if (vt.history) {
 		int top = (vt.history - vt.offset) * 320 / vt.history;

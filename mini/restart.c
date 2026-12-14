@@ -5,14 +5,19 @@
 #include "restart.h"
 #include "auth.h"
 #include "draw.h"
+#include <errno.h>
+#include <unistd.h>
 
 static const struct rect quick = { 130, 177, 540, 86 }, full = { 130, 275, 540, 86 };
 static const struct rect cancel = { 130, 460, 181, 54 }, confirm = { 383, 460, 287, 54 };
-static bool visible, cold, failed;
+static bool visible, cold;
+static const char *failed;
+static int error;
 
 void restart_open(void)
 {
-	cold = failed = false;
+	cold = false;
+	failed = NULL;
 	visible = true;
 }
 
@@ -33,15 +38,23 @@ enum desktop_action restart_key(int key)
 	case GLFW_KEY_LEFT:
 	case GLFW_KEY_RIGHT:
 		cold = key == GLFW_KEY_TAB ? !cold : key == GLFW_KEY_DOWN || key == GLFW_KEY_RIGHT;
-		failed = false;
+		failed = NULL;
 		break;
 	case GLFW_KEY_ENTER:
 		if (cold)
 			return DESK_REBOOT;
-		if (auth_save(desktop_root()))
+		/* BusyBox would halt after killing the services if exec fails,
+		 * or offer a privileged serial shell without its inittab.
+		 */
+		if (access("/bin/init", X_OK))
+			failed = "/bin/init";
+		else if (access("/etc/inittab", R_OK))
+			failed = "/etc/inittab";
+		else if (!auth_save(desktop_root()))
+			failed = "/run/start/login";
+		else
 			return DESK_RESTART;
-		/* Never substitute a destructive reboot for a failed live restart. */
-		failed = true;
+		error = errno;
 		break;
 	}
 	return DESK_NONE;
@@ -55,7 +68,7 @@ enum desktop_action restart_click(int x, int y)
 		return restart_key(GLFW_KEY_ENTER);
 	if (contains(quick, x, y) || contains(full, x, y)) {
 		cold = contains(full, x, y);
-		failed = false;
+		failed = NULL;
 	}
 	return DESK_NONE;
 }
@@ -92,10 +105,14 @@ void restart_draw(void)
 	box(RECT(130, 373, 540, 44), 11, PAPER);
 	icon(LOCK, 159, 395, color);
 	text(SMALL, 183, 395, color, tr(role));
-	if (failed)
-		text(DETAIL, 130, 438, RED, tr(UI_RESTART_FAILED));
-	else
+	if (failed) {
+		wchar_t reason[96];
+
+		describe_failure(reason, ARRAY_SIZE(reason), error, 0);
+		text(DETAIL, 130, 438, RED, L"%s: %ls", failed, reason);
+	} else {
 		text(DETAIL, 130, 438, GRAY, tr(UI_RESTART_KEYS));
+	}
 	box(cancel, 12, PAPER);
 	center(BODY, cancel, INK, tr(UI_CANCEL));
 	box(confirm, 12, cold ? RED : BLUE);

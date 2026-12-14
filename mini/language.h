@@ -15,5 +15,7 @@ enum message {
 
 void set_language(enum language choice);
 const wchar_t *tr(enum message key);
+/* Pass the original errno or the waitpid status of a failed child. */
+void describe_failure(wchar_t *out, size_t len, int error, int status);
 
 #endif

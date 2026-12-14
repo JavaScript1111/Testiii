@@ -6,6 +6,9 @@
 #include <sys/ioctl.h>
 #include <sys/types.h>
 
+#define SHELL_PATH "/etc/console"
+#define FILES_PATH "/bin/fileops"
+
 struct session {
 	pid_t pid;
 	int fd, request, pidfd;
@@ -14,8 +17,10 @@ struct session {
 
 #define SESSION_INIT { .fd = -1, .request = -1, .pidfd = -1 }
 
+/* On failure errno is from the actual setup/exec, not a subsequent send. */
 bool session_start(struct session *child, const struct winsize *tty, bool root);
-void session_stop(struct session *child);
+/* Return the child wait status, not a signal sent by the panel itself. */
+int session_stop(struct session *child);
 bool session_ended(const struct session *child);
 
 #endif

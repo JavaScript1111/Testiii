@@ -54,6 +54,7 @@ static int selected;
 static bool manual, edit_name, show, russian, desktop_started;
 static struct access_point chosen;
 static char password[64];
+static size_t excess;
 static const wchar_t *error;
 
 static bool hit(struct rect r)
@@ -76,6 +77,7 @@ static unsigned int command(enum net_action action)
 static void forget_password(void)
 {
 	explicit_bzero(password, sizeof(password));
+	excess = 0;
 	show = false;
 	dirty |= PASSWORD;
 }
@@ -122,7 +124,9 @@ static void update_network(void)
 	while (network_read(channel, &current)) {
 		bool ready = radio_ready();
 		bool looking = scanning || net.radio.scanning;
-		bool radio_changed = net.radio.state != current.radio.state;
+		bool radio_changed = net.radio.state != current.radio.state ||
+			net.radio.start_error != current.radio.start_error ||
+			net.radio.exit_status != current.radio.exit_status;
 
 		if (page == HOME) {
 			if (net.rx != current.rx || net.tx != current.tx)
@@ -130,6 +134,8 @@ static void update_network(void)
 			if (net.status != current.status || net.carrier != current.carrier ||
 			    net.leased != current.leased || net.ethernet != current.ethernet ||
 			    net.mode != current.mode || radio_changed ||
+			    net.dhcp_error != current.dhcp_error ||
+			    net.dhcp_status != current.dhcp_status ||
 			    memcmp(net.address, current.address, sizeof(net.address)))
 				dirty |= LINK;
 		}
@@ -198,9 +204,10 @@ static void submit(void)
 	if (!chosen.ssid[0]) {
 		focus_name(true);
 		error = tr(UI_ENTER_SSID);
-	} else if (chosen.secured && strlen(password) < 8) {
+	} else if (chosen.secured && (excess || strlen(password) < 8)) {
 		focus_name(false);
-		error = tr(UI_WPA_LENGTH);
+		forget_password();
+		error = tr(UI_WRONG_PASSWORD);
 	} else {
 		submitting = network_send(channel, JOIN_WIFI, &chosen, password, manual);
 		forget_password();
@@ -215,6 +222,10 @@ static void edit_key(int key)
 		char *input = edit_name ? chosen.ssid : password;
 		size_t len = strlen(input);
 
+		if (!edit_name && excess) {
+			excess--;
+			return;
+		}
 		/* Names are UTF-8. Remove a whole character, not the last byte. */
 		while (len && (input[--len] & 0xc0) == 0x80)
 			;
@@ -254,9 +265,14 @@ static void type_char(unsigned int code)
 
 	if ((!edit_name && !chosen.secured) || code < 32 || (!edit_name && code > 126))
 		return;
+	/* Don't silently submit the first 63 characters of a longer key. */
+	if (!edit_name && len == sizeof(password) - 1) {
+		excess++;
+		return;
+	}
 	n = wcrtomb(bytes, (wchar_t)code, &state);
-	if (n == (size_t)-1 || len + n >= (edit_name ? sizeof(chosen.ssid) : sizeof(password))) {
-		error = edit_name ? tr(UI_SSID_LIMIT) : tr(UI_PASSWORD_LIMIT);
+	if (n == (size_t)-1 || (edit_name && len + n >= sizeof(chosen.ssid))) {
+		error = tr(UI_SSID_LIMIT);
 		dirty |= MESSAGE;
 		return;
 	}
@@ -522,6 +538,14 @@ static void choice(struct rect r, enum icon image, const wchar_t *title, const w
 	text(SMALL, r.x + 18, r.y + 94, GRAY, L"%ls", detail);
 }
 
+static void service_error(int x, int y, uint32_t color, const char *path, int err, int status)
+{
+	wchar_t detail[96];
+
+	describe_failure(detail, ARRAY_SIZE(detail), err, status);
+	text(DETAIL, x, y, color, L"%s: %ls", path, detail);
+}
+
 static void draw_link(void)
 {
 	static const enum message notes[] = {
@@ -580,7 +604,10 @@ static void draw_link(void)
 		text(SMALL, 47, 234, EDGE, wired ? L"Ethernet   /   eth0" : tr(UI_STATUS));
 	}
 	text(TITLE, 45, 269, WHITE, L"%ls", headline);
-	text(BODY, 47, 303, MIST, L"%ls", note);
+	if (!offlining && net.status == DHCP_FAILED && (net.dhcp_error || net.dhcp_status))
+		service_error(47, 303, MIST, DHCP_CLIENT, net.dhcp_error, net.dhcp_status);
+	else
+		text(BODY, 47, 303, MIST, L"%ls", note);
 	button(check, NO_ICON, tr(UI_CHECK), L"F5", WHITE, net.leased && !busy ? BLUE : GRAY);
 	button(scan, NO_ICON, tr(UI_SCAN), L"F2", INK, WHITE);
 	if (net.carrier && !busy)
@@ -693,7 +720,9 @@ static void draw_search(bool looking)
 	box(message, 0, PAPER);
 	box(more, 0, PAPER);
 	button(more, REFRESH, tr(UI_REFRESH), L"F5", !looking && radio_ready() ? BLUE : GRAY, MIST);
-	if (looking)
+	if (net.radio.start_error || net.radio.exit_status)
+		hint = tr(UI_WIFI_FAILED);
+	else if (looking)
 		hint = tr(UI_SCANNING);
 	else if (net.radio.scan_failed)
 		hint = tr(UI_REFRESH_FAILED);
@@ -734,7 +763,10 @@ static void draw_networks(void)
 	previous = selected;
 	box(list, 0, PAPER);
 	box(list, 18, WHITE);
-	if (net.radio.state == NO_ADAPTER) {
+	if (net.radio.start_error || net.radio.exit_status) {
+		service_error(75, 292, RED, SUPPLICANT, net.radio.start_error,
+			      net.radio.exit_status);
+	} else if (net.radio.state == NO_ADAPTER) {
 		icon(RADIO, 400, 215, BLUE);
 		center(BOLD, RECT(24, 245, 752, 46), INK, tr(UI_NO_WIFI));
 		center(BODY, RECT(24, 300, 752, 36), GRAY,
@@ -846,7 +878,11 @@ static void draw_message(void)
 		color = RED;
 	}
 	box(feedback, 0, WHITE);
-	text(BODY, 106, 401, color, L"%ls", hint);
+	if (net.radio.start_error || net.radio.exit_status)
+		service_error(106, 401, RED, SUPPLICANT, net.radio.start_error,
+			      net.radio.exit_status);
+	else
+		text(BODY, 106, 401, color, L"%ls", hint);
 	box(join, 0, WHITE);
 	button(join, NO_ICON, submitting ? tr(UI_CONNECTING) : tr(UI_CONNECT), L"Enter",
 	       WHITE, available ? BLUE : 0x707070);
@@ -976,16 +1012,13 @@ int main(void)
 	forget_password();
 	close(channel);
 	glfwTerminate();
-	if (finish == DESK_RESTART) {
-		/* BusyBox init stops all processes and execs the restart entry. */
-		if (!kill(1, SIGQUIT))
-			return 0;
-		perror("restart");
-	} else {
-		const char *command = finish == DESK_REBOOT ? "reboot" : "poweroff";
-
-		execl("/bin/busybox", "busybox", command, (char *)NULL);
-		perror(command);
+	/* Ask the running BusyBox init, just as its reboot and poweroff
+	 * applets do. A full reboot can still recover a damaged /bin.
+	 */
+	if (kill(1, finish == DESK_RESTART ? SIGQUIT :
+		 finish == DESK_REBOOT ? SIGTERM : SIGUSR2)) {
+		perror("init");
+		return 1;
 	}
-	return 1;
+	return 0;
 }

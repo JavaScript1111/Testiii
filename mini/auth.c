@@ -22,6 +22,8 @@
 static const struct rect cancel = { 150, 424, 162, 51 }, accept = { 374, 424, 276, 51 };
 static enum { HIDDEN, CREATE, CONFIRM, UNLOCK, CHECKING } stage;
 static char typed[65], first[65], verifier[HASH_LENGTH + 1];
+static size_t excess;
+static bool over_limit;
 static enum message error;
 static pid_t worker;
 static int result = -1;
@@ -140,13 +142,15 @@ bool auth_retained(void)
 bool auth_save(bool root)
 {
 	struct login record = { .root = root };
-	int fd;
-	bool ok;
+	int fd, error;
+	ssize_t n;
 
-	if (invalid)
+	if (invalid || (root && !verifier[0])) {
+		errno = EINVAL;
 		return false;
+	}
 	if (!verifier[0])
-		return !root;
+		return true;
 	memcpy(record.hash, verifier, sizeof(verifier));
 	if (retained) {
 		*retained = record;
@@ -155,12 +159,15 @@ bool auth_save(bool root)
 	fd = open(HANDOFF, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
 	if (fd < 0)
 		return false;
-	ok = write(fd, &record, sizeof(record)) == sizeof(record);
-	if (close(fd) || !ok) {
-		unlink(HANDOFF);
-		return false;
-	}
-	return true;
+	n = write(fd, &record, sizeof(record));
+	error = n == sizeof(record) ? 0 : n < 0 ? errno : EIO;
+	if (close(fd) && !error)
+		error = errno;
+	if (!error)
+		return true;
+	unlink(HANDOFF);
+	errno = error;
+	return false;
 }
 
 bool auth_visible(void)
@@ -181,6 +188,7 @@ static void clear_input(void)
 {
 	explicit_bzero(typed, sizeof(typed));
 	explicit_bzero(first, sizeof(first));
+	excess = 0;
 	error = UI_NONE;
 }
 
@@ -293,7 +301,7 @@ bool auth_update(bool *granted)
 	stage = verifier[0] ? UNLOCK : CREATE;
 	if (n != HASH_LENGTH) {
 		error = UI_AUTH_FAILED;
-	} else if (verifier[0] && !equal(hash, verifier, HASH_LENGTH)) {
+	} else if (verifier[0] && (!equal(hash, verifier, HASH_LENGTH) || over_limit)) {
 		retry_at = glfwGetTime() + 2;
 		error = UI_WRONG_PASSWORD;
 	} else {
@@ -314,23 +322,28 @@ static void submit(void)
 		error = UI_TRY_LATER;
 		return;
 	}
-	if (strlen(typed) < 8 || !typed[strspn(typed, " ")]) {
-		error = UI_TOO_SHORT;
-		return;
-	}
+	/* Password policy is for enrolment only. Every unlock attempt goes
+	 * through bcrypt and the same failure path, even an empty one.
+	 */
 	if (stage == CREATE) {
+		if (excess || strlen(typed) < 8 || !typed[strspn(typed, " ")]) {
+			error = UI_PASSWORD_RULES;
+			return;
+		}
 		memcpy(first, typed, sizeof(first));
 		explicit_bzero(typed, sizeof(typed));
 		stage = CONFIRM;
 		error = UI_NONE;
 		return;
 	}
-	if (stage == CONFIRM && !equal(typed, first, sizeof(first))) {
+	if (stage == CONFIRM && (excess || !equal(typed, first, sizeof(first)))) {
 		clear_input();
 		stage = CREATE;
 		error = UI_MISMATCH;
 		return;
 	}
+	/* Never grant access on a truncated but otherwise correct prefix. */
+	over_limit = excess != 0;
 	stage = start_worker() ? CHECKING : HIDDEN;
 	clear_input();
 	if (stage == HIDDEN) {
@@ -345,12 +358,14 @@ void auth_char(wchar_t ch)
 
 	if (invalid || !auth_visible() || stage == CHECKING || ch < 32 || ch > 126)
 		return;
-	if (n == sizeof(typed) - 1) {
-		error = UI_TOO_MANY;
-		return;
-	}
-	typed[n] = ch;
 	error = UI_NONE;
+	if (n == sizeof(typed) - 1) {
+		excess++;
+		if (stage == CREATE)
+			error = UI_PASSWORD_RULES;
+	} else {
+		typed[n] = ch;
+	}
 }
 
 void auth_key(int key)
@@ -361,9 +376,12 @@ void auth_key(int key)
 		auth_cancel();
 	} else if (stage != CHECKING) {
 		if (key == GLFW_KEY_BACKSPACE && typed[0]) {
-			typed[strlen(typed) - 1] = 0;
+			if (excess)
+				excess--;
+			else
+				typed[strlen(typed) - 1] = 0;
 			error = UI_NONE;
-		} else if (key == GLFW_KEY_ENTER && error != UI_TOO_MANY) {
+		} else if (key == GLFW_KEY_ENTER) {
 			submit();
 		}
 	}
@@ -382,6 +400,7 @@ void auth_draw(bool full)
 	struct rect form = RECT(144, 270, 512, 212);
 	bool busy = stage == CHECKING;
 	const wchar_t *prompt = tr(UI_UNLOCK);
+	enum message hint = verifier[0] ? UI_UNLOCK_HINT : UI_KEY_HINT;
 	int x = 169;
 
 	if (stage == CREATE)
@@ -406,7 +425,7 @@ void auth_draw(bool full)
 		box(RECT(x, 340, 5, 5), 2, INK);
 	if (!busy)
 		box(RECT(x, 330, 2, 25), 0, BLUE);
-	text(DETAIL, 151, 392, error ? RED : GRAY, tr(error ? error : UI_KEY_HINT));
+	text(DETAIL, 151, 392, error ? RED : GRAY, tr(error ? error : hint));
 	box(cancel, 11, PAPER);
 	center(SMALL, cancel, INK, tr(UI_CANCEL));
 	box(accept, 11, busy ? GRAY : BLUE);

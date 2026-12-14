@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "draw.h"
+#include "rootfs.h"
+#include <sys/stat.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -16,6 +18,8 @@ struct sprite {
 };
 
 struct artwork_set {
+	const char *path, *png;
+	size_t bytes;
 	struct sprite icons[2][2], original;
 };
 
@@ -147,13 +151,71 @@ void icon(enum icon id, int cx, int cy, uint32_t color)
 	paint(g, px(cx) - g->width / 2, px(cy) - g->height / 2, color);
 }
 
+/* A cache of the bundled PNGs, not a decoder for arbitrary images. Files
+ * passes bytes read by its worker; desktop resources have fixed paths.
+ * A missing or changed file must not display the old image by name.
+ */
+static int loaded[ARRAY_SIZE(sprites)];
+
+int match_png(const char *data, size_t bytes)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(sprites); i++)
+		if (sprites[i].bytes == bytes && !memcmp(data, sprites[i].png, bytes))
+			return i;
+	return -1;
+}
+
+int icon_file(const char *name)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(sprites); i++)
+		if (!strcmp(name, strrchr(sprites[i].path, '/') + 1))
+			return i;
+	return -1;
+}
+
+bool reload_artwork(void)
+{
+	char data[MAX_PNG];
+	bool changed = false;
+
+	for (size_t i = 0; i < ARRAY_SIZE(sprites); i++) {
+		int fd = live_open(AT_FDCWD, sprites[i].path, 0);
+		struct stat st;
+		int id = -1;
+
+		if (fd >= 0) {
+			if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > 0 &&
+			    st.st_size <= MAX_PNG && read(fd, data, st.st_size) == st.st_size)
+				id = match_png(data, st.st_size);
+			close(fd);
+		}
+		changed |= loaded[i] != id;
+		loaded[i] = id;
+	}
+	return changed;
+}
+
 /* Both sizes are native RGBA, even at the fractional 1024/800 scale. */
 void artwork(enum artwork id, int cx, int cy, enum art_size size)
 {
-	const struct sprite *image = size == ORIGINAL_ICON ? &sprites[id].original :
-		&sprites[id].icons[fb_width == MAX_WIDTH][size];
-	const unsigned char *src = (const unsigned char *)image->rgba;
-	int x = px(cx) - image->side / 2, y = px(cy) - image->side / 2;
+	const struct sprite *image;
+	const unsigned char *src;
+	int x, y;
+
+	if (size == ORIGINAL_ICON) {
+		image = &sprites[id].original;
+	} else if (loaded[id] >= 0) {
+		image = &sprites[loaded[id]].icons[fb_width == MAX_WIDTH][size];
+	} else {
+		struct rect r = RECT(cx - 13, cy - 13, 26, 26);
+
+		border(r, 5, 1, EDGE, PAPER);
+		center(SMALL, r, GRAY, L"?");
+		return;
+	}
+	src = (const unsigned char *)image->rgba;
+	x = px(cx) - image->side / 2;
+	y = px(cy) - image->side / 2;
 
 	for (int i = 0; i < image->side; i++) {
 		for (int j = 0; j < image->side; j++, src += 4) {

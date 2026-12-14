@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Single-radio WPA2-Personal client. Only wpa_supplicant handles authentication. */
+#define _GNU_SOURCE
 #include "wifi.h"
 #include <utils/includes.h>
 #include <utils/common.h>
 #include <common/wpa_ctrl.h>
 #include <fcntl.h>
+#include <spawn.h>
 #include <sys/wait.h>
 
 #define CTRL_DIR "/run/wpa"
@@ -188,10 +190,13 @@ int wifi_fd(void)
 void wifi_poll(double now)
 {
 	bool complete;
+	int status;
 
-	if (supplicant > 0 && waitpid(supplicant, NULL, WNOHANG) == supplicant) {
+	if (supplicant > 0 && waitpid(supplicant, &status, WNOHANG) == supplicant) {
 		supplicant = 0;
 		drop_radio();
+		wifi.state = STARTING;
+		wifi.exit_status = status;
 		retry_at = now + 2;
 	}
 	if (access("/sys/class/net/wlan0", F_OK)) {
@@ -201,12 +206,15 @@ void wifi_poll(double now)
 	}
 	/* USB may appear after boot, including in a VM with a working eth0. */
 	if (supplicant <= 0 && now >= retry_at) {
-		supplicant = fork();
-		if (!supplicant) {
-			execl("/bin/wpa_supplicant", "wpa_supplicant", "-i", "wlan0",
-			      "-D", "nl80211", "-C", CTRL_DIR, (char *)NULL);
-			_exit(1);
-		}
+		static char *const args[] = {
+			"wpa_supplicant", "-i", "wlan0", "-D", "nl80211", "-C", CTRL_DIR, NULL
+		};
+
+		wifi.state = STARTING;
+		wifi.exit_status = 0;
+		wifi.start_error = posix_spawn(&supplicant, SUPPLICANT, NULL, NULL, args, environ);
+		if (wifi.start_error)
+			supplicant = 0;
 		retry_at = now + 2;
 	}
 	if (supplicant <= 0)

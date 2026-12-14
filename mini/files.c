@@ -12,7 +12,6 @@
 
 #define HOME "/home/guest"
 #define ADMIN "/root"
-#define ICONS "/usr/share/icons/mini"
 #define ROWS 6
 #define LINES 14
 #define HIGHLIGHT 0xe3efff
@@ -25,15 +24,9 @@ static const struct {
 	{ UI_HOME, { HOME, ADMIN }, ART_FILES },
 	{ UI_DOCUMENTS, { HOME "/Documents", ADMIN "/Documents" }, ART_DOCUMENT },
 	{ UI_DOWNLOADS, { HOME "/Downloads", ADMIN "/Downloads" }, ART_FILES },
-	{ UI_ICONS, { ICONS }, ART_APPEARANCE },
+	{ UI_ICONS, { ICON_DIR }, ART_APPEARANCE },
 	{ UI_SYSTEM, { "/etc" }, ART_DOCUMENT },
 	{ UI_ROOT_DIR, { "/" }, ART_COMPUTER },
-};
-static const char *const pictures[] = {
-	[ART_COMPUTER] = "computer.png", [ART_NETWORK] = "network.png",
-	[ART_APPEARANCE] = "appearance.png", [ART_FILES] = "files.png",
-	[ART_TERMINAL] = "terminal.png", [ART_SNAKE] = "snake.png",
-	[ART_DOCUMENT] = "document.png"
 };
 static const struct {
 	struct rect r;
@@ -70,6 +63,8 @@ static enum file_action view;
 static int first, selected;
 static bool pending, replace;
 static const wchar_t *error;
+static wchar_t detail[96];
+static unsigned int removed;
 static wchar_t lines[256][60];
 static int count, offset, picture;
 static bool clipped;
@@ -84,34 +79,21 @@ static const char *place_path(size_t i)
 static const wchar_t *message(int err)
 {
 	switch (err) {
-	case EPERM:
-	case EACCES: return tr(UI_DENIED);
-	case EEXIST: return tr(UI_EXISTS);
-	case ENOTEMPTY: return tr(UI_NOT_EMPTY);
-	case ENOENT: return tr(UI_NOT_FOUND);
-	case ENAMETOOLONG: return tr(UI_TOO_LONG);
 	case EFBIG: return tr(UI_TOO_BIG);
-	case ENOSPC: return tr(UI_NO_SPACE);
 	case ENOEXEC: return tr(UI_NOT_TEXT);
+	case ENOTSUP: return tr(UI_BAD_PNG);
 	case EXDEV:
 	case ELOOP: return tr(UI_NO_LINKS);
 	case EINVAL: return tr(UI_INVALID_NAME);
-	default: return tr(UI_FAILED);
+	default:
+		describe_failure(detail, ARRAY_SIZE(detail), err, 0);
+		return detail;
 	}
 }
 
 static struct entry *current(void)
 {
 	return folder.count ? &folder.entries[selected] : NULL;
-}
-
-static int thumbnail(const struct entry *item)
-{
-	if (!strcmp(path, ICONS))
-		for (size_t i = 0; i < ARRAY_SIZE(pictures); i++)
-			if (!strcmp(item->name, pictures[i]))
-				return i;
-	return -1;
 }
 
 static void select_item(int index)
@@ -130,18 +112,31 @@ static void select_item(int index)
 	error = NULL;
 }
 
+static void worker_failed(int err)
+{
+	int status = session_stop(&helper);
+
+	pending = false;
+	view = LIST;
+	first = selected = 0;
+	folder = (struct file_reply){ 0 };
+	describe_failure(detail, ARRAY_SIZE(detail), err, status);
+	error = NULL;
+}
+
 static void send_request(void)
 {
+	ssize_t n;
+
 	error = NULL;
 	if (helper.fd < 0 && !session_start(&helper, NULL, desktop_root())) {
-		error = tr(UI_FILES_FAILED);
+		worker_failed(errno);
 		return;
 	}
-	pending = send(helper.fd, &request, sizeof(request), MSG_NOSIGNAL) == sizeof(request);
-	if (!pending) {
-		session_stop(&helper);
-		error = tr(UI_NO_REPLY);
-	}
+	n = send(helper.fd, &request, sizeof(request), MSG_NOSIGNAL);
+	pending = n == sizeof(request);
+	if (!pending)
+		worker_failed(n < 0 ? errno : 0);
 }
 
 static void navigate(const char *to, const char *highlight)
@@ -247,24 +242,33 @@ bool files_read(void)
 	n = recv(helper.fd, &reply, sizeof(reply), 0);
 	if (n < 0 && (errno == EINTR || errno == EAGAIN))
 		return false;
-	/* Reap a dead idle worker; start a new one on the next action. */
-	if (!pending) {
-		session_stop(&helper);
-		return false;
+	if (!pending || n != sizeof(reply) || reply.count < 0 || reply.count > MAX_ENTRIES ||
+	    reply.png_bytes > MAX_PNG) {
+		worker_failed(n < 0 ? errno : 0);
+		return true;
 	}
 	pending = false;
-	if (n != sizeof(reply) || reply.count < 0 || reply.count > MAX_ENTRIES) {
-		session_stop(&helper);
-		error = tr(UI_NO_REPLY);
-	} else if (reply.error) {
+	if (reply.error) {
+		if (request.action == LIST && !strcmp(request.path, path)) {
+			first = selected = 0;
+			folder = (struct file_reply){ 0 };
+		}
+		removed += reply.removed;
 		error = message(reply.error);
 	} else if (request.action == PREVIEW) {
-		reply.content[sizeof(reply.content) - 1] = 0;
-		if (decode(&reply)) {
+		picture = -1;
+		if (reply.png_bytes) {
+			picture = match_png(reply.png, reply.png_bytes);
+			if (picture < 0)
+				error = tr(UI_BAD_PNG);
+		} else {
+			reply.content[sizeof(reply.content) - 1] = 0;
+			if (!decode(&reply))
+				error = tr(UI_NOT_TEXT);
+		}
+		if (!error) {
 			view = PREVIEW;
 			offset = 0;
-		} else {
-			error = message(ENOEXEC);
 		}
 	} else {
 		if (strcmp(path, request.path)) {
@@ -295,11 +299,6 @@ static void open_item(const struct entry *item)
 		snprintf(to, sizeof(to), "%s%s%s", path, strcmp(path, "/") ? "/" : "", item->name);
 		navigate(to, NULL);
 	} else if (item->type == REGULAR) {
-		picture = thumbnail(item);
-		if (picture >= 0) {
-			view = PREVIEW;
-			return;
-		}
 		request.action = PREVIEW;
 		memcpy(request.source, item->name, sizeof(request.source));
 		memcpy(request.path, path, sizeof(path));
@@ -312,6 +311,7 @@ static void open_item(const struct entry *item)
 static void dialog(enum file_action action)
 {
 	view = action;
+	removed = 0;
 	error = NULL;
 	request = (struct file_request){ .action = action };
 	memcpy(request.path, path, sizeof(path));
@@ -319,6 +319,7 @@ static void dialog(enum file_action action)
 		memcpy(request.from, clipboard.path, sizeof(request.from));
 		memcpy(request.source, clipboard.name, sizeof(request.source));
 	} else if (current()) {
+		request.inode = current()->inode;
 		memcpy(request.source, current()->name, sizeof(request.source));
 	}
 	replace = action == RENAME || action == COPY || action == MOVE;
@@ -390,6 +391,8 @@ bool files_key(int key)
 
 	if (pending)
 		return true;
+	if (helper.fd < 0 && key != GLFW_KEY_F5 && key != GLFW_KEY_ESCAPE)
+		return true;
 	if (key == GLFW_KEY_ESCAPE || (view == PREVIEW && key == GLFW_KEY_BACKSPACE)) {
 		if (view == LIST)
 			return false;
@@ -455,6 +458,8 @@ void files_click(int x, int y)
 {
 	if (pending)
 		return;
+	if (helper.fd < 0 && !contains(reload, x, y))
+		return;
 	if (contains(up, x, y)) {
 		files_key(view == LIST ? GLFW_KEY_BACKSPACE : GLFW_KEY_ESCAPE);
 	} else if (view == LIST) {
@@ -509,7 +514,8 @@ static void draw_item(struct rect area, int i)
 {
 	struct rect r = at(area, row(i));
 	const struct entry *item = &folder.entries[first + i];
-	int cy = r.y + 19, thumb = thumbnail(item);
+	int cy = r.y + 19;
+	int thumb = item->type == REGULAR && !strcmp(path, ICON_DIR) ? icon_file(item->name) : -1;
 	enum artwork art = item->type == FOLDER ? ART_FILES : ART_DOCUMENT;
 
 	if (first + i == selected)
@@ -541,7 +547,7 @@ static void draw_list(struct rect area)
 
 	for (size_t i = 0; i < ARRAY_SIZE(tools); i++) {
 		bool paste = tools[i].key == GLFW_KEY_V;
-		bool enabled = paste ? clipboard.action != LIST : folder.count > 0;
+		bool enabled = helper.fd >= 0 && (paste ? clipboard.action != LIST : folder.count);
 		struct rect r = at(area, tools[i].r);
 
 		box(r, 9, paste && enabled ? HIGHLIGHT : PAPER);
@@ -563,14 +569,21 @@ static void draw_list(struct rect area)
 	text(DETAIL, x + 514, y + 72, GRAY, tr(UI_SIZE));
 	for (int i = 0; i < ROWS && first + i < folder.count; i++)
 		draw_item(area, i);
-	if (!folder.count)
+	if (helper.fd < 0) {
+		center(BOLD, at(area, RECT(182, 135, 450, 36)), RED, tr(UI_FILES_FAILED));
+		center(SMALL, at(area, RECT(182, 175, 450, 32)), INK, L"" FILES_PATH);
+		center(DETAIL, at(area, RECT(182, 210, 450, 32)), INK, detail);
+	} else if (!folder.count && !error && !pending) {
 		center(BODY, at(area, RECT(182, 140, 450, 100)), GRAY, tr(UI_EMPTY));
+	}
 	if (folder.count > ROWS) {
 		int top = 87 + first * 234 / folder.count;
 
 		box(RECT(x + 643, y + top, 4, ROWS * 234 / folder.count), 2, BLUE);
 	}
-	if (error)
+	if (helper.fd < 0)
+		text(DETAIL, x + 16, y + 339, GRAY, tr(UI_FILES_RETRY));
+	else if (error)
 		text(DETAIL, x + 16, y + 339, RED, L"%ls", error);
 	else if (clipboard.action != LIST) {
 		text(DETAIL, x + 16, y + 339, BLUE, L"%ls · Ctrl+V",
@@ -582,7 +595,7 @@ static void draw_list(struct rect area)
 		text(DETAIL, x + 16, y + 339, GRAY, tr(UI_ITEM_COUNT), folder.count);
 	for (size_t i = 0; i < ARRAY_SIZE(actions); i++) {
 		struct rect r = at(area, actions[i].r);
-		bool active = i < 2 || folder.count;
+		bool active = helper.fd >= 0 && (i < 2 || folder.count);
 		bool primary = actions[i].key == GLFW_KEY_ENTER && active;
 		uint32_t fg = actions[i].key == GLFW_KEY_DELETE ? RED : INK;
 
@@ -630,18 +643,23 @@ static void draw_dialog(struct rect area, bool russian)
 		border(at(area, RECT(82, 151, 492, 53)), 9, 2, BLUE, WHITE);
 		value(BODY, x + 95, y + 177, 460, replace ? BLUE : INK, request.name, true);
 	} else {
-		value(BOLD, x + 82, y + 177, 492, INK, request.source, false);
+		value(BOLD, x + 82, y + (removed ? 160 : 177), 492, INK, request.source, false);
+		if (removed)
+			text(DETAIL, x + 82, y + 197, RED, tr(UI_REMOVED), removed);
 	}
 	if (error)
 		text(DETAIL, x + 82, y + 229, RED, L"%ls", error);
 	else if (!editing())
-		text(DETAIL, x + 82, y + 229, RED, tr(UI_NO_UNDO));
+		text(DETAIL, x + 82, y + 229, RED,
+		     tr(view == REMOVE_DIR ? UI_DELETE_TREE : UI_NO_UNDO));
 	else if (replace)
 		text(DETAIL, x + 82, y + 229, GRAY, tr(UI_REPLACE_HINT));
 	box(at(area, cancel), 9, WHITE);
 	center(SMALL, at(area, cancel), INK, tr(UI_CANCEL));
 	box(button, 9, editing() ? BLUE : RED);
-	center(SMALL, button, WHITE, editing() ? label : tr(UI_DELETE));
+	if (!editing())
+		label = tr(pending ? UI_DELETING : UI_DELETE);
+	center(SMALL, button, WHITE, label);
 }
 
 void files_draw(struct rect area, bool russian)

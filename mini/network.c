@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Keep supplicant requests, DHCP teardown and file I/O off the input loop. */
+#define _GNU_SOURCE
 #include "network.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
 #include <poll.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -91,21 +93,24 @@ static void stop_link(void)
 	net.leased = false;
 	net.carrier = false;
 	net.status = IDLE;
+	net.dhcp_error = net.dhcp_status = 0;
 	memset(net.address, 0, sizeof(net.address));
 }
 
 static void start_dhcp(void)
 {
-	dhcp = fork();
-	if (!dhcp) {
-		const char *name = net.mode == NET_WIFI ? "wlan0" : "eth0";
+	char *const args[] = {
+		"udhcpc", "-f", "-R", "-i", net.mode == NET_WIFI ? "wlan0" : "eth0",
+		"-T", "1", "-A", "5", "-p", "/run/udhcpc.pid", NULL
+	};
 
-		execl("/bin/udhcpc", "udhcpc", "-f", "-R", "-i", name,
-		      "-T", "1", "-A", "5", "-p", "/run/udhcpc.pid", (char *)NULL);
-		_exit(1);
-	}
+	/* musl reports the exec error separately from a later DHCP timeout. */
+	net.dhcp_status = 0;
+	net.dhcp_error = posix_spawn(&dhcp, DHCP_CLIENT, NULL, NULL, args, environ);
+	if (net.dhcp_error)
+		dhcp = 0;
 	deadline = seconds() + 15;
-	net.status = dhcp < 0 ? DHCP_FAILED : IDLE;
+	net.status = net.dhcp_error ? DHCP_FAILED : IDLE;
 }
 
 static void renew_ip(void)
@@ -158,7 +163,8 @@ static void update_link(void)
 	if (up && !net.carrier)
 		start_dhcp();
 	net.carrier = up;
-	if (dhcp > 0 && waitpid(dhcp, NULL, WNOHANG) == dhcp) {
+	if (dhcp > 0 && waitpid(dhcp, &result, WNOHANG) == dhcp) {
+		net.dhcp_status = result;
 		dhcp = 0;
 		net.status = DHCP_FAILED;
 	}

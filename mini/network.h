@@ -4,6 +4,8 @@
 
 #include "wifi.h"
 
+#define DHCP_CLIENT "/bin/udhcpc"
+
 enum net_action { USE_ADAPTER, SCAN_WIFI, JOIN_WIFI, GO_OFFLINE, PROBE_INTERNET, RENEW_IP };
 enum net_mode { NET_WIRED, NET_WIFI, NET_OFFLINE };
 enum net_status { IDLE, CHECKING, REACHABLE, DNS_FAILED, TCP_FAILED, RENEWING, RENEWED, DHCP_FAILED };
@@ -15,6 +17,7 @@ struct network {
 	enum net_status status;
 	enum net_mode mode;
 	bool ethernet, carrier, leased;
+	int dhcp_error, dhcp_status;
 	char address[3][16];
 	unsigned long long rx, tx;
 };

@@ -588,7 +588,7 @@ void desktop_draw(const struct network *net, const struct utsname *system, bool 
 	static int last_focus;
 	static enum net_mode mode;
 	static bool leased;
-	static time_t minute;
+	static time_t minute, icons_at;
 	time_t now = time(NULL);
 	bool moved = window.x != old.x || window.y != old.y;
 
@@ -607,6 +607,13 @@ void desktop_draw(const struct network *net, const struct utsname *system, bool 
 			auth_draw(full);
 		redraw = content = false;
 		return;
+	}
+	/* Re-read the seven small RAM files at most once per second,
+	 * not on every key or mouse event. Changes also reach the taskbar.
+	 */
+	if (icons_at != now) {
+		icons_at = now;
+		full |= reload_artwork();
 	}
 	if (full || moved) {
 		draw_shortcuts();

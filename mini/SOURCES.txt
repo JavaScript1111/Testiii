@@ -16,7 +16,10 @@ MiniLinux-Sources.tar.gz выполните sha256sum -c /путь/из/ZIP/SOUR
   Из каталога linux/ команда python3 mini/icons.py заново рисует значки
   в mini/icons/ (необязательно, заменяет PNG). При обычной сборке
   mini/assets.py читает эти PNG и растеризует DejaVu Sans, Sans Bold
-  и Sans Mono. Для замены значка сохраните его имя и формат RGBA 192×192.
+  и Sans Mono. Для замены значка сохраните его имя и формат RGBA 192×192
+  (до 48 КиБ на PNG). При пересборке обновится кэш масштабированных версий.
+  В mini/fileops.c выполняются операции с файлами, в mini/rootfs.h — правила
+  открытия путей, в mini/files.c — интерфейс и подтверждение удаления.
   Тексты интерфейса собраны в mini/messages.def. Памятки на английском
   и русском — mini/Welcome.txt и mini/Welcome.ru.txt. В mini/auth.c и
   mini/session.c — локальная проверка пароля и запуск сеансов. Перезагрузка:

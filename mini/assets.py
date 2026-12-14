@@ -225,11 +225,17 @@ print('};')
 # Decode transparent PNGs only at build time. Pillow resamples RGBA in
 # premultiplied form, so transparent edges do not get a dark fringe.
 print('static const struct artwork_set sprites[] = {')
+largest = 0
 for name in ('computer', 'network', 'appearance', 'files', 'terminal', 'snake', 'document'):
-    with Image.open(Path(__file__).parent / 'icons' / (name + '.png')) as source:
+    path = Path(__file__).parent / 'icons' / (name + '.png')
+    with Image.open(path) as source:
         if source.mode != 'RGBA' or source.size != (192, 192):
             raise ValueError(f'Expected a 192x192 RGBA icon: {name}')
-        print(f'[ART_{name.upper()}] = {{ .icons = {{')
+        # Key pre-rasterized sizes by the actual PNG, not a filename.
+        png = path.read_bytes()
+        largest = max(largest, len(png))
+        print(f'[ART_{name.upper()}] = {{ .path = ICON_DIR "/{path.name}",')
+        print(f'.bytes = {len(png)}, .png = "{literal(png)}", .icons = {{')
         for width in WIDTHS:
             print('{')
             for logical in (34, 72):
@@ -241,3 +247,4 @@ for name in ('computer', 'network', 'appearance', 'files', 'terminal', 'snake', 
         # One full-resolution preview, shared by both native modes in Files.
         print('}, .original = {%d,"%s"}},' % (source.width, literal(source.tobytes())))
 print('};')
+print(f'_Static_assert(MAX_PNG >= {largest}, "Icon exceeds preview limit");')

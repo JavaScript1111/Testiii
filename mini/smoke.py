@@ -214,6 +214,13 @@ def wait_for_screen(stream, ppm, state, matches):
     raise TimeoutError(f'Panel did not show {state}')
 
 
+def pixels(ppm, rect):
+    # Compare the messages themselves, not just a shared red border.
+    # Use the exact frame that passed wait_for_screen, before any more input.
+    with Image.open(ppm) as im:
+        return im.resize((800, 600), Image.Resampling.NEAREST).crop(rect).tobytes()
+
+
 def home(stream, ppm):
     return wait_for_screen(stream, ppm, 'connection choices',
                            lambda im: im.getpixel((40, 258)) == INK and
@@ -371,8 +378,13 @@ def check_apps(vm, stream, ppm, lang):
         click(stream, 194, y)
         screen('folder selection', lambda im: im.getpixel((301, y)) == HIGHLIGHT)
 
-    def rejected():
-        screen('operation rejected', lambda im: RED in im.crop((222, 286, 700, 315)).getdata())
+    feedback = (222, 286, 700, 315)
+
+    def rejected(warning=None):
+        # On a deletion, the initial warning is already red. Wait until
+        # the worker has replaced it with an actual error before cancelling.
+        screen('operation rejected', lambda im: RED in im.crop(feedback).getdata() and
+               im.crop(feedback).tobytes() != warning)
 
     taskbar(stream, 'files')
     row()
@@ -419,28 +431,75 @@ def check_apps(vm, stream, ppm, lang):
     key(stream, 'insert')
     type_keys(stream, 'a\n')
     row()
-    require(vm, b'[ -f Downloads/d/a ]')
+    require(vm, b'[ -f Downloads/d/a ] && mkdir Downloads/d/sub && '
+            b'touch Documents/keep Downloads/d/.hidden && '
+            b'ln -s /home/guest/Documents Downloads/d/sub/link && '
+            b'ln -s .. Downloads/d/sub/loop && (cd Downloads/d/sub && touch $(seq 1 210))')
     key(stream, 'backspace')
     screen('return to parent', lambda im: im.getpixel((301, 242)) == HIGHLIGHT)
     key(stream, 'delete')
+    screen('folder warning', lambda im: im.getpixel((498, 343)) == RED and
+           RED in im.crop(feedback).getdata())
+    warning = pixels(ppm, feedback)
+    click(stream, 350, 356)  # Cancel must leave the entire tree alone.
+    row()
+    require(vm, b'[ -f Downloads/d/a ] && [ -f Downloads/d/.hidden ] && '
+            b'[ -f Downloads/d/sub/210 ] && [ -f Downloads/d/sub/link/keep ]')
+    key(stream, 'delete')
+    screen('folder confirmation', lambda im: im.getpixel((498, 343)) == RED)
+    # Replace the selected directory while the modal is up, then confirm.
+    require(vm, b'mv Downloads/d Downloads/old && mkdir Downloads/d && touch Downloads/d/new')
     key(stream, 'ret')
-    rejected()  # Removing a non-empty directory is not recursive.
+    rejected(warning)
     key(stream, 'esc')
+    row()
+    require(vm, b'[ -f Downloads/d/new ] && [ -f Downloads/old/sub/210 ]')
+    require(vm, b'mv Downloads/d Documents/moved && mv Downloads/old Downloads/d')
+    key(stream, 'f5')
+    row()
+    key(stream, 'delete')
+    screen('recursive delete', lambda im: im.getpixel((498, 343)) == RED)
+    click(stream, 572, 356)
+    screen('tree removed', lambda im: im.getpixel((301, 242)) == HIGHLIGHT and
+           im.getpixel((580, 177)) == WHITE)
+    require(vm, b'[ ! -e Downloads/d ] && [ -f Documents/keep ] && [ -f Documents/moved/new ]')
     place(328)  # The file worker must not be able to create files in /etc.
     key(stream, 'insert')
     type_keys(stream, 'x\n')
     rejected()
-    require(vm, b'[ -f Downloads/d/a ] && [ ! -e /etc/x ] && ln -s /etc/passwd z')
+    require(vm, b'[ ! -e /etc/x ] && ln -s /etc/passwd z')
     key(stream, 'esc')
     place(156)
     key(stream, 'end')
     key(stream, 'ret')
     screen('link not followed', lambda im: RED in im.crop((156, 396, 542, 420)).getdata())
+    # The guest cannot remove home just because its contents are writable.
+    key(stream, 'backspace')
+    screen('home parent', lambda im: im.getpixel((301, 156)) == PAPER)
+    key(stream, 'delete')
+    key(stream, 'ret')
+    rejected(warning)
+    key(stream, 'esc')
+    row()
+    require(vm, b'[ -f Documents/keep ] && [ -f Welcome.txt ]')
     place(285)
     key(stream, 'end')  # Scroll to the seventh system PNG (terminal.png).
     key(stream, 'ret')
     screen('PNG preview', lambda im: im.getpixel((468, 260))[0] < 60 and
            im.getpixel((469, 305))[2] < 90)
+    key(stream, 'esc')
+    # A renamed PNG works, replacing its contents must invalidate the preview.
+    require(vm, b'cp /usr/share/icons/mini/terminal.png Downloads/image')
+    place(242)
+    row()
+    key(stream, 'ret')
+    screen('renamed PNG', lambda im: im.getpixel((468, 260))[0] < 60 and
+           im.getpixel((469, 305))[2] < 90)
+    key(stream, 'esc')
+    require(vm, b'echo text > Downloads/image')
+    key(stream, 'ret')
+    screen('new preview', lambda im: im.getpixel((468, 260)) == PAPER and
+           INK in im.crop((164, 142, 212, 158)).getdata())
     key(stream, 'esc')
     key(stream, 'esc')
     desktop(stream, ppm)
@@ -457,7 +516,7 @@ def check_apps(vm, stream, ppm, lang):
     require(vm, b'[ ! -e /dev/pts/0 ]')
     if b'/bin/fileops' in console(vm, b'ps'):
         raise RuntimeError('Files worker still running after closing its window')
-    print('OK: PNGs, guest PTY, UTF-8, shared files, previews, copy, move, delete and denials')
+    print('OK: PNG bytes, guest PTY, UTF-8, shared files, copy, move, recursive delete and denials')
 
 
 def password_dialog(stream, ppm, error=False):
@@ -552,7 +611,14 @@ def check_access(vm, stream, ppm):
     type_keys(stream, password + 'z\n')
     password_dialog(stream, ppm, error=True)
     processes(vm, False)
+    rejection = pixels(ppm, (150, 376, 660, 411))
     console(vm, b'sleep 2')  # Failed authentication has a guest-side cooldown.
+    type_keys(stream, 'x\n')
+    password_dialog(stream, ppm, error=True)
+    if pixels(ppm, (150, 376, 660, 411)) != rejection:
+        raise RuntimeError('Short root login produced a different password error')
+    processes(vm, False)
+    console(vm, b'sleep 2')
     type_keys(stream, password + '\n')
     prompt(stream, ppm, root=True)
     processes(vm, True)
@@ -644,7 +710,7 @@ def check_restarts(vm, stream, ppm, args, password):
     restart(full=retained, root=False)
     key(stream, 'f6')
     password_dialog(stream, ppm)
-    type_keys(stream, password + 'z\n')
+    key(stream, 'ret')  # An empty login is a failed attempt too.
     password_dialog(stream, ppm, error=True)
     processes(vm, False, terminal=False)
     console(vm, b'sleep 2')
@@ -652,9 +718,35 @@ def check_restarts(vm, stream, ppm, args, password):
     files_home(stream, ppm, True)
     taskbar(stream, 'terminal')
     prompt(stream, ppm, root=True)
-    type_keys(stream, 'sleep 73 &\n')
+    # Only in the disposable guest RAM filesystem. An already-running
+    # process survives a rename, but the next exec must really fail.
+    type_keys(stream, 'mv /bin/fileops /bin/worker;sleep 73 &\n')
     processes(vm, True, background=True)
+    require(vm, b'[ ! -e /bin/fileops ] && [ -x /bin/worker ]')
+    taskbar(stream, 'files')
+    files_home(stream, ppm, True)
+    click(stream, 765, 45)
+    desktop(stream, ppm)
+    taskbar(stream, 'files')
+    reason = (350, 277, 763, 320)
+
+    def failed(im):
+        return (RED in im.crop((330, 203, 769, 244)).getdata() and
+                INK in im.crop(reason).getdata())
+
+    wait_for_screen(stream, ppm, 'missing file service and OS error', failed)
+    missing = pixels(ppm, reason)
+    if b'/bin/fileops' in console(vm, b'ps'):
+        raise RuntimeError('Missing file service still running')
+    # Keep the executable bit but break the format: ENOEXEC, not ENOENT.
+    taskbar(stream, 'terminal')
+    type_keys(stream, 'mv /bin/worker /bin/fileops;echo bad >/bin/fileops\n')
+    require(vm, b'[ -x /bin/fileops ] && [ "$(cat /bin/fileops)" = bad ]')
+    taskbar(stream, 'files')
+    wait_for_screen(stream, ppm, 'invalid executable format',
+                    lambda im: failed(im) and im.crop(reason).tobytes() != missing)
     restart(full=True, root=retained)
+    require(vm, b'[ -x /bin/fileops ] && [ ! -e /bin/worker ]')
     require(vm, b'[ ! -e /etc/admin ] && [ ! -e /etc/again ]')
     if not retained:
         # On a fresh, diskless boot root must still be usable by setting a
@@ -757,12 +849,18 @@ def wifi_login(vm, stream, ppm, lab, dual):
         key(stream, 'ret')
     wait_for_screen(stream, ppm, 'password focus',
                     lambda im: im.getpixel((105, 322)) == BLUE)
+    type_keys(stream, 'x\n')
+    wait_for_screen(stream, ppm, 'short Wi-Fi password',
+                    lambda im: RED in im.crop((104, 372, 696, 432)).getdata())
+    rejection = pixels(ppm, (104, 372, 696, 432))
     for code in 'wrongpass':
         key(stream, code)
     masked(stream, ppm, 9)
     key(stream, 'ret')
     wait_for_screen(stream, ppm, 'wrong password',
                     lambda im: RED in im.crop((104, 372, 696, 432)).getdata())
+    if pixels(ppm, (104, 372, 696, 432)) != rejection:
+        raise RuntimeError('Short Wi-Fi key produced a different password error')
     output = console(vm, b'ls /run; ip route; wpa_cli -p /run/wpa -i wlan0 status')
     if any(s in output for s in (b'COMPLETED', b'udhcpc.pid', b'default via')):
         raise RuntimeError('Authentication failure did not block access')

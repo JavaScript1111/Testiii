@@ -1,14 +1,16 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
-# Both launchers have already selected an identity using setuidgid.
+# Both launchers have already selected the session UID and GID.
 set -eu
 umask 077
 export HOME=/home/guest USER=guest LOGNAME=guest PS1='guest$ '
-case "$(tty)" in
+device=$(tty)
+case "$device" in
 	/dev/pts/*)
 		export TERM=vt100 LANG="${LANG:-en_US.UTF-8}"
 		printf 'Mini Linux   /   BusyBox ash   /   %s\n\n' "$(uname -r)"
-		if [ "$(id -u)" = 0 ]; then
+		uid=$(id -u)
+		if [ "$uid" = 0 ]; then
 			export HOME=/root USER=root LOGNAME=root
 			PS1='root:\w# '
 		else
