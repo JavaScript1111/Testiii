@@ -8,7 +8,7 @@ endif
 
 rules := $(lastword $(MAKEFILE_LIST)) build.sh
 obj := $(WORK)/obj
-ui := panel language desktop draw fb gpu virgl network wifi session auth restart terminal vt snake studio models raster files editor program
+ui := panel client importer language desktop draw fb gpu virgl network wifi session auth restart terminal vt snake studio models raster files editor program
 backend := context init input monitor platform vulkan window egl_context osmesa_context \
 	null_init null_monitor null_window null_joystick posix_module posix_thread posix_time
 panel_objs := $(ui:%=$(obj)/%.o) $(backend:%=$(obj)/glfw-%.o)

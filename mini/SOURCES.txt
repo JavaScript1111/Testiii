@@ -18,6 +18,11 @@ MiniLinux-Sources.tar.gz выполните sha256sum -c /путь/из/ZIP/SOUR
   mini/assets.py читает эти PNG и растеризует DejaVu Sans, Sans Bold
   и Sans Mono. Для замены значка сохраните его имя и формат RGBA 192×192
   (до 48 КиБ на PNG). При пересборке обновится кэш масштабированных версий.
+  mini/export.py копирует дерево из собранного initramfs на ISO и проверяет
+  System/ и System.tsv; mini/assets.py также формирует графику для Pictures/.
+  В mini/clients/ — Win32-приложения рабочего стола и протокол api.h. Оконная
+  служба запускает их через mini/client.c. Интерфейс импорта — mini/importer.c,
+  подключение снимка хоста — mini/run и mini/boot.
   В mini/fileops.c выполняются операции с файлами, в mini/rootfs.h — правила
   открытия путей, в mini/files.c — интерфейс и подтверждение удаления.
   В mini/editor.c — редактор, в mini/program.c и mini/vt.c — запуск
@@ -84,10 +89,11 @@ MiniLinux-Sources.tar.gz выполните sha256sum -c /путь/из/ZIP/SOUR
    снова запустите ./build.sh --iso: mini/userspace.mk обновит затронутые
    объекты, а build.sh передаст архив как зависимость wpa_supplicant.
    Для Win32 скрипт mini/win32.sh пересобирает из исходников кросс-компилятор
-   TinyCC с библиотекой поддержки, Calc.exe, стандартный Lua.exe, wibo
-   и две встроенные DLL Wine. Вместо архива из vendor/ используются
-   собранные здесь функции LLVM compiler-rt. Патчи wibo и winedll лежат
-   в mini/*.diff. Чтобы заменить компоненты, измените распакованные файлы
+   TinyCC с библиотекой поддержки, все клиенты из /Apps, Calc.exe, Counter.exe,
+   Hello.exe, стандартный Lua.exe, wibo и две встроенные DLL Wine. Вместо
+   архива из vendor/ используются собранные здесь функции LLVM compiler-rt.
+   Патчи wibo и winedll лежат в mini/*.diff. Чтобы заменить компоненты,
+   измените распакованные файлы
    в .cache/mini/{tcc-mob,wibo-1.2.0,mini-mi,winedll,compiler-rt}/ после
    первого запуска. Для полной перекомпоновки удалите только каталоги
    .cache/mini/dll-build и .cache/mini/wibo-build, выполните make clean

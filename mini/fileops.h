@@ -5,12 +5,16 @@
 #include "document.h"
 #include <limits.h>
 
+#define DOWNLOAD_DIR "/home/guest/Downloads"
+#define GUEST_APPS "/home/guest/Apps"
+#define HOST_DIR "/Import"
+
 /* Bounded messages over the private session socket. The worker never
  * executes files or shell commands. The panel never opens these paths.
  */
 enum file_action {
 	LIST, PREVIEW, NEW_FILE, NEW_DIR, RENAME, UNLINK, REMOVE_DIR, COPY, MOVE,
-	NEW_APP, SAVE_TEXT, LOCATION
+	NEW_APP, SAVE_TEXT, LOCATION, INBOX, IMPORT_EXE
 };
 enum file_type { FOLDER, REGULAR, LINK, OTHER };
 
@@ -29,6 +33,9 @@ struct entry {
 	uint32_t mode, uid, gid;
 	int64_t bytes;
 	uint64_t inode;
+	/* Populated only by the import worker, not for ordinary listings. */
+	enum pe_type pe;
+	struct revision version;
 };
 
 /* A sliding window on a sorted directory, not a maximum directory size. */

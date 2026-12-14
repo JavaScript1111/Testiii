@@ -152,6 +152,12 @@ for doc in "${docs[@]}"; do
 	cp "$pkg/$doc" "$cdroot/"
 done
 
+# The signed EFI image still boots from its built-in initramfs alone.
+# Export a readable mirror of those bytes, never host credentials/config.
+python3 mini/export.py "$cache/linux/usr/initramfs_data.cpio" "$cdroot"
+cp -r "$cache/Pictures" "$cdroot/"
+cp -al "$cdroot/System/usr/share/icons/mini" "$cdroot/Pictures/Apps"
+
 # Make only the legacy El Torito entry and hybrid MBR with GRUB. The same
 # FAT image serves as both UEFI optical boot image and USB system partition.
 echo 'Package: BIOS GRUB, EFI stub and ZIP'
@@ -163,7 +169,7 @@ modules='normal linux boot all_video configfile echo test iso9660 fat search loo
 parts=$(cat "$grubdir/partmap.lst")
 grub-mkrescue -d "$grubdir" -o "$pkg/MiniLinux.iso" --fonts='' --themes='' --locales='' \
 	--install-modules="$modules $parts" -volid MINI_LINUX \
-	--efi-boot efi.img -efi-boot-part --efi-boot-image "$cdroot"
+	-J --efi-boot efi.img -efi-boot-part --efi-boot-image "$cdroot"
 
 # The source kit has its own checksum. The boot ZIP can be verified on its own.
 (

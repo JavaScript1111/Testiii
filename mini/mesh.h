@@ -3,6 +3,7 @@
 #define MINI_MESH_H
 
 #include <stdint.h>
+#include <stdbool.h>
 
 /* Homogeneous clip coordinates, y down, and a flat RGBA8 material per
  * triangle. Both renderers consume this same bounded stream. No commands
@@ -28,6 +29,11 @@ static inline uint32_t swap_channels(uint32_t color)
 	return (color & 255) << 16 | (color & 0xff00) | (color >> 16 & 255);
 }
 
-void rasterize(uint32_t *dst, int width, int height, const struct mesh *mesh);
+struct coverage {
+	int left, top, right, bottom;
+};
+
+struct coverage rasterize(uint32_t *dst, int width, int height, const struct mesh *mesh,
+			   bool partial);
 
 #endif

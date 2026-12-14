@@ -25,9 +25,11 @@ countries. Указание авторства не передаёт прав н
 * Собственные программы Mini Linux, конфигурация, скрипты и сборка —
   GPL-2.0-only по их меткам SPDX. К этому же проекту относятся «Файлы»,
   «Терминал», «Змейка», графический редактор кода, модуль mini/luaui.c,
-  «3D-студия» и её модели, загрузчик mini/winapp.c, примеры Counter.lua,
-  Hello.sh и Calc.c (в том числе Calc.exe), Welcome.txt и PNG из /usr/share/icons/mini/.
-  PNG созданы программно, их исходник — mini/icons.py (GPL-2.0-only).
+  «3D-студия» и её модели, «Импорт EXE», клиенты в /Apps (mini/clients/),
+  оконная служба, загрузчик mini/winapp.c, примеры Counter.lua, Hello.sh,
+  Calc.c, Counter.c, Hello.c и собранные из них .exe, памятки Welcome.
+  Значки, маски и обои в Pictures/ созданы программно. Их исходники —
+  mini/icons.py и mini/assets.py (GPL-2.0-only).
   Это не лицензия на весь состав ISO.
 * BusyBox — GPL-2.0-only. Изменения networking/wget.c от 12.12.2026
   (mini/wget-tls.diff): проверка IPv4 без порта, запрет понижения защиты

@@ -5,6 +5,7 @@
 #include "models.h"
 #include "fb.h"
 #include <math.h>
+#include <string.h>
 
 #define TAU 6.28318530718f
 #define V(x, y, z) ((struct vec){ (x), (y), (z) })
@@ -14,9 +15,15 @@ struct vec {
 };
 
 struct face {
-	struct vec p[3], normal;
+	struct vec normal;
+	float plane;
 	uint32_t color;
+	uint16_t index[3];
 };
+
+static struct vec positions[3 * MAX_TRIANGLES];
+static struct vertex projected[3 * MAX_TRIANGLES];
+static unsigned int vertices;
 
 static struct face faces[MAX_TRIANGLES];
 static unsigned int count;
@@ -52,12 +59,32 @@ static struct vec unit(struct vec a)
 	return scale(a, 1 / sqrtf(dot(a, a)));
 }
 
+/* Consecutive blocks, cone sides and rings share their corners. A short
+ * backwards search at construction time also catches the closing seam.
+ * Missing a duplicate only costs one extra vertex, never a missing face.
+ */
+static uint16_t index_of(struct vec p)
+{
+	unsigned int limit = vertices > 48 ? vertices - 48 : 0;
+
+	for (unsigned int i = vertices; i > limit; i--)
+		if (!memcmp(positions + i - 1, &p, sizeof(p)))
+			return i - 1;
+	positions[vertices] = p;
+	return vertices++;
+}
+
 static void face(struct vec a, struct vec b, struct vec c, uint32_t color)
 {
 	struct vec n = cross(minus(b, a), minus(c, a));
 
-	if (count < ARRAY_SIZE(faces) && dot(n, n) > 1e-12f)
-		faces[count++] = (struct face){ { a, b, c }, unit(n), color };
+	if (count < ARRAY_SIZE(faces) && dot(n, n) > 1e-12f) {
+		n = unit(n);
+		faces[count++] = (struct face){
+			.normal = n, .plane = dot(n, a) * .25f, .color = color,
+			.index = { index_of(a), index_of(b), index_of(c) }
+		};
+	}
 }
 
 static void quad(struct vec a, struct vec b, struct vec c, struct vec d, uint32_t color)
@@ -196,7 +223,7 @@ static void robot(void)
 
 void make_model(enum model model)
 {
-	count = 0;
+	count = vertices = 0;
 	if (model == ISLAND)
 		island();
 	else if (model == KNOT)
@@ -205,7 +232,7 @@ void make_model(enum model model)
 		robot();
 }
 
-/* Shade in object space. Project only front faces. All models stay inside
+/* Shade in object space. Project shared corners once. All models stay inside
  * a radius of 1.4 at a camera distance of 4, well clear of the near plane.
  */
 const struct mesh *project_model(float yaw, float pitch, float zoom)
@@ -213,8 +240,16 @@ const struct mesh *project_model(float yaw, float pitch, float zoom)
 	float c = cosf(yaw), s = sinf(yaw), a = cosf(pitch), b = sinf(pitch);
 	struct vec right = V(c, 0, s), up = V(b * s, a, -b * c), view = V(-s * a, b, c * a);
 	struct vec light = plus(scale(right, -.46f), plus(scale(up, .72f), scale(view, .52f)));
-	float f = 3.17f * zoom;
+	float f = 3.17f * zoom, fx = f * VIEW_H / VIEW_W;
 
+	for (unsigned int i = 0; i < vertices; i++) {
+		struct vec p = positions[i];
+		float d = 4 - dot(view, p);
+
+		projected[i] = (struct vertex){
+			dot(right, p) * fx, -dot(up, p) * f, d - 2, d, 0
+		};
+	}
 	output.count = 0;
 	for (unsigned int i = 0; i < count; i++) {
 		const struct face *face = &faces[i];
@@ -222,20 +257,17 @@ const struct mesh *project_model(float yaw, float pitch, float zoom)
 		unsigned int k, rgba;
 		float intensity;
 
-		if (dot(face->normal, minus(scale(view, 4), face->p[0])) <= 0)
+		if (dot(face->normal, view) <= face->plane)
 			continue;
 		intensity = dot(face->normal, light);
 		k = 126 + (unsigned int)(130 * (intensity > 0 ? intensity : 0));
 		rgb = ((rgb & 0xff00ff) * k >> 8 & 0xff00ff) | ((rgb & 0xff00) * k >> 8 & 0xff00);
 		rgba = swap_channels(rgb) | 0xff000000;
 		for (int j = 0; j < 3; j++) {
-			struct vec p = face->p[j];
-			float d = 4 - dot(view, p);
+			struct vertex *v = &output.points[output.count++];
 
-			output.points[output.count++] = (struct vertex){
-				dot(right, p) * f * VIEW_H / VIEW_W, -dot(up, p) * f,
-				d - 2, d, rgba
-			};
+			*v = projected[face->index[j]];
+			v->rgba = rgba;
 		}
 	}
 	return &output;

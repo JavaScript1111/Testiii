@@ -6,17 +6,13 @@
 #include "restart.h"
 #include "program.h"
 #include <stdlib.h>
+#include <string.h>
 #include <sys/sysinfo.h>
 #include <time.h>
 
 #define BAR_Y 540
 #define TITLE_H 52
 #define PER_COLUMN 3
-
-enum item {
-	COMPUTER, NETWORK, STYLE, FILES, TERMINAL, SNAKE, STUDIO, APP_COUNT,
-	RESTART = APP_COUNT, SHUTDOWN, NONE
-};
 
 static const struct {
 	enum message label;
@@ -29,6 +25,7 @@ static const struct {
 	[TERMINAL] = { UI_TERMINAL, ART_TERMINAL },
 	[SNAKE] = { UI_SNAKE, ART_SNAKE },
 	[STUDIO] = { UI_STUDIO, ART_STUDIO },
+	[IMPORTER] = { UI_IMPORTER, ART_IMPORTER },
 	[RESTART] = { .label = UI_REBOOT },
 	[SHUTDOWN] = { .label = UI_SHUTDOWN },
 };
@@ -40,21 +37,17 @@ static struct rect positions[] = {
 	[TERMINAL] = { 144, 18, TERM_W, TITLE_H + TERM_H },
 	[SNAKE] = { 278, 62, GAME_W, TITLE_H + GAME_H },
 	[STUDIO] = { 146, 18, STUDIO_W, TITLE_H + STUDIO_H },
+	[IMPORTER] = { 153, 28, IMPORT_W, TITLE_H + IMPORT_H },
 };
 
-static const struct {
-	enum message name;
-	uint32_t stops[3];
-} themes[] = {
-	{ UI_OCEAN, { 0x0e173d, 0x1f44b9, 0x4dc3e0 } },
-	{ UI_SUNSET, { 0x29154b, 0x96368c, 0xff9c65 } },
-	{ UI_GRAPHITE, { 0x141414, 0x555555, 0xcecece } },
-};
+static const enum message themes[] = { UI_OCEAN, UI_SUNSET, UI_GRAPHITE };
 
-static const struct rect start = { 10, 546, 122, 48 }, tray = { 508, 540, 164, 60 };
-static const struct rect clock_box = { 674, 540, 126, 60 }, menu_box = { 10, 66, 288, 464 };
+_Static_assert(ARRAY_SIZE(themes) == THEME_COUNT, "Appearance.exe theme count");
+
+static const struct rect start = { 10, 546, 122, 48 }, tray = { 535, 540, 137, 60 };
+static const struct rect clock_box = { 674, 540, 126, 60 }, menu_box = { 10, 60, 288, 470 };
 static struct rect window;
-static enum item opened = NONE;
+static enum item opened = NONE, requested = NONE;
 static bool running[APP_COUNT], russian[APP_COUNT];
 static int focus = -1;
 static size_t theme;
@@ -63,19 +56,19 @@ static int grab_x, grab_y;
 
 static struct rect shortcut(int i)
 {
-	if (i == STUDIO)
-		return RECT(6, 369, 136, 108);
+	if (i == STUDIO || i == IMPORTER)
+		return RECT(i == STUDIO ? 6 : 144, 369, 136, 108);
 	return RECT(6 + i / PER_COLUMN * 138, 15 + i % PER_COLUMN * 118, 136, 108);
 }
 
 static struct rect pin(int i)
 {
-	return RECT(151 + i * 51, 546, 46, 48);
+	return RECT(151 + i * 48, 546, 46, 48);
 }
 
 static struct rect entry(int i)
 {
-	return RECT(menu_box.x + 10, menu_box.y + 65 + 43 * i, menu_box.w - 20, 41);
+	return RECT(menu_box.x + 10, menu_box.y + 65 + 39 * i, menu_box.w - 20, 38);
 }
 
 static struct rect control(int i)
@@ -112,7 +105,7 @@ void desktop_init(void)
 
 void desktop_background(void)
 {
-	gradient(RECT(0, 0, WIDTH, HEIGHT), themes[theme].stops);
+	gradient(RECT(0, 0, WIDTH, HEIGHT), theme);
 }
 
 bool desktop_root(void)
@@ -127,6 +120,14 @@ static void switch_user(bool root)
 {
 	terminal_close();
 	files_close();
+	importer_close();
+	client_close(IMPORTER);
+	client_close(FILES);
+	client_close(TERMINAL);
+	running[IMPORTER] = false;
+	if (opened == IMPORTER)
+		opened = NONE;
+	requested = NONE;
 	russian[TERMINAL] = russian[FILES] = false;
 	admin = root;
 	if (running[TERMINAL]) {
@@ -181,6 +182,9 @@ static void hide_window(bool close)
 			terminal_close();
 		else if (opened == FILES)
 			files_close();
+		else if (opened == IMPORTER)
+			importer_close();
+		client_close(opened);
 	}
 	opened = NONE;
 	turning = dragging = false;
@@ -194,8 +198,10 @@ static enum desktop_action launch(enum item item)
 	redraw = true;
 	if (opened == SNAKE && item != SNAKE)
 		snake_pause();
-	if (item == NETWORK)
+	if (item == NETWORK) {
+		client_send(NETWORK, (struct app_event){ .kind = OPEN_WINDOW });
 		return DESK_NETWORK;
+	}
 	if (item == SHUTDOWN)
 		return DESK_POWER;
 	if (item == RESTART) {
@@ -204,18 +210,55 @@ static enum desktop_action launch(enum item item)
 	}
 	if (item == FILES)
 		files_open();
-	if (!running[item]) {
-		if (item == TERMINAL)
+	else if (!client_active(item)) {
+		if (item == TERMINAL) {
+			terminal_close();
 			terminal_open();
-		else if (item == SNAKE)
+		} else if (item == SNAKE) {
 			snake_open();
-		else if (item == STUDIO)
+		} else if (item == STUDIO) {
 			studio_open();
+		} else if (item == IMPORTER) {
+			importer_close();
+			importer_open();
+		} else {
+			client_send(item, (struct app_event){ .kind = OPEN_WINDOW, .theme = theme });
+		}
 	}
 	running[item] = true;
 	opened = item;
 	window = positions[item];
 	return DESK_NONE;
+}
+
+int desktop_icon(enum item app)
+{
+	return items[app].image;
+}
+
+/* Defer app-to-app navigation until the input callback has returned. */
+void desktop_request(enum item app)
+{
+	requested = app;
+}
+
+enum desktop_action desktop_pending(void)
+{
+	enum item item = requested;
+
+	requested = NONE;
+	if (item < APP_COUNT && !admin && !menu && !auth_visible() && !restart_visible())
+		return launch(item);
+	return DESK_NONE;
+}
+
+static void change_theme(int kind, int key)
+{
+	const struct app_reply *r = client_send(STYLE, (struct app_event){ .kind = kind, .key = key });
+
+	if (r && (unsigned int)r->value < ARRAY_SIZE(themes))
+		theme = r->value;
+	redraw = true;
 }
 
 static void toggle_menu(bool keyboard)
@@ -248,12 +291,17 @@ enum desktop_action desktop_key(int key, int mods)
 	} else if (key == GLFW_KEY_ESCAPE) {
 		if (menu)
 			toggle_menu(false);
-		else if (opened == FILES && files_key(key, mods))
+		else if (opened == FILES && client_active(FILES) && files_key(key, mods))
 			content = true;
 		else
 			hide_window(true);
 		focus = -1;
 	} else if (!menu && opened != NONE) {
+		if (!client_active(opened)) {
+			if (key == GLFW_KEY_ENTER)
+				return launch(opened);
+			return DESK_NONE;
+		}
 		if (key == GLFW_KEY_F8 && has_access_button()) {
 			russian[opened] = !russian[opened];
 		} else if (opened == SNAKE) {
@@ -267,11 +315,9 @@ enum desktop_action desktop_key(int key, int mods)
 		} else if (opened == FILES) {
 			files_key(key, mods);
 		} else if (opened == STYLE) {
-			if (key == GLFW_KEY_RIGHT)
-				theme = (theme + 1) % ARRAY_SIZE(themes);
-			else if (key == GLFW_KEY_LEFT)
-				theme = theme ? theme - 1 : ARRAY_SIZE(themes) - 1;
-			redraw = true;
+			change_theme(KEY, key);
+		} else if (opened == IMPORTER) {
+			importer_key(key);
 		}
 		content = true;
 	} else if (key == GLFW_KEY_ENTER && focus >= 0) {
@@ -280,8 +326,8 @@ enum desktop_action desktop_key(int key, int mods)
 		if (!menu && (key == GLFW_KEY_LEFT || key == GLFW_KEY_RIGHT)) {
 			if (focus < 0)
 				focus = COMPUTER;
-			else if (focus == STUDIO)
-				focus = SNAKE;
+			else if (focus == STUDIO || focus == IMPORTER)
+				focus = focus == STUDIO ? IMPORTER : STUDIO;
 			else
 				focus = (focus + PER_COLUMN) % (2 * PER_COLUMN);
 		} else if (key == GLFW_KEY_UP || key == GLFW_KEY_LEFT)
@@ -306,7 +352,7 @@ void desktop_char(wchar_t ch)
 		content = true;
 		return;
 	}
-	if (menu || restart_visible())
+	if (menu || restart_visible() || opened == NONE || !client_active(opened))
 		return;
 	if (opened == TERMINAL)
 		terminal_char(ch);
@@ -321,7 +367,7 @@ void desktop_char(wchar_t ch)
 
 void desktop_scroll(int steps)
 {
-	if (menu || auth_visible() || restart_visible())
+	if (menu || auth_visible() || restart_visible() || opened == NONE || !client_active(opened))
 		return;
 	if (opened == TERMINAL)
 		terminal_scroll(steps);
@@ -329,6 +375,8 @@ void desktop_scroll(int steps)
 		files_scroll(steps);
 	else if (opened == STUDIO)
 		studio_key(steps > 0 ? '+' : '-');
+	else if (opened == IMPORTER)
+		importer_key(steps > 0 ? GLFW_KEY_UP : GLFW_KEY_DOWN);
 	content = true;
 }
 
@@ -338,7 +386,6 @@ void desktop_move(int x, int y)
 		studio_turn(x - grab_x, y - grab_y);
 		grab_x = x;
 		grab_y = y;
-		content = true;
 	} else if (dragging) {
 		window.x = x - grab_x;
 		window.y = y - grab_y;
@@ -360,6 +407,10 @@ static void click_window(int x, int y)
 		hide_window(true);
 	} else if (contains(control(1), x, y)) {
 		hide_window(false);
+	} else if (!client_active(opened)) {
+		if (contains(client(), x, y))
+			launch(opened);
+		return;
 	} else if (has_access_button() && contains(access_button(), x, y)) {
 		toggle_access();
 	} else if (y < window.y + TITLE_H) {
@@ -376,10 +427,8 @@ static void click_window(int x, int y)
 			struct rect r = sample(i);
 
 			r.h += 40; /* Include the name below the sample. */
-			if (contains(r, x, y)) {
-				theme = i;
-				redraw = true;
-			}
+			if (contains(r, x, y))
+				change_theme(SELECT, i);
 		}
 	} else {
 		x -= client().x;
@@ -388,6 +437,8 @@ static void click_window(int x, int y)
 			snake_click(x, y);
 		else if (opened == FILES)
 			files_click(x, y);
+		else if (opened == IMPORTER)
+			importer_click(x, y);
 		else if (opened == TERMINAL && contains(RECT(TERM_W - 100, 390, 82, 28), x, y))
 			russian[opened] = !russian[opened];
 		content = true;
@@ -455,7 +506,7 @@ static void draw_shortcut(int i, bool active)
 
 static void draw_shortcuts(void)
 {
-	gradient(RECT(0, 0, WIDTH, BAR_Y), themes[theme].stops);
+	gradient(RECT(0, 0, WIDTH, BAR_Y), theme);
 	for (int i = 0; i < APP_COUNT; i++)
 		draw_shortcut(i, false);
 }
@@ -467,6 +518,7 @@ static void draw_system(const struct utsname *system)
 	};
 	int x = window.x + 28, y = window.y + 159;
 	struct sysinfo info = { 0 };
+	const struct app_reply *r;
 
 	icon(MARK, x + 18, window.y + 98, BLUE);
 	text(TITLE, x + 53, window.y + 98, INK, L"Mini Linux");
@@ -476,8 +528,15 @@ static void draw_system(const struct utsname *system)
 	value(BOLD, x, y, 245, INK, system->release, false);
 	value(BOLD, x, y + 42, 245, INK, system->machine, false);
 	sysinfo(&info);
-	text(BOLD, x, y + 84, INK, tr(UI_MEM_SIZE), info.totalram * info.mem_unit >> 20);
-	text(BOLD, x, y + 126, INK, L"%d x %d", fb_width, fb_height);
+	r = client_send(COMPUTER, (struct app_event){
+		.kind = INFO_SAMPLE,
+		.system = { info.totalram * info.mem_unit >> 10, info.freeram * info.mem_unit >> 10,
+			    fb_width, fb_height }
+	});
+	if (!r || !memchr(r->system.display, 0, sizeof(r->system.display)))
+		return;
+	text(SMALL, x, y + 84, INK, tr(UI_MEM_SIZE), r->system.mb, r->system.percent);
+	value(BOLD, x, y + 126, 245, INK, r->system.display, false);
 	value(BOLD, x, y + 168, 245, INK, fb_renderer(), false);
 }
 
@@ -489,9 +548,9 @@ static void draw_style(void)
 		bool active = i == theme;
 
 		border(r, 6, 3, active ? BLUE : EDGE, WHITE);
-		gradient(RECT(r.x + 6, r.y + 6, r.w - 12, r.h - 12), themes[i].stops);
+		gradient(RECT(r.x + 6, r.y + 6, r.w - 12, r.h - 12), i);
 		center(BODY, RECT(r.x, r.y + r.h + 6, r.w, 34),
-		       active ? BLUE : INK, tr(themes[i].name));
+		       active ? BLUE : INK, tr(themes[i]));
 	}
 	text(SMALL, window.x + 24, window.y + 292, GRAY, tr(UI_UNTIL_RESTART));
 }
@@ -502,6 +561,8 @@ static void draw_client(void)
 		snake_draw(client());
 	else if (opened == STUDIO)
 		studio_draw(client(), false, menu);
+	else if (opened == IMPORTER)
+		importer_draw(client());
 	else if (opened == TERMINAL)
 		terminal_draw(client(), russian[opened], false);
 	else if (opened == FILES)
@@ -515,7 +576,7 @@ static void draw_window(const struct utsname *system)
 	border(window, 14, 1, EDGE, WHITE);
 	artwork(items[opened].image, x + 30, y + 26, SMALL_ICON);
 	text(BOLD, x + 56, y + 26, INK, L"%ls", tr(items[opened].label));
-	if (has_access_button()) {
+	if (client_active(opened) && has_access_button()) {
 		struct rect r = access_button();
 
 		box(r, 9, admin ? RED : PAPER);
@@ -527,7 +588,14 @@ static void draw_window(const struct utsname *system)
 	icon(MINIMIZE, control(1).x + 23, y + 26, INK);
 	icon(CLOSE, control(0).x + 23, y + 26, INK);
 	box(RECT(x + 1, y + TITLE_H, w - 2, 1), 0, EDGE);
-	if (opened == STYLE)
+	if (!client_active(opened)) {
+		wchar_t path[48];
+
+		center(BOLD, RECT(x, y + 115, w, 42), RED, tr(UI_CLIENT_FAILED));
+		swprintf(path, ARRAY_SIZE(path), L"%s", client_path(opened));
+		center(MONO, RECT(x, y + 163, w, 42), INK, path);
+		center(SMALL, RECT(x, y + 221, w, 42), GRAY, tr(UI_CLIENT_RETRY));
+	} else if (opened == STYLE)
 		draw_style();
 	else if (opened == COMPUTER)
 		draw_system(system);
@@ -593,10 +661,10 @@ static void draw_tray(enum net_mode mode, bool leased)
 		name = mode == NET_WIFI ? L"Wi-Fi" : L"Ethernet";
 		image = mode == NET_WIFI ? RADIO : ETHERNET;
 	}
-	x = tray.x + tray.w - 20 - text_width(SMALL, name);
+	x = tray.x + 43;
 	box(tray, 0, PAPER);
-	icon(image, x - 27, 570, INK);
-	text(SMALL, x, 570, INK, L"%ls", name);
+	icon(image, x - 23, 570, INK);
+	text(DETAIL, x, 570, INK, L"%ls", name);
 }
 
 double desktop_update(bool visible)
@@ -605,6 +673,19 @@ double desktop_update(bool visible)
 	static bool output;
 	bool granted;
 
+	for (int i = 0; i < APP_COUNT; i++) {
+		if (i == NETWORK || !client_failed(i))
+			continue;
+		if (i == TERMINAL)
+			terminal_close(); /* Also revokes root below. */
+		if (i == IMPORTER)
+			importer_close();
+		if (opened == (enum item)i) {
+			auth_cancel();
+			turning = dragging = false;
+			redraw = true;
+		}
+	}
 	if (fb_ready(WATCH_REQUEST) && terminal_requested() && visible &&
 	    opened == TERMINAL && !menu && !auth_visible() && !restart_visible())
 		toggle_access();
@@ -620,6 +701,8 @@ double desktop_update(bool visible)
 		switch_user(false);
 	if (fb_ready(WATCH_FILES) && files_read() && opened == FILES)
 		content = true;
+	if (importer_update() && opened == IMPORTER)
+		content = true;
 	if (program_update() && opened == FILES)
 		output = true;
 	terminal_watch();
@@ -629,6 +712,10 @@ double desktop_update(bool visible)
 	 * state per display interval. Input and the first echo stay immediate.
 	 * A hidden window gets a full repaint when restored.
 	 */
+	if (opened != STUDIO || !visible || dragging || menu || auth_visible() || restart_visible())
+		studio_suspend();
+	if (opened != NONE && !client_active(opened))
+		return 1;
 	if (dragging)
 		return 1;
 	if (!visible || menu || auth_visible() || restart_visible()) {
@@ -655,6 +742,9 @@ double desktop_update(bool visible)
 void desktop_shutdown(void)
 {
 	auth_cancel();
+	for (int i = 0; i < APP_COUNT; i++)
+		client_close(i);
+	importer_close();
 	terminal_close();
 	files_close();
 }
@@ -670,7 +760,8 @@ void desktop_draw(const struct network *net, const struct utsname *system, bool 
 	time_t now = time(NULL);
 	bool moved = window.x != old.x || window.y != old.y;
 
-	full |= redraw || (sliding && (!dragging || content));
+	full |= redraw || (sliding && (!dragging || content)) ||
+		(content && opened != NONE && !client_active(opened));
 	if (restart_visible()) {
 		if (full)
 			restart_draw();

@@ -30,26 +30,6 @@ static int compile(const char *output)
 	return status != 0;
 }
 
-static int copy_bytes(int in, int out, off_t size)
-{
-	char buf[16384];
-
-	for (off_t pos = 0; pos < size;) {
-		size_t len = size - pos;
-		ssize_t n = pread(in, buf, len < sizeof(buf) ? len : sizeof(buf), pos);
-		ssize_t written = n > 0 ? write(out, buf, n) : n;
-
-		if (written < 0)
-			return -1;
-		if (!n || written != n) {
-			errno = EIO;
-			return -1;
-		}
-		pos += n;
-	}
-	return 0;
-}
-
 static bool identical(int image, off_t size, const char *name)
 {
 	char a[4096], b[4096];

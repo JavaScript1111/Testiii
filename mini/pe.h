@@ -38,6 +38,37 @@ static inline uint32_t pe_dword(const unsigned char *p)
 	return n;
 }
 
+/* A DOS stub with a copied PE header is not an application. Require a
+ * complete section table, in-bounds data and an entry point backed by
+ * actual bytes in executable code. Never allocate based on SizeOfImage.
+ */
+static inline bool pe_sections(int fd, off_t size, const unsigned char *opt,
+			       uint32_t table, uint32_t count)
+{
+	unsigned char records[96][40];
+	uint32_t headers = pe_dword(opt + 60), image = pe_dword(opt + 56);
+	uint32_t start = pe_dword(opt + 16);
+	bool entry = false;
+
+	if (!count || count > 96 || headers > size || headers < table + count * 40 ||
+	    start < headers || start >= image ||
+	    pread(fd, records, count * 40, table) != count * 40)
+		return false;
+	for (uint32_t i = 0; i < count; i++) {
+		const unsigned char *r = records[i];
+		uint32_t addr = pe_dword(r + 12), len = pe_dword(r + 8);
+		uint32_t offset = pe_dword(r + 20), raw = pe_dword(r + 16);
+
+		if (addr > image || len > image - addr ||
+		    (raw && (offset < headers || offset > size || raw > size - offset)))
+			return false;
+		if (start >= addr && start - addr < raw && (!len || start - addr < len) &&
+		    (pe_dword(r + 36) & 0x20000000)) /* IMAGE_SCN_MEM_EXECUTE */
+			entry = true;
+	}
+	return entry;
+}
+
 static inline enum pe_type pe_type(int fd, off_t size)
 {
 	unsigned char dos[64], header[24 + 96];
@@ -57,8 +88,8 @@ static inline enum pe_type pe_type(int fd, off_t size)
 		return PE_ARCH;
 	length = pe_word(header + 20);
 	sections = pe_word(header + 6);
-	if (length < 96 || !sections || sections > 96 || pe + 24 + length + 40 * sections > size ||
-	    !(pe_word(header + 22) & 2) || !pe_dword(opt + 16))
+	if (length < 96 || pe_dword(opt + 92) > (length - 96) / 8 ||
+	    !(pe_word(header + 22) & 2))
 		return PE_INVALID;
 	if ((pe_word(header + 22) & 0x2000) || pe_word(opt + 68) != 3)
 		return PE_SUBSYSTEM;
@@ -70,7 +101,7 @@ static inline enum pe_type pe_type(int fd, off_t size)
 		if (clr)
 			return PE_MANAGED;
 	}
-	return PE_CONSOLE;
+	return pe_sections(fd, size, opt, pe + 24 + length, sections) ? PE_CONSOLE : PE_INVALID;
 }
 
 #endif

@@ -22,7 +22,6 @@ struct surface {
 static int card = -1;
 static struct surface front, scene;
 static struct surface color, depth, vertices;
-static int view_width;
 static bool mesh_error;
 static struct drm_mode_fb_cmd fb;
 static struct drm_clip_rect damage;
@@ -166,36 +165,30 @@ static bool upload(const struct surface *s, int x, int y, int w, int h)
 	return submit(DRM_IOCTL_VIRTGPU_TRANSFER_TO_HOST, &transfer);
 }
 
-bool gpu_execute_mesh(const uint32_t *words, size_t bytes)
+bool gpu_execute_mesh(const uint32_t *words, size_t bytes, bool scanout)
 {
-	uint32_t handles[] = { color.handle, depth.handle, vertices.handle };
+	uint32_t handles[] = { color.handle, depth.handle, vertices.handle, front.handle };
 	struct drm_virtgpu_execbuffer exec = {
 		.command = (uintptr_t)words, .size = bytes,
-		.bo_handles = (uintptr_t)handles, .num_bo_handles = ARRAY_SIZE(handles),
+		.bo_handles = (uintptr_t)handles, .num_bo_handles = scanout ? 4 : 3,
 	};
 
 	return submit(DRM_IOCTL_VIRTGPU_EXECBUFFER, &exec);
 }
 
-/* Only the initial probe and the small footprint of a pointer over the
- * viewport require a readback. Never download the whole 3D frame.
- */
-void gpu_sample(uint32_t *dst, int x, int y, int w, int h)
+/* The depth probe is the only readback of a 3D render target. */
+static bool check_pixel(int w, int x, int y, uint32_t rgb)
 {
 	struct drm_virtgpu_3d_transfer_from_host readback = {
-		.bo_handle = color.handle, .offset = (y * view_width + x) * 4,
-		.box = { .x = x, .y = y, .w = w, .h = h, .d = 1 },
+		.bo_handle = color.handle, .offset = (y * w + x) * 4,
+		.box = { .x = x, .y = y, .w = 1, .h = 1, .d = 1 },
 	};
 
-	if (!submit(DRM_IOCTL_VIRTGPU_TRANSFER_FROM_HOST, &readback) || !sync_surface(&color)) {
-		mesh_error = true;
-		return;
-	}
-	for (int i = 0; i < h; i++)
-		memcpy(dst + i * MAX_WIDTH, color.map + (y + i) * view_width + x, w * 4);
+	return submit(DRM_IOCTL_VIRTGPU_TRANSFER_FROM_HOST, &readback) && sync_surface(&color) &&
+	       (color.map[y * w + x] & 0xffffff) == rgb;
 }
 
-static bool start_mesh(int w, int h)
+static bool start_mesh(int w, int h, const struct pointer_shape *pointer)
 {
 	/* Cover the same point twice, far triangle last. Check the depth
 	 * attachment, vertex format, shaders and Y orientation before use.
@@ -206,23 +199,21 @@ static bool start_mesh(int w, int h)
 		{ -.8f, -.8f, .5f, 1, 0xff00ff00 }, { .8f, -.8f, .5f, 1, 0xff00ff00 },
 		{ 0, .1f, .5f, 1, 0xff00ff00 },
 	};
-	uint32_t pixel = 0;
 
-	view_width = w;
 	if (!texture(&color, w, h) || !resource(&depth, w, h, Z24X8_UNORM, 1) ||
-	    !resource(&vertices, 3 * MAX_TRIANGLES * sizeof(*probe), 1, R8_UNORM, 1 << 4) ||
-	    !virgl_setup(w, h, color.resource, depth.resource, vertices.resource) ||
+	    !resource(&vertices, VBO_BYTES, 1, R8_UNORM, 1 << 4) ||
+	    !virgl_setup(w, h, color.resource, depth.resource, vertices.resource, front.resource,
+			 pointer) ||
 	    !virgl_draw(vertices.resource, probe, ARRAY_SIZE(probe)))
 		return false;
-	gpu_sample(&pixel, w / 2, h / 4, 1, 1);
-	return !mesh_error && (pixel & 0xffffff) == swap_channels(probe[0].rgba);
+	return check_pixel(w, w / 2, h / 4, swap_channels(probe[0].rgba));
 }
 
-bool gpu_mesh(const struct mesh *mesh, int w, int h)
+bool gpu_mesh(const struct mesh *mesh, int w, int h, const struct pointer_shape *pointer)
 {
 	if (!scene.map || mesh_error)
 		return false;
-	if (!color.handle && !start_mesh(w, h)) {
+	if (!color.handle && !start_mesh(w, h, pointer)) {
 		fputs("VirGL triangle test failed; using CPU rasterization\n", stderr);
 		mesh_error = true;
 		return false;
@@ -357,7 +348,7 @@ bool gpu_present(const uint32_t *src, int x, int y, int w, int h,
 		damage.y2 = y + h;
 	if (scene.map) {
 		queue[queued++] = (struct update){ op, x, y, w, h, src_x, src_y };
-		if (op == FB_MOVE || op == FB_RESTORE || op == FB_MESH)
+		if (op == FB_MOVE || op == FB_RESTORE || op == FB_MESH || op == FB_POINTER)
 			return true;
 	}
 	for (int i = y; i < y + h; i++)
@@ -379,7 +370,10 @@ bool gpu_flush(void)
 		const struct update *u = &queue[i];
 		int x = u->x, y = u->y, w = u->w, h = u->h;
 
-		if (u->op == FB_CURSOR) {
+		if (u->op == FB_POINTER) {
+			if (!virgl_pointer(x, y))
+				return false;
+		} else if (u->op == FB_CURSOR) {
 			if (!upload(&front, x, y, w, h))
 				return false;
 		} else if (u->op == FB_PAINT) {

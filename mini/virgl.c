@@ -10,7 +10,12 @@
 #define BIND(type) CMD(2, type, 1)
 
 enum object { BLEND = 1, RASTER = 2, DSA = 3, SHADER = 4, ELEMENTS = 5, SURFACE = 8 };
-enum handle { TARGET = 1, ZBUF, VS, FS, ATTRIBUTES, OPAQUE, DEPTH_TEST, FILL };
+enum handle {
+	TARGET = 1, ZBUF, VS, FS, ATTRIBUTES, OPAQUE, DEPTH_TEST, FILL, SCANOUT, NO_DEPTH
+};
+
+static unsigned int points;
+static uint32_t view_x, view_y;
 
 _Static_assert(sizeof(struct vertex) == 20, "Expected four floats and one packed color");
 
@@ -32,10 +37,69 @@ static bool shader(uint32_t handle, uint32_t stage, const char *text)
 	if (words > 64 - 6)
 		return false;
 	memcpy(cmd + 6, text, bytes);
-	return gpu_execute_mesh(cmd, (6 + words) * 4);
+	return gpu_execute_mesh(cmd, (6 + words) * 4, false);
 }
 
-bool virgl_setup(int w, int h, uint32_t color, uint32_t depth, uint32_t vertices)
+/* Cache the cursor in the unused end of the vertex buffer. Keep the
+ * antialiased white fill over a solid black silhouette, like a hardware
+ * pointer. Blending a translucent outline with the changing scene leaves
+ * a tinted fringe that cannot be neutralized without sampling the scene.
+ * Only the viewport translation changes when the pointer moves.
+ */
+static bool upload_pointer(uint32_t vertices, const struct pointer_shape *shape)
+{
+	static uint32_t cmd[12 + POINTER_SIDE * POINTER_SIDE * 5];
+	uint32_t header[] = {
+		0, vertices, 0, 0, 0, 0, POINTER_FIRST * sizeof(struct vertex), 0, 0, 0, 1, 1,
+	};
+	unsigned int bytes;
+
+	if (shape->width > POINTER_SIDE || shape->height > POINTER_SIDE)
+		return false;
+	points = 0;
+	for (int y = 0; y < shape->height; y++) {
+		for (int x = 0; x < shape->width; x++) {
+			int i = y * shape->width + x;
+			unsigned int gray = shape->fill[i];
+			struct vertex v;
+
+			if (shape->outline[i] < 128 && gray < 128)
+				continue;
+			v = (struct vertex){
+				(2 * x + 1.f) / POINTER_SIDE - 1, (2 * y + 1.f) / POINTER_SIDE - 1,
+				0, 1, 0xff000000 | gray * 0x010101
+			};
+			memcpy(cmd + 12 + 5 * points++, &v, sizeof(v));
+		}
+	}
+	bytes = points * sizeof(struct vertex);
+	header[0] = CMD(9, 0, 11 + bytes / 4);
+	header[4] = header[9] = bytes;
+	memcpy(cmd, header, sizeof(header));
+	return points && gpu_execute_mesh(cmd, sizeof(header) + bytes, false);
+}
+
+bool virgl_pointer(int x, int y)
+{
+	float half = POINTER_SIDE * .5f;
+	uint32_t s = bits(half), z = bits(.5f);
+	uint32_t cmd[] = {
+		CMD(5, 0, 3), 1, 0, SCANOUT,
+		CMD(4, 0, 7), 0, s, s, z, bits(x + half), bits(y + half), z,
+		BIND(DSA), NO_DEPTH,
+		CMD(8, 0, 12), POINTER_FIRST, points, 0, 0, 1, 0, 0, 0, 0,
+		POINTER_FIRST, POINTER_FIRST + points - 1, 0,
+		/* Keep both the scene texture and the depth attachment cursor-free. */
+		CMD(5, 0, 3), 1, ZBUF, TARGET,
+		CMD(4, 0, 7), 0, view_x, view_y, z, view_x, view_y, z,
+		BIND(DSA), DEPTH_TEST,
+	};
+
+	return gpu_execute_mesh(cmd, sizeof(cmd), true);
+}
+
+bool virgl_setup(int w, int h, uint32_t color, uint32_t depth, uint32_t vertices,
+		 uint32_t front, const struct pointer_shape *pointer)
 {
 	/* Projection, lighting and backface culling are shared with software.
 	 * The host handles perspective division, clipping, raster and depth.
@@ -46,6 +110,8 @@ bool virgl_setup(int w, int h, uint32_t color, uint32_t depth, uint32_t vertices
 			 "MOV OUT[0], IN[0]\nEND\n";
 	uint32_t x = bits(w * .5f), y = bits(h * .5f), z = bits(.5f);
 	uint32_t setup[] = {
+		CREATE(SURFACE, 5), SCANOUT, front, BGRX8_UNORM, 0, 0,
+		CREATE(DSA, 5), NO_DEPTH, 0, 0, 0, 0,
 		CREATE(SURFACE, 5), TARGET, color, BGRX8_UNORM, 0, 0,
 		CREATE(SURFACE, 5), ZBUF, depth, Z24X8_UNORM, 0, 0,
 		CMD(5, 0, 3), 1, ZBUF, TARGET,
@@ -64,7 +130,10 @@ bool virgl_setup(int w, int h, uint32_t color, uint32_t depth, uint32_t vertices
 		CMD(31, 0, 2), VS, 0, CMD(31, 0, 2), FS, 1,
 	};
 
-	return shader(VS, 0, vs) && shader(FS, 1, fs) && gpu_execute_mesh(setup, sizeof(setup));
+	view_x = x;
+	view_y = y;
+	return shader(VS, 0, vs) && shader(FS, 1, fs) &&
+	       gpu_execute_mesh(setup, sizeof(setup), true) && upload_pointer(vertices, pointer);
 }
 
 bool virgl_draw(uint32_t vertices, const struct vertex *p, unsigned int count)
@@ -88,5 +157,5 @@ bool virgl_draw(uint32_t vertices, const struct vertex *p, unsigned int count)
 	memcpy(cmd, header, sizeof(header));
 	memcpy(cmd + sizeof(header) / 4, p, bytes);
 	memcpy(cmd + end / 4, draw, sizeof(draw));
-	return gpu_execute_mesh(cmd, end + sizeof(draw));
+	return gpu_execute_mesh(cmd, end + sizeof(draw), false);
 }

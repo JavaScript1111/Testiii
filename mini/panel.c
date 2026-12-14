@@ -88,8 +88,10 @@ static void change_page(enum page to)
 	submitting = 0;
 	error = NULL;
 	russian = false;
-	if (to == DESKTOP)
+	if (to == DESKTOP) {
 		desktop_started = true;
+		client_close(NETWORK);
+	}
 	page = to;
 	dirty = PAGE;
 }
@@ -97,6 +99,7 @@ static void change_page(enum page to)
 static void choose(enum language lang)
 {
 	set_language(lang);
+	client_send(NETWORK, (struct app_event){ .kind = OPEN_WINDOW });
 	change_page(HOME);
 }
 
@@ -325,6 +328,63 @@ static void desktop_action(GLFWwindow *window, enum desktop_action action)
 	}
 }
 
+static void network_key(int key)
+{
+	const struct app_reply *r = client_send(NETWORK, (struct app_event){
+		.kind = KEY, .key = key,
+		.net = { page == NETWORKS, net.mode == NET_WIFI, selected, ROWS, net.radio.count,
+			 net.leased || desktop_started }
+	});
+
+	/* Preserve an offline way out even if a live system file was removed. */
+	if (!r) {
+		if (key == GLFW_KEY_F7)
+			offlining = command(GO_OFFLINE);
+		dirty |= PAGE;
+		return;
+	}
+	switch (r->action) {
+	case WIRED:
+		change_page(HOME);
+		command(USE_ADAPTER);
+		break;
+	case SCAN:
+		change_page(NETWORKS);
+		refresh();
+		break;
+	case MANUAL:
+		login(true);
+		break;
+	case REFRESH_LIST:
+		refresh();
+		break;
+	case SELECT_ROW:
+		select_row(r->value);
+		break;
+	case CONNECT:
+		if (page == NETWORKS && net.radio.count)
+			login(false);
+		break;
+	case PROCEED:
+		if (net.leased || desktop_started)
+			change_page(DESKTOP);
+		break;
+	case OFFLINE:
+		offlining = command(GO_OFFLINE);
+		dirty |= LINK;
+		break;
+	case DISCONNECT:
+		command(GO_OFFLINE);
+		break;
+	case RENEW:
+		command(RENEW_IP);
+		break;
+	case PROBE:
+		command(PROBE_INTERNET);
+		break;
+	}
+}
+
 static void activate(GLFWwindow *window, int key)
 {
 	if (key == GLFW_KEY_F10) {
@@ -350,40 +410,11 @@ static void activate(GLFWwindow *window, int key)
 			change_page(HOME);
 	} else if (submitting) {
 		return;
-	} else if (key == GLFW_KEY_F1) {
-		change_page(HOME);
-		command(USE_ADAPTER);
-	} else if (key == GLFW_KEY_F2) {
-		change_page(NETWORKS);
-		refresh();
-	} else if (key == GLFW_KEY_F3) {
-		login(true);
-	} else if (page == NETWORKS) {
-		if (key == GLFW_KEY_F5)
-			refresh();
-		else if (key == GLFW_KEY_UP)
-			select_row(selected - 1);
-		else if (key == GLFW_KEY_DOWN)
-			select_row(selected + 1);
-		else if (key == GLFW_KEY_LEFT)
-			select_row(selected - ROWS);
-		else if (key == GLFW_KEY_RIGHT)
-			select_row((selected / ROWS + 1) * ROWS);
-		else if (key == GLFW_KEY_ENTER && net.radio.count)
-			login(false);
-	} else if (page == LOGIN) {
+	} else if (page == LOGIN && key != GLFW_KEY_F1 && key != GLFW_KEY_F2 &&
+		   key != GLFW_KEY_F3) {
 		edit_key(key);
-	} else if (key == GLFW_KEY_ENTER && (net.leased || desktop_started)) {
-		change_page(DESKTOP);
-	} else if (key == GLFW_KEY_F7) {
-		offlining = command(GO_OFFLINE);
-		dirty |= LINK;
-	} else if (key == GLFW_KEY_F4 && net.mode == NET_WIFI) {
-		command(GO_OFFLINE);
-	} else if (key == GLFW_KEY_F6) {
-		command(RENEW_IP);
-	} else if (key == GLFW_KEY_F5) {
-		command(PROBE_INTERNET);
+	} else {
+		network_key(key);
 	}
 }
 
@@ -496,16 +527,16 @@ static void on_click(GLFWwindow *window, int code, int action, int mods)
 		int row = row_under_pointer();
 
 		if (hit(more))
-			refresh();
+			network_key(GLFW_KEY_F5);
 		else if (hit(add))
-			login(true);
+			network_key(GLFW_KEY_F3);
 		else if (hit(prev))
 			activate(window, GLFW_KEY_LEFT);
 		else if (hit(next))
 			activate(window, GLFW_KEY_RIGHT);
 		else if (row >= 0 && row < net.radio.count) {
 			selected = row;
-			login(false);
+			network_key(GLFW_KEY_ENTER);
 		}
 	} else if (!submitting) {
 		if (hit(method)) {
@@ -960,6 +991,11 @@ static void draw(void)
 			draw_networks();
 		else
 			draw_login();
+		if (page != LANGUAGE && !client_active(NETWORK)) {
+			box(RECT(24, 205, 752, 185), 12, WHITE);
+			center(BOLD, RECT(24, 249, 752, 38), RED, tr(UI_CLIENT_FAILED));
+			center(SMALL, RECT(24, 306, 752, 38), INK, L"/Apps/Network.exe  ·  F7");
+		}
 		if (dirty & PAGE)
 			present(RECT(0, 0, WIDTH, HEIGHT));
 	}
@@ -1001,8 +1037,12 @@ int main(void)
 		bool root = desktop_root();
 		double timeout, begin;
 
+		if (client_failed(NETWORK) && page != DESKTOP && page != LANGUAGE)
+			change_page(HOME);
 		if (fb_ready(WATCH_NET))
 			update_network();
+		if (page == DESKTOP)
+			desktop_action(window, desktop_pending());
 		begin = glfwGetTime();
 		timeout = desktop_update(page == DESKTOP);
 		/* The shell can exit while the network page is in front. */

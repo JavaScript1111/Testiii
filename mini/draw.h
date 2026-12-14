@@ -31,7 +31,7 @@ static inline bool contains(struct rect r, int x, int y)
 enum face { DETAIL, CAPTION, MONO, SMALL, BODY, BOLD, TITLE };
 enum artwork {
 	ART_COMPUTER, ART_NETWORK, ART_APPEARANCE, ART_FILES, ART_TERMINAL, ART_SNAKE,
-	ART_DOCUMENT, ART_STUDIO
+	ART_DOCUMENT, ART_STUDIO, ART_IMPORTER
 };
 enum art_size { SMALL_ICON, LARGE_ICON, ORIGINAL_ICON };
 enum icon {
@@ -43,7 +43,7 @@ enum icon {
 /* Drawing uses layout units, with text and icons centered vertically. */
 void box(struct rect r, int radius, uint32_t color);
 void border(struct rect r, int radius, int inset, uint32_t edge, uint32_t inside);
-void gradient(struct rect r, const uint32_t colors[3]);
+void gradient(struct rect r, int theme);
 void icon(enum icon id, int cx, int cy, uint32_t color);
 bool reload_artwork(void);
 int match_png(const char *data, size_t bytes);

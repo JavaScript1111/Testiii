@@ -2,11 +2,20 @@
 """Rasterize text at each display's native size, not by scaling the screen."""
 from math import cos, pi, sin
 from pathlib import Path
+import sys
 
 from PIL import Image, ImageDraw, ImageFont
 
 
 WIDTHS = (800, 1024)
+PALETTES = {
+    'Ocean': (0x0e173d, 0x1f44b9, 0x4dc3e0),
+    'Sunset': (0x29154b, 0x96368c, 0xff9c65),
+    'Graphite': (0x141414, 0x555555, 0xcecece),
+}
+# The ISO can be browsed without booting. Export the same artwork that
+# supplies the panel's compiled masks; no screenshots or mock windows.
+PICTURES = Path(sys.argv[1]) if len(sys.argv) == 2 else None
 EXTRA = 'Ёё«»—–…°©®№←↑→↓·•×'
 CODES = [*range(32, 127), *range(0x410, 0x450), *map(ord, EXTRA)]
 
@@ -31,6 +40,24 @@ def mask(image, lut, dx=0, dy=0, advance=0):
     return f'{{{w},{h},{dx},{dy},{advance},"{data}"}}'
 
 
+def wallpaper(colors, width):
+    # Same diagonal ramp and integer rounding as draw.c:gradient.
+    height = width * 3 // 4
+    span = width - 1 + (height - 1) // 2
+    ramp = bytearray()
+    for i in range(span + 1):
+        segment, a = divmod(i * 510 // span, 255)
+        if segment == 2:
+            segment, a = 1, 255
+        a += a >> 7
+        for shift in (16, 8, 0):
+            start, end = [(c >> shift) & 255 for c in colors[segment:segment + 2]]
+            ramp.append((start * (256 - a) + end * a + 128) >> 8)
+    rows = (3 * ((height - y - 1) // 2) for y in range(height))
+    data = b''.join(ramp[x:x + 3 * width] for x in rows)
+    return Image.frombytes('RGB', (width, height), data)
+
+
 def font(name, size, variant=''):
     path = f'DejaVuSans{variant}.ttf'
     print(f'[{name}] = {{')
@@ -53,9 +80,22 @@ def icon(name, image, scale=1):
         size = tuple(round(n * width * scale / 3200) for n in image.size)
         alpha = image.resize(size, Image.Resampling.LANCZOS)
         print(mask(alpha.im, ART) + ',')
+        if PICTURES:
+            rgba = Image.new('RGBA', size, 'white' if name == 'pointer_fill' else 'black')
+            rgba.putalpha(alpha.point(list(ART)))
+            rgba.save(PICTURES / str(width) / f'{name}.png')
     print('},')
 
 
+if PICTURES:
+    for width in WIDTHS:
+        (PICTURES / str(width)).mkdir(parents=True)
+        for title, colors in PALETTES.items():
+            wallpaper(colors, width).save(PICTURES / str(width) / (title + '.png'))
+print('static const uint32_t palettes[][3] = {')
+for colors in PALETTES.values():
+    print('{%s},' % ','.join(map(hex, colors)))
+print('};')
 print(f'static const wchar_t extras[] = L"{EXTRA}";')
 print('static const struct glyph fonts[][2][%d] = {' % len(CODES))
 font('DETAIL', 16)
@@ -226,7 +266,8 @@ print('};')
 # premultiplied form, so transparent edges do not get a dark fringe.
 print('static const struct artwork_set sprites[] = {')
 largest = 0
-for name in ('computer', 'network', 'appearance', 'files', 'terminal', 'snake', 'document', 'studio'):
+for name in ('computer', 'network', 'appearance', 'files', 'terminal', 'snake', 'document', 'studio',
+             'importer'):
     path = Path(__file__).parent / 'icons' / (name + '.png')
     with Image.open(path) as source:
         if source.mode != 'RGBA' or source.size != (192, 192):

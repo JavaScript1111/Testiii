@@ -10,6 +10,48 @@ case "${1:-}" in
 	--virtio) video=virtio; shift ;;
 	--vga) video=vga; shift ;;
 esac
+# Expose a private snapshot of only the selected EXE(s), never the host
+# directory. Paths, including commas, never enter QEMU option parsing.
+share=
+stage() {
+	if [ ! -f "$1" ] || [ -L "$1" ] || [ ! -r "$1" ]; then return; fi
+	bytes=$(stat -c %s -- "$1")
+	if [ "$bytes" -gt 8388608 ] || [ "$count" -ge 64 ]; then
+		echo 'Импорт: до 64 файлов .exe, не более 8 МиБ каждый.' >&2
+		exit 2
+	fi
+	# Bound the read itself, even if another process is still writing the
+	# source. Never follow a file replaced with a symlink after the test.
+	copy=$share/inbox/${1##*/}
+	dd if="$1" of="$copy" bs=65536 iflag=nofollow,nonblock,count_bytes \
+		count=8388609 status=none
+	if [ "$(stat -c %s -- "$copy")" -ne "$bytes" ]; then
+		echo 'Файл изменился при копировании. Повторите импорт.' >&2
+		exit 2
+	fi
+	chmod 0444 "$copy"
+	count=$((count + 1))
+}
+if [ "${1:-}" = --import ]; then
+	if ! qemu-system-x86_64 -device virtio-9p-pci,help >/dev/null 2>&1; then
+		echo 'Для импорта нужен QEMU с VirtFS (virtio-9p-pci).' >&2
+		exit 2
+	fi
+	share=$(mktemp -d /tmp/mini-import.XXXXXXXXXX)
+	trap 'rm -rf -- "$share"' EXIT
+	mkdir -m 0755 "$share/inbox"
+	count=0
+	if [ -d "${2:-}" ] && [ ! -L "$2" ]; then
+		for file in "$2"/*.[eE][xX][eE]; do stage "$file"; done
+	else
+		case "${2:-}" in *.[eE][xX][eE]) stage "$2" ;; esac
+	fi
+	if [ "$count" = 0 ]; then
+		echo 'Укажите файл .exe или папку с файлами .exe: ./run --import App.exe' >&2
+		exit 2
+	fi
+	shift 2
+fi
 custom=
 accel=auto
 for arg in "$@"; do
@@ -31,7 +73,13 @@ if [ "$accel" = auto ] && [ -r /dev/kvm ] && [ -w /dev/kvm ] &&
 fi
 if [ "$video" = auto ]; then
 	video=vga
-	if [ -z "$custom" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+	# A render node can still be present in a session explicitly using
+	# a software GL driver. Avoid an extra emulated GPU in that case.
+	software=
+	case "${LIBGL_ALWAYS_SOFTWARE:-}:${GALLIUM_DRIVER:-}:${MESA_LOADER_DRIVER_OVERRIDE:-}" in
+		1:*|true:*|yes:*|*:softpipe:*|*:llvmpipe:*|*:swrast) software=yes ;;
+	esac
+	if [ -z "$software$custom" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
 		for node in /dev/dri/renderD*; do
 			if [ -r "$node" ] && [ -w "$node" ]; then video=gpu; break; fi
 		done
@@ -107,6 +155,19 @@ case "$video" in
 	virtio) device=virtio-vga,xres=1024,yres=768 ;;
 	*) device=VGA ;;
 esac
-exec qemu-system-x86_64 -name 'Mini Linux' -nodefaults -machine "$machine" -m 96M \
+set -- -name 'Mini Linux' -nodefaults -machine "$machine" -m 96M \
 	-device "$device" -device virtio-tablet-pci -device virtio-rng-pci \
 	-chardev stdio,id=term,signal=off -serial chardev:term "$@"
+if [ -n "$share" ]; then
+	# Keep the serial console attached. When a caller stops the launcher,
+	# let QEMU release the share before removing the temporary directory.
+	exec 3<&0
+	qemu-system-x86_64 -fsdev "local,id=inbox,path=$share/inbox,security_model=none,readonly=on" \
+		-device virtio-9p-pci,fsdev=inbox,mount_tag=mini-import "$@" <&3 3<&- &
+	vm=$!
+	exec 3<&-
+	trap 'kill -TERM "$vm" 2>/dev/null || :; wait "$vm" || :; exit 1' HUP INT TERM
+	wait "$vm"
+else
+	exec qemu-system-x86_64 "$@"
+fi

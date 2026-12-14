@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* A bounded VT-style display for an actual interactive BusyBox ash session. */
 #include "apps.h"
+#include "clients/api.h"
 #include "session.h"
 #include "desktop.h"
 #include "vt.h"
@@ -17,7 +18,14 @@ static wchar_t detail[96];
 void terminal_open(void)
 {
 	const struct winsize tty = { .ws_row = MAX_ROWS, .ws_col = COLS };
+	const struct app_reply *r = client_send(TERMINAL, (struct app_event){
+		.kind = OPEN_WINDOW, .tty = { .cols = COLS, .rows = MAX_ROWS }
+	});
 
+	if (!r || r->action != TTY_OPEN) {
+		client_close(TERMINAL);
+		return;
+	}
 	vt_init(&vt, MAX_ROWS);
 	notice = NULL;
 	if (!session_start(&shell, &tty, desktop_root(), NULL)) {
@@ -115,34 +123,29 @@ void terminal_char(wchar_t ch)
 
 void terminal_key(int key, int mods)
 {
-	static const char *const seq[] = {
-		[GLFW_KEY_ENTER] = "\r",
-		[GLFW_KEY_BACKSPACE] = "\177",
-		[GLFW_KEY_TAB] = "\t",
-		[GLFW_KEY_UP] = "\033[A",
-		[GLFW_KEY_DOWN] = "\033[B",
-		[GLFW_KEY_RIGHT] = "\033[C",
-		[GLFW_KEY_LEFT] = "\033[D",
-		[GLFW_KEY_HOME] = "\033[H",
-		[GLFW_KEY_END] = "\033[F",
-		[GLFW_KEY_DELETE] = "\033[3~",
-	};
+	const struct app_reply *r = client_send(TERMINAL, (struct app_event){
+		.kind = KEY, .key = key,
+		.tty = { COLS, MAX_ROWS, mods & GLFW_MOD_CONTROL, shell.fd >= 0 }
+	});
 
-	if (key == GLFW_KEY_PAGE_UP || key == GLFW_KEY_PAGE_DOWN) {
-		terminal_scroll(key == GLFW_KEY_PAGE_UP ? MAX_ROWS - 2 : 2 - MAX_ROWS);
+	if (!r)
 		return;
+	if (r->action == TTY_OPEN && shell.fd < 0 && key == GLFW_KEY_ENTER) {
+		terminal_open();
+	} else if (r->action == TTY_SCROLL && r->value >= -MAX_ROWS && r->value <= MAX_ROWS) {
+		terminal_scroll(r->value);
+	} else if (r->action == TTY_SEND) {
+		const char *seq = r->sequence;
+		size_t n = strnlen(seq, sizeof(r->sequence));
+
+		/* Allow one control key or one cursor sequence, never a
+		 * client-provided string of printable terminal input.
+		 */
+		if ((n == 1 && ((unsigned char)*seq < 32 || *seq == 127)) ||
+		    (n == 3 && !memcmp(seq, "\033[", 2) && strchr("ABCDFH", seq[2])) ||
+		    (n == 4 && !memcmp(seq, "\033[3~", 4)))
+			send_input(seq, n);
 	}
-	if (shell.fd < 0) {
-		if (key == GLFW_KEY_ENTER)
-			terminal_open();
-		return;
-	}
-	if ((mods & GLFW_MOD_CONTROL) && key >= GLFW_KEY_A && key <= GLFW_KEY_Z) {
-		terminal_char(key - GLFW_KEY_A + 1);
-		return;
-	}
-	if ((unsigned int)key < ARRAY_SIZE(seq) && seq[key])
-		send_input(seq[key], strlen(seq[key]));
 }
 
 void terminal_draw(struct rect area, bool russian, bool partial)

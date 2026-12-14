@@ -102,6 +102,8 @@ static int list(DIR *dir, const struct file_request *req, struct file_reply *out
 		item.uid = st.st_uid;
 		item.gid = st.st_gid;
 		item.type = kind(st.st_mode);
+		if (req->action == INBOX && (item.type != REGULAR || !exe_name(item.name)))
+			continue;
 		earlier = req->end || (pivot.name[0] && compare(&item, &pivot) < 0);
 		insert(earlier ? &before : &after, &item, earlier);
 	}
@@ -115,6 +117,87 @@ static int list(DIR *dir, const struct file_request *req, struct file_reply *out
 		out->entries[i] = before.items[left - 1 - i];
 	memcpy(out->entries + left, after.items, (out->count - left) * sizeof(struct entry));
 	return 0;
+}
+
+/* Only inspect the selected page. No EXE contents cross the GUI socket. */
+static int inbox(DIR *dir, const struct file_request *req, struct file_reply *out)
+{
+	int error = list(dir, req, out);
+
+	if (error)
+		return error;
+	for (int i = 0; i < out->count; i++) {
+		struct entry *e = &out->entries[i];
+		struct stat st;
+		int fd = live_open(dirfd(dir), e->name, 0);
+
+		e->pe = PE_INVALID;
+		if (fd < 0)
+			continue;
+		if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_ino == e->inode) {
+			e->version = revision(&st);
+			e->bytes = st.st_size;
+			e->pe = pe_type(fd, st.st_size);
+		}
+		close(fd);
+	}
+	return 0;
+}
+
+/* Import is the only operation allowed to copy *from* the read-only inbox.
+ * Publish the complete, rechecked bytes in the guest's own directory, with
+ * no overwrite or partial destination, even on error or cancellation.
+ */
+static int import_exe(int parent, const struct file_request *req, struct file_reply *out)
+{
+	int fd, tmp = -1, dest = -1, error = 0;
+	struct stat st;
+	char path[64];
+	off_t bytes;
+
+	if (!component(req->source) || !exe_name(req->source))
+		return -EINVAL;
+	fd = live_open(parent, req->source, 0);
+	if (fd < 0)
+		return -errno;
+	if (fstat(fd, &st) || !same_revision(&st, &req->original.version)) {
+		error = -ESTALE;
+		goto done;
+	}
+	bytes = st.st_size;
+	if (bytes < 0 || bytes > PE_LIMIT) {
+		error = -EFBIG;
+		goto done;
+	}
+	dest = live_open(AT_FDCWD, GUEST_APPS, O_DIRECTORY);
+	if (dest < 0) {
+		error = -errno;
+		goto done;
+	}
+	tmp = openat(dest, ".", O_TMPFILE | O_RDWR | O_CLOEXEC, 0600);
+	if (tmp < 0 || copy_bytes(fd, tmp, bytes)) {
+		error = -errno;
+		goto done;
+	}
+	if (fstat(fd, &st) || !same_revision(&st, &req->original.version) || st.st_size != bytes) {
+		error = -ESTALE;
+		goto done;
+	}
+	out->pe = pe_type(tmp, bytes);
+	if (out->pe != PE_CONSOLE) {
+		error = -ENOEXEC;
+		goto done;
+	}
+	snprintf(path, sizeof(path), "/proc/self/fd/%d", tmp);
+	if (linkat(AT_FDCWD, path, dest, req->source, AT_SYMLINK_FOLLOW))
+		error = -errno;
+done:
+	if (tmp >= 0)
+		close(tmp);
+	if (dest >= 0)
+		close(dest);
+	close(fd);
+	return error;
 }
 
 static int preview(int dir, const struct file_request *req, struct file_reply *out)
@@ -429,8 +512,14 @@ static int request(const struct file_request *req, struct file_reply *out)
 	    !memchr(req->from, 0, sizeof(req->from)) ||
 	    !memchr(req->name, 0, sizeof(req->name)))
 		return -EINVAL;
+	bool importing = req->action == INBOX || req->action == IMPORT_EXE;
+	bool host = !strcmp(req->path, HOST_DIR);
+
+	if (importing && (geteuid() != 1000 || (!host && strcmp(req->path, DOWNLOAD_DIR))))
+		return -EPERM;
 	fd = live_open(AT_FDCWD, req->path, O_DIRECTORY);
-	if (fd < 0 && errno == EXDEV && (req->action == LIST || req->action == PREVIEW)) {
+	if (fd < 0 && errno == EXDEV && (req->action == LIST || req->action == PREVIEW ||
+					 (importing && host))) {
 		/* Only browsing may enter other mounts. Mutation, recursive deletion,
 		 * editing, running code and clipboard transfers still use live_open.
 		 */
@@ -450,7 +539,12 @@ static int request(const struct file_request *req, struct file_reply *out)
 		close(fd);
 		return error;
 	}
-	error = perform(dir, req, out);
+	if (req->action == INBOX)
+		error = inbox(dir, req, out);
+	else if (req->action == IMPORT_EXE)
+		error = import_exe(fd, req, out);
+	else
+		error = perform(dir, req, out);
 	closedir(dir);
 	return error;
 }

@@ -15,10 +15,16 @@ cmp mini/NOTICE.txt "$package/NOTICE.txt"
 cmp mini/RELEASE.txt "$package/RELEASE.txt"
 
 # Check the actual FAT partition, not a second file alongside the boot path.
-extract=(-extract /efi.img "$tmp/efi.img")
+extract=(-extract /efi.img "$tmp/efi.img" -extract /System "$tmp/System"
+	-extract /System.tsv "$tmp/System.tsv" -extract /Pictures "$tmp/Pictures")
 docs=(README.txt NOTICE.txt RELEASE.txt LICENSES.txt BUILD.txt SOURCES.sha256 SECURE-BOOT.pem)
 for doc in "${docs[@]}"; do extract+=(-extract "/$doc" "$tmp/$doc"); done
 xorriso -osirrox on -indev "$package/MiniLinux.iso" "${extract[@]}"
+python3 mini/export.py --check .cache/mini/linux/usr/initramfs_data.cpio "$tmp"
+diff -r "$tmp/Pictures/Apps" mini/icons
+for width in 800 1024; do
+	diff -r "$tmp/Pictures/$width" ".cache/mini/Pictures/$width"
+done
 for doc in "${docs[@]}"; do cmp "$package/$doc" "$tmp/$doc"; done
 mcopy -i "$tmp/efi.img" ::/EFI/BOOT/BOOTX64.EFI "$tmp/boot.efi"
 cmp build/BOOTX64.EFI "$tmp/boot.efi"

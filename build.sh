@@ -73,7 +73,12 @@ update_input() {
 		mv "$dest.new" "$dest"
 	fi
 }
-python3 mini/assets.py > "$work/assets.h.new"
+pictures=()
+if [[ -n $mode ]]; then
+	rm -rf "$work/Pictures"
+	pictures+=("$work/Pictures")
+fi
+python3 mini/assets.py "${pictures[@]}" > "$work/assets.h.new"
 update_input "$work/assets.h"
 
 # Cache the exact upstream archives and firmware.
@@ -147,7 +152,7 @@ if [[ ! -x $bb/busybox || $script -nt $bb/busybox || $bb/networking/wget.c -nt $
 	scripts/config --file "$bb/.config" \
 		-e STATIC -e BUSYBOX -e SHOW_USAGE -e FEATURE_VERBOSE_USAGE \
 		-e INIT -e FEATURE_USE_INITTAB -e FEATURE_INIT_SCTTY -e FEATURE_INIT_QUIET \
-		--set-str INIT_TERMINAL_TYPE vt100 -e POWEROFF -e REBOOT -e MOUNT \
+		--set-str INIT_TERMINAL_TYPE vt100 -e POWEROFF -e REBOOT -e MOUNT -e FEATURE_MOUNT_FLAGS \
 		-e SH_IS_ASH -e ASH_OPTIMIZE_FOR_SIZE -e ASH_JOB_CONTROL \
 		-e ASH_ECHO -e ASH_PRINTF -e ASH_TEST -e FEATURE_SH_EXTRA_QUIET \
 		-e FEATURE_EDITING -e FEATURE_EDITING_FANCY_PROMPT --set-val FEATURE_EDITING_MAX_LEN 512 \
@@ -221,6 +226,7 @@ list=$kernel/rootfs.list.new
 cat > "$list" <<EOF
 dir /bin 0755 0 0
 dir /etc 0755 0 0
+dir /Import 0755 0 0
 dir /home 0755 0 0
 dir /home/guest 0700 1000 1000
 dir /home/guest/Apps 0700 1000 1000
@@ -287,7 +293,7 @@ for lib in libc.so.6 libcrypto.so.3 libssl.so.3; do
 	path=/lib/x86_64-linux-gnu/$lib
 	echo "file $path $path 0755 0 0" >> "$list"
 done
-for icon in computer network appearance files terminal snake document studio; do
+for icon in computer network appearance files terminal snake document studio importer; do
 	echo "file /usr/share/icons/mini/$icon.png $root/mini/icons/$icon.png 0644 0 0" >> "$list"
 done
 "$bb/busybox" --list | sed 's|^.*$|slink /bin/& busybox 0777 0 0|' >> "$list"

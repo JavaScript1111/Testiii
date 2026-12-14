@@ -62,14 +62,25 @@ if [[ ! -f $tcc/config.mak || $0 -nt $tcc/config.mak ]]; then
 		--extra-ldflags=-s --extra-cflags=-Os --config-bcheck=no --config-backtrace=no)
 fi
 make -s -C "$tcc" -j"$jobs" GITHASH=no i386-win32-libtcc1.a
-# Both examples use the same compiler, includes and import definitions as
-# user programs. Lua.exe is the standalone upstream Windows CLI (no mini UI).
-for src in mini/Calc.c "$work/lua-5.4.8/onelua.c"; do
-	name=Calc
-	if [[ $src == */onelua.c ]]; then name=Lua; fi
-	"$tcc/i386-win32-tcc" -B"$tcc/win32" -I"$tcc/include" -L"$tcc" -o "$work/new.exe" "$src"
-	install -C -m 0644 "$work/new.exe" "$work/$name.exe"
-	objdump -f "$work/$name.exe" | grep 'file format pei-i386'
+# Compile actual i386 console images, including every desktop client. None
+# of the client translation units are linked into the native window service.
+win32() {
+	local image=$work/$1.exe
+	shift
+	"$tcc/i386-win32-tcc" -B"$tcc/win32" -I"$tcc/include" -L"$tcc" -o "$work/new.exe" "$@"
+	install -C -m 0644 "$work/new.exe" "$image"
+	objdump -f "$image" | grep 'file format pei-i386'
+	objdump -p "$image" | grep 'Windows CUI'
+}
+for example in Calc Counter Hello; do
+	win32 "$example" "mini/$example.c"
+done
+win32 Lua "$work/lua-5.4.8/onelua.c"
+clients=()
+for src in mini/clients/[A-Z]*.c; do
+	name=${src##*/}
+	clients+=("${name%.c}.exe")
+	win32 "${name%.c}" -I"$work/glfw-3.4/include" mini/clients/main.c "$src"
 done
 install -C -m 0644 mini/Calc.c "$work/Calc.c"
 
@@ -102,7 +113,11 @@ base=/usr/lib/tcc/win32
 	echo "file /bin/wibo $work/wibo-build/wibo 0755 0 0"
 	echo "file /bin/tcc $tcc/i386-win32-tcc 0755 0 0"
 	echo "file /usr/share/mini/Calc.c $PWD/mini/Calc.c 0644 0 0"
-	for name in Calc.c Calc.exe Lua.exe; do
+	echo 'dir /Apps 0755 0 0'
+	for name in "${clients[@]}"; do
+		echo "file /Apps/$name $work/$name 0644 0 0"
+	done
+	for name in Calc.c Calc.exe Counter.exe Hello.exe Lua.exe; do
 		echo "file /home/guest/Apps/$name $work/$name 0600 1000 1000"
 	done
 	for dir in /usr/lib/tcc "$base" "$base/lib" "$base/include"; do

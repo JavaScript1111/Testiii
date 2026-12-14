@@ -4,6 +4,7 @@
  * Only this file uses GLFW internals. The application uses ordinary GLFW
  * callbacks and a small compositor, without a guest display server or Mesa.
  */
+#define _GNU_SOURCE
 #include "internal.h"
 #include "fb.h"
 #include "gpu.h"
@@ -16,6 +17,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 
 int fb_width, fb_height;
@@ -119,7 +121,12 @@ static struct pollfd inputs[FD_COUNT] = {
 
 void fb_watch(enum watch source, int fd)
 {
-	inputs[APP_FD + source].fd = fd;
+	/* A key callback may replace a socket in this very event batch. */
+	struct pollfd *p = &inputs[APP_FD + source];
+
+	if (p->fd != fd)
+		p->revents = 0;
+	p->fd = fd;
 }
 
 bool fb_ready(enum watch source)
@@ -200,12 +207,17 @@ static void wait_events(double timeout)
 	static double next_check;
 	struct input_event events[64];
 	double now = glfwGetTime();
+	struct timespec wait = { .tv_sec = (time_t)timeout };
 
+	/* Preserve the fractional part of a display interval. Over budget,
+	 * check for input without introducing an extra kernel tick of sleep.
+	 */
+	wait.tv_nsec = (timeout - wait.tv_sec) * 1e9;
 	if (now >= next_check) {
 		find_inputs();
 		next_check = now + 1;
 	}
-	if (poll(inputs, ARRAY_SIZE(inputs), (int)(timeout * 1000) + 1) <= 0)
+	if (ppoll(inputs, ARRAY_SIZE(inputs), &wait, NULL) <= 0)
 		return;
 	if (inputs[NET_FD].revents & (POLLHUP | POLLERR))
 		inputs[NET_FD].fd = -1;

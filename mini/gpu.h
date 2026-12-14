@@ -12,7 +12,10 @@ bool gpu_present(const uint32_t *src, int x, int y, int w, int h,
 		 enum fb_op op, int src_x, int src_y);
 bool gpu_flush(void);
 struct mesh;
-bool gpu_mesh(const struct mesh *mesh, int w, int h);
-void gpu_sample(uint32_t *dst, int x, int y, int w, int h);
+struct pointer_shape {
+	int width, height;
+	const unsigned char *outline, *fill;
+};
+bool gpu_mesh(const struct mesh *mesh, int w, int h, const struct pointer_shape *pointer);
 
 #endif

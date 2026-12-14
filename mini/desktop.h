@@ -3,11 +3,15 @@
 #define MINI_DESKTOP_H
 
 #include "network.h"
+#include "clients/api.h"
 #include <sys/utsname.h>
 #include <wchar.h>
 
 enum desktop_action { DESK_NONE, DESK_NETWORK, DESK_POWER, DESK_RESTART, DESK_REBOOT };
 
+void desktop_request(enum item app);
+enum desktop_action desktop_pending(void);
+int desktop_icon(enum item app);
 enum desktop_action desktop_key(int key, int mods);
 bool desktop_russian(void);
 bool desktop_root(void);

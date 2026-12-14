@@ -176,6 +176,18 @@ def studio():
     paint(poly((78, 69), (100, 58), (100, 80), (78, 92)), 'ffbf69', 'ff5382')
 
 
+def importer():
+    # A down arrow landing in a two-tone package.
+    paint(rect(11, 51, 117, 113, 16), '65ffdb', '068aa6')
+    paint(rect(17, 57, 111, 88, 11), '085078', '132f5f')
+    paint(rect(11, 74, 117, 113, 15), '32eed6', '008cb2')
+    paint(rect(32, 87, 96, 95, 4), '076084')
+    arrow = poly((52, 10), (76, 10), (76, 46), (97, 46), (64, 78), (31, 46), (52, 46))
+    paint(arrow, 'fffab2', 'ff9629')
+    paint(stroke([(57, 16), (57, 50), (43, 50)], 4), 'fffeda')
+    paint(disc(102, 103, 3), 'cafff0')
+
+
 def document():
     paint(rect(19, 8, 109, 119, 13), '99caff', '4579ed')
     paint(rect(24, 13, 104, 114, 10), 'ffffff', 'e3edff')
@@ -185,7 +197,7 @@ def document():
 
 if __name__ == '__main__':
     OUT.mkdir(exist_ok=True)
-    for painter in (computer, files, network, appearance, terminal, snake, document, studio):
+    for painter in (computer, files, network, appearance, terminal, snake, document, studio, importer):
         canvas = Image.new('RGBA', SIZE)
         painter()
         image = Image.new('RGBA', SIZE)

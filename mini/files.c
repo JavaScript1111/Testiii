@@ -53,7 +53,8 @@ static const struct {
 static const struct rect up = { 14, 10, 44, 42 }, reload = { 598, 10, 44, 42 };
 static const struct rect cancel = { 132, 260, 160, 46 }, confirm = { 343, 260, 181, 46 };
 
-static const struct rect address = { 66, 10, 368, 42 }, edit = { 522, 10, 120, 42 };
+static const struct rect system_apps = { 376, 10, 58, 42 };
+static const struct rect address = { 66, 10, 302, 42 }, edit = { 522, 10, 120, 42 };
 static struct session helper = SESSION_INIT;
 static struct file_request request;
 static struct {
@@ -62,7 +63,7 @@ static struct {
 	char path[sizeof(request.path)], name[sizeof(request.source)];
 } clipboard;
 static struct file_reply folder;
-static char path[sizeof(request.path)];
+static char path[sizeof(request.path)], reveal[sizeof(request.name)];
 static enum file_action view;
 static int first, selected;
 static bool pending, replace;
@@ -184,8 +185,32 @@ static void parent_dir(void)
 	}
 }
 
+/* A second application can ask to reveal a guest import, not to execute
+ * it. Do not replace an editor, a dialog or a running user program.
+ */
+bool files_reveal(const char *name)
+{
+	if (pending || editor_active() || (view != LIST && view != PREVIEW) || desktop_root())
+		return false;
+	snprintf(reveal, sizeof(reveal), "%s", name);
+	desktop_request(FILES);
+	return true;
+}
+
 void files_open(void)
 {
+	const struct app_reply *r = client_send(FILES, (struct app_event){ .kind = OPEN_WINDOW });
+
+	if (!r || r->action != RELOAD) {
+		client_close(FILES);
+		return;
+	}
+	if (reveal[0] && !desktop_root()) {
+		view = LOCATION;
+		navigate(HOME "/Apps", reveal);
+		reveal[0] = 0;
+		return;
+	}
 	if (!path[0])
 		snprintf(path, sizeof(path), "%s", place_path(0));
 	if (view == LIST && !pending)
@@ -214,6 +239,7 @@ void files_close(void)
 	clipped = replace = false;
 	error = NULL;
 	explicit_bzero(path, sizeof(path));
+	explicit_bzero(reveal, sizeof(reveal));
 	explicit_bzero(&request, sizeof(request));
 	explicit_bzero(&clipboard, sizeof(clipboard));
 	explicit_bzero(&folder, sizeof(folder));
@@ -600,29 +626,55 @@ static void submit_dialog(void)
 static void list_key(int key)
 {
 	struct entry *item = current();
+	const struct app_reply *r = client_send(FILES, (struct app_event){
+		.kind = KEY, .key = key,
+		.browser = { item != NULL, item && item->type == FOLDER, folder.mounted,
+			     clipboard.action != LIST }
+	});
 
-	if (key == GLFW_KEY_BACKSPACE)
+	if (!r)
+		return;
+	switch (r->action) {
+	case PARENT_DIR:
 		parent_dir();
-	else if (key == GLFW_KEY_F5)
+		break;
+	case RELOAD:
 		files_open();
-	else if (item && key == GLFW_KEY_ENTER)
-		open_item(item);
-	else if (folder.mounted)
+		break;
+	case OPEN_ENTRY:
+		if (item)
+			open_item(item);
+		break;
+	case READ_ONLY:
 		error = tr(UI_READ_ONLY);
-	else if (key == GLFW_KEY_N)
+		break;
+	case ADD_DIR:
 		dialog(NEW_DIR);
-	else if (key == GLFW_KEY_P)
+		break;
+	case ADD_APP:
 		dialog(NEW_APP);
-	else if (key == GLFW_KEY_INSERT)
+		break;
+	case ADD_FILE:
 		dialog(NEW_FILE);
-	else if (item && (key == GLFW_KEY_C || key == GLFW_KEY_X))
-		remember(item, key);
-	else if (key == GLFW_KEY_V && clipboard.action != LIST)
-		dialog(clipboard.action);
-	else if (item && key == GLFW_KEY_F4)
+		break;
+	case REMEMBER:
+		if (item)
+			remember(item, key);
+		break;
+	case INSERT_COPY:
+		if (clipboard.action == COPY || clipboard.action == MOVE)
+			dialog(clipboard.action);
+		break;
+	case RENAME_ENTRY:
 		dialog(RENAME);
-	else if (item && key == GLFW_KEY_DELETE)
-		dialog(item->type == FOLDER ? REMOVE_DIR : UNLINK);
+		break;
+	case REMOVE_FOLDER:
+		dialog(REMOVE_DIR);
+		break;
+	case REMOVE_ENTRY:
+		dialog(UNLINK);
+		break;
+	}
 }
 
 /* Escape returns from the preview or cancels a dialog before closing Files. */
@@ -675,7 +727,16 @@ bool files_key(int key, int mods)
 		list_key(key);
 	} else if (pe == PE_CONSOLE && key == GLFW_KEY_ENTER &&
 		   (mods & GLFW_MOD_CONTROL) && !desktop_root()) {
-		editor_exe(path, current()->name, document.version);
+		enum item app = client_find(path, current()->name);
+
+		if (app == FILES) {
+			view = LIST;
+			navigate(place_path(0), NULL);
+		} else if (app != NONE) {
+			desktop_request(app);
+		} else {
+			editor_exe(path, current()->name, document.version);
+		}
 	} else if (can_edit && key == GLFW_KEY_E) {
 		start_editor();
 	}
@@ -704,6 +765,10 @@ void files_click(int x, int y)
 		error = NULL;
 		editor_action(editor_click(x, y));
 	} else if (view == LIST) {
+		if (contains(system_apps, x, y)) {
+			navigate(APP_DIR, NULL);
+			return;
+		}
 		if (contains(address, x, y)) {
 			dialog(LOCATION);
 			return;
@@ -795,6 +860,10 @@ static void draw_item(struct rect area, int i)
 	int cy = r.y + 19;
 	int thumb = item->type == REGULAR && !strcmp(path, ICON_DIR) ? icon_file(item->name) : -1;
 	enum artwork art = item->type == FOLDER ? ART_FILES : ART_DOCUMENT;
+	enum item app = client_find(path, item->name);
+
+	if (item->type == REGULAR && app != NONE)
+		art = desktop_icon(app);
 
 	if (first + i == selected)
 		box(r, 8, HIGHLIGHT);
@@ -831,6 +900,8 @@ static void draw_list(struct rect area)
 		box(r, 9, paste && enabled ? HIGHLIGHT : PAPER);
 		icon(tools[i].image, r.x + 22, r.y + 21, enabled ? BLUE : 0x777777);
 	}
+	box(at(area, system_apps), 9, HIGHLIGHT);
+	center(CAPTION, at(area, system_apps), BLUE, L"EXE");
 	box(at(area, reload), 9, PAPER);
 	icon(REFRESH, x + 620, y + 31, BLUE);
 	box(at(area, RECT(14, 65, 158, 258)), 9, PAPER);
@@ -900,6 +971,17 @@ static void draw_list(struct rect area)
 	}
 }
 
+const wchar_t *exe_hint(enum pe_type type)
+{
+	static const enum message kind[] = {
+		[PE_INVALID] = UI_PE_BAD, [PE_ARCH] = UI_PE_ARCH,
+		[PE_SUBSYSTEM] = UI_PE_TYPE, [PE_MANAGED] = UI_PE_CLR,
+		[PE_LARGE] = UI_PE_LARGE, [PE_CONSOLE] = UI_PE_RUN,
+	};
+
+	return tr(kind[type]);
+}
+
 static void draw_preview(struct rect area)
 {
 	int x = area.x, y = area.y;
@@ -916,17 +998,12 @@ static void draw_preview(struct rect area)
 		int top = 81, rows = preview_lines();
 
 		if (pe != NOT_EXE) {
-			static const enum message kind[] = {
-				[PE_INVALID] = UI_PE_BAD, [PE_ARCH] = UI_PE_ARCH,
-				[PE_SUBSYSTEM] = UI_PE_TYPE, [PE_MANAGED] = UI_PE_CLR,
-				[PE_LARGE] = UI_PE_LARGE, [PE_CONSOLE] = UI_PE_RUN,
-			};
 			bool supported = pe == PE_CONSOLE;
-			enum message hint = supported && desktop_root() ? UI_GUEST_EXE : kind[pe];
+			const wchar_t *hint = supported && desktop_root() ? tr(UI_GUEST_EXE) : exe_hint(pe);
 
 			text(BOLD, x + 30, y + 87, INK, supported ? L"Win32 · x86" : L"EXE");
 			text(DETAIL, x + (supported ? 204 : 103), y + 87,
-			     supported && !desktop_root() ? BLUE : RED, tr(hint));
+			     supported && !desktop_root() ? BLUE : RED, L"%ls", hint);
 			text(DETAIL, x + 30, y + 115, GRAY, tr(UI_PE_WARNING));
 			top += 60;
 		}

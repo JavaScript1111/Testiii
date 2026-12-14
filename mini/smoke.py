@@ -22,6 +22,7 @@ from PIL import Image
 
 
 BLACK = (0, 0, 0)
+APPS = ('computer', 'network', 'appearance', 'files', 'terminal', 'snake', 'studio', 'importer')
 BLUE = (21, 89, 220)
 HIGHLIGHT = (227, 239, 255)
 INK = (22, 22, 22)
@@ -195,9 +196,19 @@ def click(stream, x, y):
         sleep(0.05)
 
 
+def desktop_client(vm, name, running=True):
+    # Check an actual Wibo process, not just a PE header or a window title.
+    command = [b'wibo', f'/Apps/{name}.exe'.encode(), b'--desktop']
+    rows = [line.split() for line in console(vm, b'ps').splitlines()]
+    clients = [row for row in rows if row[4:] == command]
+    if [row[1] for row in clients] != ([b'desktop'] if running else []):
+        raise RuntimeError(f'Incorrect client for {name}: {clients!r}')
+    if running:
+        return clients[0][0]
+
+
 def taskbar(stream, app):
-    apps = ('computer', 'network', 'appearance', 'files', 'terminal', 'snake', 'studio')
-    click(stream, 174 + 51 * apps.index(app), 570)
+    click(stream, 174 + 48 * APPS.index(app), 570)
 
 
 def wait_for_screen(stream, ppm, state, matches):
@@ -255,6 +266,7 @@ def choose_language(vm, stream, ppm, args):
             screen('Russian selected', lambda im: im.getpixel((195, 362)) == BLUE)
         key(stream, 'ret')
     home(stream, ppm)
+    desktop_client(vm, 'Network')
     # The Russian heading for Offline extends farther right than the English one.
     screen('localized network page',
            lambda im: (INK in im.crop((666, 128, 752, 150)).getdata()) == russian)
@@ -279,10 +291,11 @@ def desktop(stream, ppm):
                            im.getpixel((710, 40)) == (67, 169, 216) and
                            im.getpixel((300, 505))[2] < 150 and
                            185 < im.getpixel((510, 245))[2] < 200 and
-                           im.getpixel((214, 400))[2] > im.getpixel((214, 400))[0])
+                           im.getpixel((294, 400))[2] > im.getpixel((294, 400))[0])
 
 
-def desktop_controls(stream, ppm):
+def desktop_controls(vm, stream, ppm):
+    desktop_client(vm, 'Network', False)
     # App launch keys must not open a window or leave the desktop.
     for code in ('f1', 'f2', 'f3', 'f9'):
         key(stream, code)
@@ -301,10 +314,13 @@ def desktop_controls(stream, ppm):
                         im.getpixel((193, 156)) == (210, 210, 210))
 
     window()
+    computer = desktop_client(vm, 'Computer')
     click(stream, 593, 130)  # Minimize and restore from the taskbar.
     desktop(stream, ppm)
     taskbar(stream, 'computer')
     window()
+    if desktop_client(vm, 'Computer') != computer:
+        raise RuntimeError('Minimizing replaced the client')
     button = {'type': 'btn', 'data': {'button': 'left', 'down': True}}
     qmp(stream, 'input-send-event', events=pointer(353, 132) + [button])
     sleep(0.1)
@@ -320,6 +336,8 @@ def desktop_controls(stream, ppm):
     click(stream, 78, 280)
     wait_for_screen(stream, ppm, 'gradient choices',
                     lambda im: im.getpixel((205, 240)) == BLUE)
+    desktop_client(vm, 'Computer', False)
+    desktop_client(vm, 'Appearance')
     click(stream, 570, 250)
     wait_for_screen(stream, ppm, 'graphite gradient',
                     lambda im: im.getpixel((505, 240)) == BLUE and
@@ -333,7 +351,7 @@ def desktop_controls(stream, ppm):
 def check_artwork(vm, stream, ppm):
     # The PNGs in the live filesystem must match the actual build inputs.
     output = console(vm, b'sha256sum /usr/share/icons/mini/*.png')
-    for name in ('computer', 'network', 'appearance', 'files', 'terminal', 'snake', 'studio', 'document'):
+    for name in (*APPS, 'document'):
         path = Path(__file__).with_name('icons') / (name + '.png')
         expected = f'{sha256(path.read_bytes()).hexdigest()}  /usr/share/icons/mini/{path.name}'
         if expected.encode() not in output:
@@ -345,10 +363,10 @@ def check_artwork(vm, stream, ppm):
         return sum(max(rgb) - min(rgb) > 50 for rgb in tile.getdata()) > 35
 
     wait_for_screen(stream, ppm, 'color application icons',
-                    lambda im: all(colorful(im, 174 + 51 * i) for i in range(7)))
+                    lambda im: all(colorful(im, 174 + 48 * i) for i in range(len(APPS))))
 
 
-def check_studio(stream, ppm):
+def check_studio(vm, stream, ppm):
     view = (162, 87, 587, 412)
     sky = (16, 27, 57)
 
@@ -358,6 +376,7 @@ def check_studio(stream, ppm):
     taskbar(stream, 'studio')
     screen('3D lighthouse', lambda im: im.getpixel((610, 150)) == BLUE and
            im.getpixel((172, 99)) == sky and im.getpixel((374, 250)) != sky)
+    desktop_client(vm, 'Studio')
     initial = pixels(ppm, view)
     screen('animated view', lambda im: im.crop(view).tobytes() != initial)
     key(stream, 'spc')
@@ -378,9 +397,24 @@ def check_studio(stream, ppm):
     screen('manual turn', lambda im: im.crop(view).tobytes() != robot)
     key(stream, 'r')
     screen('reset camera', lambda im: im.crop(view).tobytes() == robot)
+
+    # Send a burst without sleeps. Even a release in the same event batch
+    # must apply the last accumulated turn. A cursor alone does not count.
+    button = {'type': 'btn', 'data': {'button': 'left', 'down': True}}
+    qmp(stream, 'input-send-event', events=pointer(285, 210) + [button])
+    for x in range(300, 446, 15):
+        qmp(stream, 'input-send-event', events=pointer(x, 258))
+    button['data']['down'] = False
+    qmp(stream, 'input-send-event', events=[button])
+    qmp(stream, 'input-send-event', events=pointer(696, 243))
+    screen('drag to rotate', lambda im: sum(a != b for a, b in
+           zip(im.crop(view).tobytes(), robot)) > 4096)
+    key(stream, 'r')
+    screen('no stale pixels after drag', lambda im: im.crop(view).tobytes() == robot)
     key(stream, 'esc')
     desktop(stream, ppm)
-    print('OK: 3D animation, pause, three models, manual turn and reset')
+    desktop_client(vm, 'Studio', False)
+    print('OK: 3D animation, pause, three models, keyboard, drag and reset')
 
 
 def prompt(stream, ppm, y=131, root=False):
@@ -571,8 +605,129 @@ def check_win32(vm):
     output = console(vm, b"tcc Apps/Calc.c -o cli.exe && echo '21 * 2' | wibo cli.exe; echo rc=$?")
     if b'Win32 calculator' not in output or b'= 42\n' not in output or b'rc=0\n' not in output:
         raise RuntimeError(output.decode(errors='replace'))
-    require(vm, b'rm cli.exe')
+    require(vm, b'rm cli.exe && [ ! -w /Apps ] && [ ! -w /Apps/Terminal.exe ]')
+    out = console(vm, b"echo Guest | wibo Apps/Hello.exe; printf '+\\nr\\nq\\n' | wibo Apps/Counter.exe")
+    if b'Welcome, Guest!' not in out or b'Counter: 1' not in out:
+        raise RuntimeError(out.decode(errors='replace'))
     print('OK: Win32 Lua 5.4, TinyCC cross compiler and calculator')
+
+
+def import_source(tmp, root):
+    # A known-good PE, a corrupt image with a valid-looking prefix and two
+    # host files we must never expose, even when given a whole directory.
+    path = Path(tmp) / 'source, with spaces'
+    path.mkdir()
+    image = (root / '.cache/mini/Calc.exe').read_bytes()
+    (path / 'From PC.EXE').write_bytes(image)
+    (path / 'broken.exe').write_bytes(image[:512])
+    (path / 'other.txt').write_text('not selected')
+    (path / 'linked.exe').symlink_to('From PC.EXE')
+    return path
+
+
+def check_import(vm, stream, ppm, host):
+    def screen(state, matches):
+        wait_for_screen(stream, ppm, state, matches)
+
+    def ready(im):
+        return im.getpixel((591, 440)) == BLUE
+
+    def installed():
+        screen('copied but not started', lambda im: ready(im) and
+               (8, 118, 90) in im.crop((167, 418, 561, 457)).getdata())
+        no_ptys(vm)
+        require(vm, b'grep -q "populated 0" /sys/fs/cgroup/apps/cgroup.events')
+
+    def preview():
+        screen('PE preview', lambda im: im.getpixel((674, 101)) == BLUE and
+               BLUE in im.crop((345, 140, 710, 170)).getdata())
+
+    # Exercise the real Programs shortcut and the Windows-to-window route.
+    taskbar(stream, 'files')
+    files_home(stream, ppm, False)
+    click(stream, 543, 100)
+    screen('system clients', lambda im: im.getpixel((301, 156)) == PAPER and
+           im.getpixel((580, 177)) == HIGHLIGHT)
+    key(stream, 'end')
+    key(stream, 'ret')  # /Apps/Terminal.exe
+    preview()
+    desktop_client(vm, 'Terminal', False)
+    key(stream, 'ctrl', 'ret')
+    prompt(stream, ppm)
+    desktop_client(vm, 'Terminal')
+    key(stream, 'esc')
+    desktop(stream, ppm)
+    desktop_client(vm, 'Terminal', False)
+    taskbar(stream, 'files')
+    preview()
+    key(stream, 'esc')
+    key(stream, 'esc')
+    desktop(stream, ppm)
+    desktop_client(vm, 'Files', False)
+
+    require(vm, b'cp Apps/Counter.exe Downloads/Local.exe && '
+            b'ln -s Local.exe Downloads/link.exe && [ ! -e Apps/Local.exe ]')
+    if host:
+        mounted = console(vm, b'cat /proc/mounts')
+        if b'mini-import /Import 9p ro,nosuid,nodev,noexec' not in mounted:
+            raise RuntimeError('VirtFS inbox was not mounted read-only')
+        require(vm, b'[ ! -e /Import/other.txt ] && [ ! -e /Import/linked.exe ] && '
+                b'! touch /Import/new && [ ! -e "Apps/From PC.EXE" ]')
+        # The guest sees a launch-time snapshot, not a live host directory.
+        (host / 'From PC.EXE').write_bytes(b'changed')
+    taskbar(stream, 'importer')
+    screen('import sources', ready)
+    desktop_client(vm, 'Import')
+    if host:
+        key(stream, 'end')
+        screen('truncated EXE', lambda im: im.getpixel((591, 440)) == PAPER and
+               RED in im.crop((168, 415, 559, 465)).getdata())
+        key(stream, 'ret')
+        require(vm, b'[ ! -e Apps/broken.exe ]')
+        key(stream, 'home')
+        screen('host EXE', ready)
+        click(stream, 682, 436)
+        installed()
+        hashes = console(vm, b'sha256sum Apps/Calc.exe "Apps/From PC.EXE"').splitlines()
+        if hashes[1].split()[0] != hashes[2].split()[0]:
+            raise RuntimeError('Import changed the bytes of the selected EXE')
+        key(stream, 'ret')
+        preview()
+        no_ptys(vm)
+        key(stream, 'ctrl', 'ret')
+        screen('imported calculator', lambda im: im.getpixel((190, 192)) == WHITE and
+               im.getpixel((706, 353)) == BLACK)
+        type_keys(stream, '6 * 7\n')
+        screen('result from imported PE', lambda im: WHITE in im.crop((182, 205, 203, 219)).getdata())
+        key(stream, 'esc')
+        key(stream, 'esc')
+        desktop(stream, ppm)
+        taskbar(stream, 'importer')
+        screen('restored importer', ready)
+        key(stream, 'tab')
+    screen('Downloads EXE', lambda im: ready(im) and im.getpixel((346, 112)) == BLUE)
+    require(vm, b'mv Downloads/Local.exe Downloads/bak && cp Apps/Calc.exe Downloads/Local.exe')
+    key(stream, 'ret')
+    screen('changed import rejected', lambda im: RED in im.crop((168, 415, 559, 465)).getdata())
+    require(vm, b'[ ! -e Apps/Local.exe ]')
+    key(stream, 'f5')
+    screen('refreshed EXE', lambda im: ready(im) and RED not in im.crop((168, 415, 559, 465)).getdata())
+    key(stream, 'ret')
+    installed()
+    require(vm, b'echo keep >Apps/Local.exe')
+    key(stream, 'f5')
+    screen('refresh after import', lambda im: ready(im) and
+           (8, 118, 90) not in im.crop((167, 418, 561, 457)).getdata())
+    key(stream, 'ret')
+    screen('no overwrite', lambda im: RED in im.crop((168, 415, 559, 465)).getdata())
+    require(vm, b'[ "$(cat Apps/Local.exe)" = keep ] && [ ! -e Apps/link.exe ] && '
+            b'rm Downloads/Local.exe Downloads/link.exe Downloads/bak Apps/Local.exe')
+    if host:
+        require(vm, b'rm "Apps/From PC.EXE"')
+    key(stream, 'esc')
+    desktop(stream, ppm)
+    desktop_client(vm, 'Import', False)
+    print('OK: desktop PE processes, explicit import, guest only, no autorun or overwrite; host:', bool(host))
 
 
 def check_workspace(vm, stream, ppm):
@@ -795,6 +950,9 @@ def no_ptys(vm):
 
 
 def processes(vm, root, background=False, terminal=True, app=False):
+    # The privileged shell/worker changes UID, its PE controller never does.
+    desktop_client(vm, 'Files')
+    desktop_client(vm, 'Terminal', terminal)
     user = b'root' if root else b'guest'
     users = [b'guest', user] if terminal else [b'guest']
     # Check both jobs and their actual cgroup, not just the badge or the
@@ -971,7 +1129,7 @@ def check_restarts(vm, stream, ppm, args, password):
 
     def menu():
         click(stream, 56, 570)
-        click(stream, 136, 445)
+        click(stream, 136, 456)
         wait_for_screen(stream, ppm, 'Quick restart selected',
                         lambda im: im.getpixel((159, 205)) == im.getpixel((408, 470)) == BLUE)
 
@@ -1043,6 +1201,30 @@ def check_restarts(vm, stream, ppm, args, password):
     files_home(stream, ppm, True)
     taskbar(stream, 'terminal')
     prompt(stream, ppm, root=True)
+    if args.offline:
+        taskbar(stream, 'importer')
+        wait_for_screen(stream, ppm, 'import unavailable in root session',
+                        lambda im: RED in im.crop((448, 201, 493, 249)).getdata())
+        processes(vm, True)  # No new root or guest file worker for imports.
+        key(stream, 'esc')
+        taskbar(stream, 'terminal')
+        prompt(stream, ppm, root=True)
+        # Removing the PE must disable its window: no native substitute.
+        type_keys(stream, 'mv /Apps/Computer.exe /Apps/hold\n')
+        require(vm, b'[ ! -e /Apps/Computer.exe ] && [ -s /Apps/hold ]')
+        taskbar(stream, 'computer')
+        wait_for_screen(stream, ppm, 'missing Computer.exe',
+                        lambda im: RED in im.crop((220, 220, 640, 260)).getdata())
+        desktop_client(vm, 'Computer', False)
+        taskbar(stream, 'terminal')
+        type_keys(stream, 'mv /Apps/hold /Apps/Computer.exe\n')
+        require(vm, b'[ -s /Apps/Computer.exe ]')
+        taskbar(stream, 'computer')
+        wait_for_screen(stream, ppm, 'restored Computer.exe',
+                        lambda im: INK in im.crop((235, 178, 519, 214)).getdata())
+        desktop_client(vm, 'Computer')
+        key(stream, 'esc')
+        taskbar(stream, 'terminal')
     # Only in the disposable guest RAM filesystem. An already-running
     # process survives a rename, but the next exec must really fail.
     type_keys(stream, 'mv /bin/fileops /bin/worker;sleep 73 &\n')
@@ -1090,7 +1272,7 @@ def check_restarts(vm, stream, ppm, args, password):
     print('OK: Files login, live restart, guest logout, password, full reboot, VM RAM:', retained)
 
 
-def check_snake(stream, ppm):
+def check_snake(vm, stream, ppm):
     head = (181, 252, 70)
 
     def score():
@@ -1102,6 +1284,7 @@ def check_snake(stream, ppm):
     wait_for_screen(stream, ppm, 'Snake board and apple',
                     lambda im: im.getpixel((485, 285)) == head and
                     im.getpixel((557, 286)) == (255, 70, 85))
+    desktop_client(vm, 'Snake')
     zero = score()
     click(stream, 707, 404)
     key(stream, 'spc')
@@ -1121,6 +1304,7 @@ def check_snake(stream, ppm):
         raise RuntimeError('Score was not cleared on restart')
     key(stream, 'esc')
     desktop(stream, ppm)
+    desktop_client(vm, 'Snake', False)
     print('OK: Snake, pause, score, collision, restart and turn')
 
 
@@ -1305,6 +1489,9 @@ def smoke(tmp, args):
     wifi = args.wifi
     folder = root / ('.cache/mini/wifi-test' if wifi else 'build')
     cmd = [folder / 'run', '--virtio' if args.virtio else '--vga']
+    host = import_source(tmp, root) if args.import_exe else None
+    if host:
+        cmd += ['--import', host]
     if args.offline:
         cmd += ['--offline']
     elif args.dual:
@@ -1353,13 +1540,14 @@ def smoke(tmp, args):
                     if args.offline or width == 800:
                         # Test the two native layouts without booting extra guests.
                         check_artwork(vm, stream, ppm)
-                        desktop_controls(stream, ppm)
-                        check_studio(stream, ppm)
+                        desktop_controls(vm, stream, ppm)
+                        check_studio(vm, stream, ppm)
                         check_win32(vm)
+                        check_import(vm, stream, ppm, host)
                         check_apps(vm, stream, ppm, lang)
                         check_workspace(vm, stream, ppm)
                         password = check_access(vm, stream, ppm)
-                        check_snake(stream, ppm)
+                        check_snake(vm, stream, ppm)
                         if args.offline:
                             check_restarts(vm, stream, ppm, args, password)
                     elif not wifi:
@@ -1375,8 +1563,8 @@ def smoke(tmp, args):
                     raise RuntimeError('Guest did not power off cleanly')
     finally:
         if vm.poll() is None:
-            vm.kill()
-            vm.wait()
+            vm.terminate()  # Also release an optional import snapshot.
+            vm.wait(timeout=15)
 
 
 if __name__ == '__main__':
@@ -1385,12 +1573,15 @@ if __name__ == '__main__':
     source.add_argument('--offline', action='store_true', help='test desktop with no NIC')
     source.add_argument('--wifi', action='store_true', help='use the image from smoke-wifi.sh')
     source.add_argument('--package', type=Path, help='directory containing the extracted ZIP')
+    parser.add_argument('--import-exe', action='store_true', help='test read-only host import')
     parser.add_argument('--virtio', action='store_true', help='use VirtIO KMS instead of VESA')
     parser.add_argument('--dual', action='store_true', help='also provide a client Ethernet NIC')
     parser.add_argument('--usb', action='store_true', help='boot the ISO as a raw USB drive')
     parser.add_argument('--uefi', action='store_true', help='boot with OVMF instead of SeaBIOS')
     parser.add_argument('--secure-boot', action='store_true', help='require Secure Boot in OVMF')
     args = parser.parse_args()
+    if args.import_exe and not args.offline:
+        parser.error('--import-exe requires --offline')
     if args.secure_boot:
         args.uefi = True
     if args.virtio and (args.uefi or args.usb or args.wifi):

@@ -141,8 +141,9 @@ void border(struct rect r, int radius, int inset, uint32_t edge, uint32_t inside
 }
 
 /* One diagonal colour ramp supplies every scan line, including previews. */
-void gradient(struct rect r, const uint32_t colors[3])
+void gradient(struct rect r, int theme)
 {
+	const uint32_t *colors = palettes[theme];
 	uint32_t ramp[MAX_WIDTH + MAX_HEIGHT];
 	int span;
 
@@ -423,16 +424,25 @@ void present_cells(int x, int cy, int start, int end, int rows)
 
 bool draw_mesh(struct rect r, const struct mesh *mesh, bool partial, bool allow_gpu)
 {
+	int scale = fb_width == MAX_WIDTH;
+	const struct glyph *g = &icons[POINTER][scale];
+	const struct pointer_shape shape = {
+		g->width, g->height, (const unsigned char *)g->alpha,
+		(const unsigned char *)icons[POINTER_FILL][scale].alpha
+	};
+	struct coverage dirty;
+
 	r = pixels(r);
-	if (allow_gpu && gpu_mesh(mesh, r.w, r.h)) {
+	if (allow_gpu && gpu_mesh(mesh, r.w, r.h, &shape)) {
 		viewport = r;
 		pending_mesh = true;
 		return true;
 	}
+	dirty = rasterize(&frame[r.y][r.x], r.w, r.h, mesh, partial && !viewport.w);
 	viewport.w = 0;
-	rasterize(&frame[r.y][r.x], r.w, r.h, mesh);
-	if (partial)
-		commit(r);
+	if (partial && dirty.left < dirty.right)
+		commit(RECT(r.x + dirty.left, r.y + dirty.top, dirty.right - dirty.left,
+			    dirty.bottom - dirty.top));
 	return false;
 }
 
@@ -532,19 +542,12 @@ void slide_window(struct rect to)
 	}
 }
 
-static bool over_view(struct rect r, bool read)
+static bool over_view(struct rect r)
 {
 	int x = viewport.x + placed.x - snapshot.x, y = viewport.y + placed.y - snapshot.y;
-	int l = r.x > x ? r.x : x;
-	int t = r.y > y ? r.y : y;
-	int right = r.x + r.w < x + viewport.w ? r.x + r.w : x + viewport.w;
-	int bottom = r.y + r.h < y + viewport.h ? r.y + r.h : y + viewport.h;
 
-	if (!viewport.w || l >= right || t >= bottom)
-		return false;
-	if (read)
-		gpu_sample(&patch[t - r.y][l - r.x], l - x, t - y, right - l, bottom - t);
-	return true;
+	return viewport.w && r.x < x + viewport.w && r.x + r.w > x &&
+	       r.y < y + viewport.h && r.y + r.h > y;
 }
 
 static void paint_cursor(int x, int y)
@@ -556,7 +559,7 @@ static void paint_cursor(int x, int y)
 		return;
 	if (x == pointer.x && y == pointer.y && pointer.w && !repaint_pointer)
 		return;
-	if (pointer.w && (x != pointer.x || y != pointer.y)) {
+	if (pointer.w && (x != pointer.x || y != pointer.y || over_view(pointer))) {
 		const uint32_t *src = &frame[pointer.y][pointer.x];
 
 		if (translated) {
@@ -572,8 +575,14 @@ static void paint_cursor(int x, int y)
 		h = fb_height - y;
 	pointer = RECT(x, y, w, h);
 	repaint_pointer = false;
+	if (over_view(pointer)) {
+		/* Overlay on the GPU. Reading even a single pixel serializes
+		 * the CPU and GPU on every animation frame under the pointer.
+		 */
+		fb_present(NULL, x, y, w, h, FB_POINTER, 0, 0);
+		return;
+	}
 	sample(pointer);
-	over_view(pointer, true);
 	frame = patch;
 	paint(g, 0, 0, BLACK);
 	paint(&icons[POINTER_FILL][fb_width == MAX_WIDTH], 0, 0, WHITE);
@@ -586,7 +595,7 @@ bool cursor(int x, int y)
 	if (pending_mesh) {
 		/* Compose after any full desktop paint, before the pointer. */
 		fb_present(NULL, viewport.x, viewport.y, viewport.w, viewport.h, FB_MESH, 0, 0);
-		repaint_pointer |= over_view(pointer, false);
+		repaint_pointer |= over_view(pointer);
 		pending_mesh = false;
 	}
 	paint_cursor(x, y);

@@ -3,6 +3,7 @@
 #define MINI_APPS_H
 
 #include "draw.h"
+#include "pe.h"
 
 /* Window content sizes; mouse coordinates are relative to that content. */
 #define GAME_W 510
@@ -12,10 +13,21 @@
 #define FILES_W 656
 #define FILES_H 406
 
+#define IMPORT_W 634
+#define IMPORT_H 397
+
+void importer_open(void);
+void importer_close(void);
+bool importer_update(void);
+void importer_click(int x, int y);
+void importer_key(int key);
+void importer_draw(struct rect area);
+
 #define STUDIO_W 646
 #define STUDIO_H 405
 
 void studio_open(void);
+void studio_suspend(void);
 void studio_turn(int dx, int dy);
 void studio_key(int key);
 bool studio_click(int x, int y);
@@ -42,6 +54,8 @@ void terminal_scroll(int lines);
 void terminal_draw(struct rect area, bool russian, bool partial);
 
 void files_open(void);
+bool files_reveal(const char *name);
+const wchar_t *exe_hint(enum pe_type type);
 void files_close(void);
 int files_fd(void);
 bool files_read(void);

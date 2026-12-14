@@ -47,7 +47,7 @@ usb() {
 	python3 mini/smoke.py --package "$package" --usb
 	python3 mini/smoke.py --package "$package" --usb --uefi
 	python3 mini/smoke.py --package "$package" --usb --secure-boot
-	python3 mini/smoke.py --offline --virtio
+	python3 mini/smoke.py --offline --virtio --import-exe
 }
 
 # Separate work trees for the two makes. Neither touches the ISO or the
