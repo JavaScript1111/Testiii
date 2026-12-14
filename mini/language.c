@@ -24,9 +24,10 @@ void set_language(enum language choice)
 	setenv("LANG", current == ENGLISH ? "en_US.UTF-8" : "ru_RU.UTF-8", 1);
 	/* These templates already belong to guest. Never open or clobber a
 	 * destination the serial user may have made while choosing a language.
+	 * A live restart may have already consumed this template.
 	 */
 	if (syscall(SYS_renameat2, AT_FDCWD, welcome, AT_FDCWD, "/home/guest/Welcome.txt",
-		    RENAME_NOREPLACE) && errno != EEXIST)
+		    RENAME_NOREPLACE) && errno != EEXIST && errno != ENOENT)
 		perror("Welcome.txt");
 }
 

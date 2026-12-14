@@ -8,6 +8,7 @@ MSG(STYLE, "Appearance", "Оформление")
 MSG(FILES, "Files", "Файлы")
 MSG(TERMINAL, "Terminal", "Терминал")
 MSG(SNAKE, "Snake", "Змейка")
+MSG(REBOOT, "Restart", "Перезагрузка")
 MSG(SHUTDOWN, "Shut down", "Выключить")
 MSG(OCEAN, "Ocean", "Океан")
 MSG(SUNSET, "Sunset", "Закат")
@@ -18,10 +19,30 @@ MSG(MEMORY, "Memory", "Память")
 MSG(DISPLAY, "Display", "Экран")
 MSG(MEM_SIZE, "%lu MiB", "%lu МиБ")
 MSG(WALLPAPER, "Desktop background", "Фон рабочего стола")
-MSG(UNTIL_SHUTDOWN, "Applies until you shut down.", "Выбор действует до выключения.")
+MSG(UNTIL_RESTART, "Applies until the next restart.", "До следующей перезагрузки.")
 MSG(START, "Start", "Пуск")
 MSG(OFFLINE, "Offline", "Без интернета")
 MSG(DISCONNECTED, "No network", "Нет сети")
+
+/* Restart */
+MSG(CLOSE_APPS, "All apps will close. Save your work first.",
+    "Все программы закроются. Сохраните изменения.")
+MSG(QUICK, "Quick restart", "Быстрая перезагрузка")
+MSG(RESTART_SERVICES, "Restart services. Keep the kernel and files.",
+    "Перезапуск служб. Ядро и файлы останутся.")
+MSG(FULL, "Full reboot", "Полная перезагрузка")
+MSG(RELOAD_KERNEL, "Boot the kernel again. All files in RAM will be lost.",
+    "Новая загрузка ядра. Файлы в ОЗУ пропадут.")
+MSG(KEEP_ROOT, "Keep root access and your password.", "Права root и пароль сохранятся.")
+MSG(KEEP_GUEST, "Stay as guest. Keep the root password.",
+    "Останетесь гостем. Пароль root не изменится.")
+MSG(RESET_RAM, "Return to guest and reset the root password.",
+    "Вход как guest. Пароль root сбросится.")
+MSG(RESTART_FAILED, "Could not save your login. Restart cancelled.",
+    "Не удалось сохранить права. Перезагрузка отменена.")
+MSG(RESTART_KEYS, "↑  ↓   Select     Enter   Restart     Esc   Cancel",
+    "↑  ↓   Выбрать     Enter   Перезагрузить     Esc   Отмена")
+MSG(RESTART_NOW, "Restart now", "Перезагрузить")
 
 /* Network setup and status */
 MSG(WRONG_PASSWORD, "Incorrect password. Try again.", "Неверный пароль. Попробуйте ещё раз.")
@@ -203,11 +224,13 @@ MSG(UNLOCK, "Enter the root password", "Введите пароль root")
 MSG(SWITCH_INFO, "Terminal and Files will restart with full access.",
     "Терминал и «Файлы» получат полные права.")
 MSG(SWITCH_INFO_2, "Any running terminal jobs will stop.",
-    "Оба сеанса и их задачи будут завершены.")
-MSG(KEY_HINT, "8–64 characters · US keyboard · Until shutdown",
-    "8–64 символа · Раскладка EN · До выключения")
+    "Текущие сеансы и задачи будут завершены.")
+MSG(KEY_HINT, "8–64 characters · US keyboard · In RAM only",
+    "8–64 символа · Раскладка EN · Только в ОЗУ")
 MSG(MISMATCH, "Passwords differ. Start again.", "Пароли не совпали. Начните заново.")
 MSG(AUTH_FAILED, "Root unavailable. Try again.", "Root недоступен. Повторите попытку.")
+MSG(BAD_LOGIN, "Invalid login data. Power off and start again.",
+    "Ошибка данных входа. Выключите и включите систему.")
 MSG(CHECK_PASSWORD, "Checking...", "Проверка...")
 MSG(TRY_LATER, "Please wait a moment.", "Подождите немного.")
 MSG(TOO_SHORT, "Use 8–64 characters, not just spaces.", "Нужно 8–64 символа, не одни пробелы.")

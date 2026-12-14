@@ -6,11 +6,13 @@
 #include <sys/utsname.h>
 #include <wchar.h>
 
-enum desktop_action { DESK_NONE, DESK_NETWORK, DESK_POWER };
+enum desktop_action { DESK_NONE, DESK_NETWORK, DESK_POWER, DESK_RESTART, DESK_REBOOT };
 
 enum desktop_action desktop_key(int key, int mods);
 bool desktop_russian(void);
 bool desktop_root(void);
+void desktop_init(void);
+void desktop_background(void);
 void desktop_char(wchar_t code);
 void desktop_scroll(int steps);
 double desktop_update(bool visible);

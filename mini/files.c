@@ -606,7 +606,7 @@ static void draw_preview(struct rect area)
 		text(DETAIL, x + 180, y + 382, GRAY, tr(UI_LINE),
 		     offset + 1, count, clipped ? tr(UI_TRUNCATED) : L"PgUp / PgDn");
 	}
-	text(DETAIL, x + 16, y + 382, BLUE, tr(UI_TO_FOLDER));
+	text(DETAIL, x + 16, y + 382, BLACK, tr(UI_TO_FOLDER));
 }
 
 static void draw_dialog(struct rect area, bool russian)
@@ -651,7 +651,7 @@ void files_draw(struct rect area, bool russian)
 	box(RECT(x + 1, y + 1, FILES_W - 2, FILES_H - 14), 0, WHITE);
 	box(RECT(x + 14, y + FILES_H - 14, FILES_W - 28, 13), 0, WHITE);
 	box(at(area, up), 9, PAPER);
-	icon(BACK, x + 36, y + 31, BLUE);
+	icon(BACK, x + 36, y + 31, BLACK);
 	box(at(area, RECT(66, 10, view == LIST ? 368 : 575, 42)), 9, PAPER);
 	value(SMALL, x + 79, y + 31, view == LIST ? 342 : 548, INK,
 	      view == PREVIEW ? current()->name : path, false);

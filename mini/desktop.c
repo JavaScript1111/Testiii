@@ -3,6 +3,7 @@
 #include "desktop.h"
 #include "apps.h"
 #include "auth.h"
+#include "restart.h"
 #include <stdlib.h>
 #include <sys/sysinfo.h>
 #include <time.h>
@@ -11,20 +12,23 @@
 #define TITLE_H 52
 #define PER_COLUMN 3
 
-enum item { COMPUTER, NETWORK, STYLE, FILES, TERMINAL, SNAKE, SHUTDOWN, NONE };
+enum item {
+	COMPUTER, NETWORK, STYLE, FILES, TERMINAL, SNAKE, APP_COUNT,
+	RESTART = APP_COUNT, SHUTDOWN, NONE
+};
 
 static const struct {
 	enum message label;
 	enum artwork image;
-	const wchar_t *key;
 } items[] = {
 	[COMPUTER] = { UI_COMPUTER, ART_COMPUTER },
-	[NETWORK] = { UI_NETWORK, ART_NETWORK, L"F9" },
+	[NETWORK] = { UI_NETWORK, ART_NETWORK },
 	[STYLE] = { UI_STYLE, ART_APPEARANCE },
-	[FILES] = { UI_FILES, ART_FILES, L"F1" },
-	[TERMINAL] = { UI_TERMINAL, ART_TERMINAL, L"F2" },
-	[SNAKE] = { UI_SNAKE, ART_SNAKE, L"F3" },
-	[SHUTDOWN] = { .label = UI_SHUTDOWN, .key = L"F10" },
+	[FILES] = { UI_FILES, ART_FILES },
+	[TERMINAL] = { UI_TERMINAL, ART_TERMINAL },
+	[SNAKE] = { UI_SNAKE, ART_SNAKE },
+	[RESTART] = { .label = UI_REBOOT },
+	[SHUTDOWN] = { .label = UI_SHUTDOWN },
 };
 
 static struct rect positions[] = {
@@ -39,16 +43,16 @@ static const struct {
 	enum message name;
 	uint32_t stops[3];
 } themes[] = {
-	{ UI_OCEAN, { 0x101a46, 0x244fd7, 0x59e1ff } },
+	{ UI_OCEAN, { 0x0e173d, 0x1f44b9, 0x4dc3e0 } },
 	{ UI_SUNSET, { 0x29154b, 0x96368c, 0xff9c65 } },
 	{ UI_GRAPHITE, { 0x141414, 0x555555, 0xcecece } },
 };
 
 static const struct rect start = { 10, 546, 122, 48 }, tray = { 462, 540, 210, 60 };
-static const struct rect clock_box = { 674, 540, 126, 60 }, menu_box = { 10, 115, 288, 415 };
+static const struct rect clock_box = { 674, 540, 126, 60 }, menu_box = { 10, 66, 288, 464 };
 static struct rect window;
 static enum item opened = NONE;
-static bool running[SHUTDOWN], russian[SHUTDOWN];
+static bool running[APP_COUNT], russian[APP_COUNT];
 static int focus = -1;
 static size_t theme;
 static bool menu, redraw, content, dragging, admin;
@@ -74,6 +78,11 @@ static struct rect control(int i)
 	return RECT(window.x + window.w - 54 - 46 * i, window.y + 4, 46, 44);
 }
 
+static bool has_access_button(void)
+{
+	return opened == FILES || opened == TERMINAL;
+}
+
 static struct rect access_button(void)
 {
 	int w = admin ? 208 : 140;
@@ -91,13 +100,23 @@ static struct rect client(void)
 	return RECT(window.x, window.y + TITLE_H, window.w, window.h - TITLE_H);
 }
 
+void desktop_init(void)
+{
+	admin = auth_resume();
+}
+
+void desktop_background(void)
+{
+	gradient(RECT(0, 0, WIDTH, HEIGHT), themes[theme].stops);
+}
+
 bool desktop_root(void)
 {
 	return admin;
 }
 
 /* Never upgrade an existing process, PTY, working directory or file request.
- * The privileged lifetime is tied to the new shell, not its window focus.
+ * Files can be the only open app, including after a live restart.
  */
 static void switch_user(bool root)
 {
@@ -112,6 +131,11 @@ static void switch_user(bool root)
 			terminal_open();
 		}
 	}
+	/* Also cover a normal reboot from the root shell. Record logout
+	 * immediately, not just when the restart dialog is confirmed.
+	 */
+	if (auth_retained())
+		auth_save(admin);
 	if (running[FILES])
 		files_open();
 	redraw = true;
@@ -133,7 +157,7 @@ static void hide_window(bool close)
 		snake_pause();
 	if (close && opened != NONE) {
 		running[opened] = russian[opened] = false;
-		if (opened == TERMINAL && admin)
+		if (admin && (opened == TERMINAL || (opened == FILES && !running[TERMINAL])))
 			switch_user(false);
 		else if (opened == TERMINAL)
 			terminal_close();
@@ -156,6 +180,10 @@ static enum desktop_action launch(enum item item)
 		return DESK_NETWORK;
 	if (item == SHUTDOWN)
 		return DESK_POWER;
+	if (item == RESTART) {
+		restart_open();
+		return DESK_NONE;
+	}
 	if (item == FILES)
 		files_open();
 	if (!running[item]) {
@@ -170,19 +198,19 @@ static enum desktop_action launch(enum item item)
 	return DESK_NONE;
 }
 
-static void toggle_menu(void)
+static void toggle_menu(bool keyboard)
 {
 	menu = !menu;
 	if (opened == SNAKE)
 		snake_pause();
 	dragging = false;
-	focus = menu ? 0 : -1;
+	focus = menu && keyboard ? 0 : -1;
 	redraw = true;
 }
 
 enum desktop_action desktop_key(int key, int mods)
 {
-	int count = menu ? NONE : SHUTDOWN;
+	int count = menu ? NONE : APP_COUNT;
 
 	if (auth_visible()) {
 		auth_key(key);
@@ -190,26 +218,26 @@ enum desktop_action desktop_key(int key, int mods)
 		content = true;
 		return DESK_NONE;
 	}
-	if (key == GLFW_KEY_F9)
-		return launch(NETWORK);
-	if (key >= GLFW_KEY_F1 && key <= GLFW_KEY_F3)
-		return launch(FILES + (key - GLFW_KEY_F1));
+	if (restart_visible()) {
+		redraw = true;
+		return restart_key(key);
+	}
 	if (key == GLFW_KEY_LEFT_SUPER || key == GLFW_KEY_RIGHT_SUPER) {
-		toggle_menu();
+		toggle_menu(true);
 	} else if (key == GLFW_KEY_ESCAPE) {
 		if (menu)
-			toggle_menu();
+			toggle_menu(false);
 		else if (opened == FILES && files_key(key))
 			content = true;
 		else
 			hide_window(true);
 		focus = -1;
 	} else if (!menu && opened != NONE) {
-		if (key == GLFW_KEY_F8 && (opened == FILES || opened == TERMINAL)) {
+		if (key == GLFW_KEY_F8 && has_access_button()) {
 			russian[opened] = !russian[opened];
 		} else if (opened == SNAKE) {
 			snake_key(key);
-		} else if (opened == TERMINAL && key == GLFW_KEY_F6) {
+		} else if (has_access_button() && key == GLFW_KEY_F6) {
 			toggle_access();
 		} else if (opened == TERMINAL) {
 			terminal_key(key, mods);
@@ -240,7 +268,7 @@ enum desktop_action desktop_key(int key, int mods)
 
 bool desktop_russian(void)
 {
-	return !auth_visible() && !menu && opened != NONE && russian[opened];
+	return !auth_visible() && !restart_visible() && !menu && opened != NONE && russian[opened];
 }
 
 void desktop_char(wchar_t ch)
@@ -250,7 +278,7 @@ void desktop_char(wchar_t ch)
 		content = true;
 		return;
 	}
-	if (menu)
+	if (menu || restart_visible())
 		return;
 	if (opened == TERMINAL)
 		terminal_char(ch);
@@ -263,7 +291,7 @@ void desktop_char(wchar_t ch)
 
 void desktop_scroll(int steps)
 {
-	if (menu || auth_visible())
+	if (menu || auth_visible() || restart_visible())
 		return;
 	if (opened == TERMINAL)
 		terminal_scroll(steps);
@@ -286,10 +314,6 @@ void desktop_move(int x, int y)
 		if (window.y + window.h > BAR_Y)
 			window.y = BAR_Y - window.h;
 		positions[opened] = window;
-	} else if (menu) {
-		for (int i = 0; i < NONE; i++)
-			if (contains(entry(i), x, y))
-				focus = i;
 	}
 }
 
@@ -299,7 +323,7 @@ static void click_window(int x, int y)
 		hide_window(true);
 	} else if (contains(control(1), x, y)) {
 		hide_window(false);
-	} else if (opened == TERMINAL && contains(access_button(), x, y)) {
+	} else if (has_access_button() && contains(access_button(), x, y)) {
 		toggle_access();
 	} else if (y < window.y + TITLE_H) {
 		dragging = true;
@@ -339,15 +363,19 @@ enum desktop_action desktop_click(int x, int y, bool pressed)
 		content = true;
 		return DESK_NONE;
 	}
+	if (restart_visible()) {
+		redraw = true;
+		return restart_click(x, y);
+	}
 	if (contains(start, x, y)) {
-		toggle_menu();
+		toggle_menu(false);
 		return DESK_NONE;
 	}
 	if (menu) {
 		for (int i = 0; i < NONE; i++)
 			if (contains(entry(i), x, y))
 				return launch(i);
-		toggle_menu();
+		toggle_menu(false);
 		if (y < BAR_Y)
 			return DESK_NONE;
 	}
@@ -361,7 +389,7 @@ enum desktop_action desktop_click(int x, int y, bool pressed)
 		click_window(x, y);
 		return DESK_NONE;
 	}
-	for (int i = 0; i < SHUTDOWN; i++) {
+	for (int i = 0; i < APP_COUNT; i++) {
 		if (contains(shortcut(i), x, y))
 			return launch(i);
 		if (contains(pin(i), x, y)) {
@@ -376,7 +404,7 @@ enum desktop_action desktop_click(int x, int y, bool pressed)
 static void draw_shortcuts(void)
 {
 	gradient(RECT(0, 0, WIDTH, BAR_Y), themes[theme].stops);
-	for (int i = 0; i < SHUTDOWN; i++) {
+	for (int i = 0; i < APP_COUNT; i++) {
 		struct rect r = shortcut(i);
 
 		if (!menu && focus == i)
@@ -416,7 +444,7 @@ static void draw_style(void)
 		center(BODY, RECT(r.x, r.y + r.h + 6, r.w, 34),
 		       active ? BLUE : INK, tr(themes[i].name));
 	}
-	text(SMALL, window.x + 24, window.y + 292, GRAY, tr(UI_UNTIL_SHUTDOWN));
+	text(SMALL, window.x + 24, window.y + 292, GRAY, tr(UI_UNTIL_RESTART));
 }
 
 static void draw_client(void)
@@ -436,7 +464,7 @@ static void draw_window(const struct utsname *system)
 	border(window, 14, 1, EDGE, WHITE);
 	artwork(items[opened].image, x + 30, y + 26, SMALL_ICON);
 	text(BOLD, x + 56, y + 26, INK, L"%ls", tr(items[opened].label));
-	if (opened == TERMINAL) {
+	if (has_access_button()) {
 		struct rect r = access_button();
 
 		box(r, 9, admin ? RED : PAPER);
@@ -444,11 +472,6 @@ static void draw_window(const struct utsname *system)
 		r.x += 36;
 		r.w -= 42;
 		center(DETAIL, r, admin ? WHITE : INK, tr(admin ? UI_ROOT_OFF : UI_ROOT_ON));
-	} else if (admin && opened == FILES) {
-		struct rect r = RECT(x + 144, y + 11, 66, 30);
-
-		box(r, 8, RED);
-		center(DETAIL, r, WHITE, L"root");
 	}
 	icon(MINIMIZE, control(1).x + 23, y + 26, INK);
 	icon(CLOSE, control(0).x + 23, y + 26, INK);
@@ -471,11 +494,11 @@ static void draw_entry(int i)
 		box(r, 9, MIST);
 	if (i == SHUTDOWN)
 		icon(POWER, 47, cy, RED);
+	else if (i == RESTART)
+		icon(REFRESH, 47, cy, INK);
 	else
 		artwork(items[i].image, 47, cy, SMALL_ICON);
 	text(SMALL, 77, cy, INK, L"%ls", tr(items[i].label));
-	if (items[i].key)
-		center(DETAIL, RECT(224, r.y, 53, r.h), GRAY, items[i].key);
 }
 
 static void draw_menu(void)
@@ -496,7 +519,7 @@ static void draw_bar(void)
 	icon(MARK, 39, 570, BLUE);
 	text(BOLD, 68, 570, INK, tr(UI_START));
 	box(RECT(141, 554, 1, 32), 0, EDGE);
-	for (int i = 0; i < SHUTDOWN; i++) {
+	for (int i = 0; i < APP_COUNT; i++) {
 		struct rect r = pin(i);
 		bool active = opened == (enum item)i;
 
@@ -529,7 +552,8 @@ double desktop_update(bool visible)
 {
 	bool granted;
 
-	if (terminal_requested() && visible && opened == TERMINAL && !menu && !auth_visible())
+	if (terminal_requested() && visible && opened == TERMINAL && !menu &&
+	    !auth_visible() && !restart_visible())
 		toggle_access();
 	if (auth_update(&granted)) {
 		content = true;
@@ -538,7 +562,7 @@ double desktop_update(bool visible)
 	}
 	if (terminal_read() && opened == TERMINAL && !auth_visible())
 		content = true;
-	if (admin && !terminal_active())
+	if (admin && running[TERMINAL] && !terminal_active())
 		switch_user(false);
 	if (files_read() && opened == FILES)
 		content = true;
@@ -569,10 +593,16 @@ void desktop_draw(const struct network *net, const struct utsname *system, bool 
 	bool moved = window.x != old.x || window.y != old.y;
 
 	full |= redraw;
+	if (restart_visible()) {
+		if (full)
+			restart_draw();
+		redraw = content = false;
+		return;
+	}
 	if (auth_visible()) {
 		/* No guest-rendered content on the password screen. */
 		if (full)
-			gradient(RECT(0, 0, WIDTH, HEIGHT), themes[theme].stops);
+			desktop_background();
 		if (full || content)
 			auth_draw(full);
 		redraw = content = false;
@@ -599,9 +629,11 @@ void desktop_draw(const struct network *net, const struct utsname *system, bool 
 		draw_client();
 		present(client());
 	} else if (menu && focus != last_focus) {
-		draw_entry(last_focus);
+		if (last_focus >= 0) {
+			draw_entry(last_focus);
+			present(entry(last_focus));
+		}
 		draw_entry(focus);
-		present(entry(last_focus));
 		present(entry(focus));
 	}
 	last_focus = focus;

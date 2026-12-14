@@ -1,13 +1,25 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
-mount -t devtmpfs none /dev
-mkdir -p /dev/pts
-mount -t devpts none /dev/pts
-mount -t proc none /proc
-mount -t sysfs none /sys
-# A fresh terminal session must not inherit any jobs from the previous one.
-if mount -t cgroup2 none /sys/fs/cgroup; then
-	mkdir /sys/fs/cgroup/terminal
+if [ "${RUNLEVEL:-}" = live ]; then
+	# PID 1 was re-execed. Keep the existing mounts, not another layer of
+	# devpts or cgroups. Discard stale control sockets and network leases.
+	rm -f /run/wpa/wlan0 /run/wpa/wpa_ctrl_* /run/udhcpc.pid /run/lease /run/lease.new
+	rm -f /etc/resolv.conf /etc/resolv.new
+	for dev in eth0 wlan0; do
+		if [ -d "/sys/class/net/$dev" ]; then
+			ip -4 addr flush dev "$dev"
+		fi
+	done
+else
+	mount -t devtmpfs none /dev
+	mkdir -p /dev/pts
+	mount -t devpts none /dev/pts
+	mount -t proc none /proc
+	mount -t sysfs none /sys
+	# A fresh terminal session must not inherit any jobs from the previous one.
+	if mount -t cgroup2 none /sys/fs/cgroup; then
+		mkdir /sys/fs/cgroup/terminal
+	fi
 fi
 
 ip link set lo up

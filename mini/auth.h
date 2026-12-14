@@ -5,6 +5,14 @@
 #include <stdbool.h>
 #include <wchar.h>
 
+/* Restore an existing login, never a running process. A VM memory page
+ * can track role changes even across a kernel reboot. Otherwise save only
+ * on a confirmed userspace restart and consume the record on startup.
+ */
+bool auth_resume(void);
+bool auth_retained(void);
+bool auth_save(bool root);
+
 bool auth_visible(void);
 void auth_open(void);
 void auth_cancel(void);

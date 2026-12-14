@@ -66,6 +66,7 @@ def guest_console(vm, args):
             or b'\nrc=0\n' not in output):
         raise RuntimeError(output.decode(errors='replace'))
     require(vm, b'! su && ! fileops --root && [ ! -w /sys/fs/cgroup/terminal/cgroup.kill ]')
+    require(vm, b'[ ! -x /run/start ] && [ ! -r /sys/bus/pci/devices/0000:00:1c.0/resource2 ]')
     if not args.wifi:
         output = console(vm, b'[ -d /run/wpa ] && [ ! -x /run/wpa ]; echo rc=$?')
         if b'\nrc=0\n' not in output:
@@ -188,6 +189,11 @@ def click(stream, x, y):
         sleep(0.05)
 
 
+def taskbar(stream, app):
+    apps = ('computer', 'network', 'appearance', 'files', 'terminal', 'snake')
+    click(stream, 174 + 51 * apps.index(app), 570)
+
+
 def wait_for_screen(stream, ppm, state, matches):
     end = monotonic() + 22
     while monotonic() < end:
@@ -257,16 +263,24 @@ def connected(stream, ppm, wired):
 def desktop(stream, ppm):
     return wait_for_screen(stream, ppm, 'desktop, gradient and taskbar',
                            lambda im: im.getpixel((144, 544)) == PAPER and
-                           im.getpixel((710, 40))[2] > 220 and
-                           im.getpixel((300, 505))[2] < 180 and
-                           im.getpixel((510, 245))[2] > 200 > im.getpixel((510, 245))[0] and
+                           im.getpixel((710, 40)) == (67, 169, 216) and
+                           im.getpixel((300, 505))[2] < 150 and
+                           185 < im.getpixel((510, 245))[2] < 200 and
                            im.getpixel((214, 400))[2] > im.getpixel((214, 400))[0])
 
 
 def desktop_controls(stream, ppm):
+    # App launch keys must not open a window or leave the desktop.
+    for code in ('f1', 'f2', 'f3', 'f9'):
+        key(stream, code)
+        desktop(stream, ppm)
     click(stream, 56, 570)
     wait_for_screen(stream, ppm, 'Start menu', lambda im: im.getpixel((20, 268)) == WHITE)
-    click(stream, 114, 202)
+    qmp(stream, 'input-send-event', events=pointer(212, 343))
+    wait_for_screen(stream, ppm, 'no highlight on mouseover',
+                    lambda im: BLACK in im.crop((208, 340, 238, 374)).getdata() and
+                    im.getpixel((270, 348)) == im.getpixel((270, 154)) == WHITE)
+    click(stream, 114, 153)
 
     def window():
         wait_for_screen(stream, ppm, 'system window',
@@ -276,8 +290,15 @@ def desktop_controls(stream, ppm):
     window()
     click(stream, 593, 130)  # Minimize and restore from the taskbar.
     desktop(stream, ppm)
-    click(stream, 178, 570)
+    taskbar(stream, 'computer')
     window()
+    for down, x, y in [(True, 353, 132), (False, 403, 172)]:
+        button = {'type': 'btn', 'data': {'button': 'left', 'down': down}}
+        qmp(stream, 'input-send-event', events=pointer(x, y) + [button])
+        sleep(0.1)
+    wait_for_screen(stream, ppm, 'window moved by dragging its title',
+                    lambda im: im.getpixel((246, 285)) == WHITE and
+                    im.getpixel((196, 250))[0] < 120)
     key(stream, 'esc')
     click(stream, 78, 280)
     wait_for_screen(stream, ppm, 'gradient choices',
@@ -353,13 +374,16 @@ def check_apps(vm, stream, ppm, lang):
     def rejected():
         screen('operation rejected', lambda im: RED in im.crop((222, 286, 700, 315)).getdata())
 
-    key(stream, 'f1')
+    taskbar(stream, 'files')
     row()
+    screen('black Back arrow', lambda im: BLACK in im.crop((162, 87, 190, 115)).getdata() and
+           BLUE not in im.crop((155, 81, 197, 121)).getdata())
     key(stream, 'end')
     key(stream, 'ret')
     screen('text preview', lambda im: im.getpixel((368, 316)) == PAPER and
-           INK in im.crop((164, 142, 250, 158)).getdata())
-    key(stream, 'esc')
+           INK in im.crop((164, 142, 250, 158)).getdata() and
+           BLACK in im.crop((156, 440, 285, 464)).getdata())
+    click(stream, 176, 100)
     key(stream, 'ctrl', 'c')
     place(199)  # Documents
     key(stream, 'ctrl', 'v')
@@ -420,7 +444,7 @@ def check_apps(vm, stream, ppm, lang):
     key(stream, 'esc')
     key(stream, 'esc')
     desktop(stream, ppm)
-    click(stream, 378, 570)
+    taskbar(stream, 'terminal')
     prompt(stream, ppm, 171)
     type_keys(stream, 'sleep 30\n')
     key(stream, 'ctrl', 'c')
@@ -436,64 +460,72 @@ def check_apps(vm, stream, ppm, lang):
     print('OK: PNGs, guest PTY, UTF-8, shared files, previews, copy, move, delete and denials')
 
 
+def password_dialog(stream, ppm, error=False):
+    wait_for_screen(stream, ppm, 'root password' + (' rejected' if error else ''),
+                    lambda im: im.getpixel((151, 342)) == (RED if error else BLUE) and
+                    im.getpixel((170, 337)) == BLUE and im.getpixel((518, 430)) == BLUE)
+
+
+def processes(vm, root, background=False, terminal=True):
+    # The shell and file worker may not finish exec in the same order.
+    user = b'root' if root else b'guest'
+    users = [b'guest', user] if terminal else [b'guest']
+    end = monotonic() + 5
+    while monotonic() < end:
+        rows = [line.split() for line in console(vm, b'ps').splitlines()]
+        shells = sorted(r[1] for r in rows if r[-2:] == [b'/bin/sh', b'-i'])
+        workers = [r[1] for r in rows if r[4:5] == [b'/bin/fileops']]
+        jobs = [r[1] for r in rows if r[-2:] == [b'sleep', b'73']]
+        if (shells == users and workers == [user]
+                and jobs == ([user] if background else [])):
+            return
+        sleep(0.1)
+    raise RuntimeError('Incorrect session identities or leftover jobs')
+
+
+def files_home(stream, ppm, root):
+    badge = RED if root else PAPER
+    wait_for_screen(stream, ppm, 'fresh home and empty clipboard',
+                    lambda im: im.getpixel((663, 33)) == im.getpixel((688, 550)) == badge and
+                    im.getpixel((694, 105)) == PAPER and im.getpixel((301, 156)) == HIGHLIGHT and
+                    im.getpixel((580, 177)) == HIGHLIGHT)
+
+
 def check_access(vm, stream, ppm):
     def screen(state, matches):
         wait_for_screen(stream, ppm, state, matches)
 
-    def dialog(error=False):
-        screen('root password' + (' rejected' if error else ''),
-               lambda im: im.getpixel((151, 342)) == (RED if error else BLUE) and
-               im.getpixel((170, 337)) == BLUE and im.getpixel((518, 430)) == BLUE)
-
-    def processes(root, background=False):
-        # The shell and file worker may not finish exec in the same order.
-        user = b'root' if root else b'guest'
-        end = monotonic() + 5
-        while monotonic() < end:
-            rows = [line.split() for line in console(vm, b'ps').splitlines()]
-            shells = sorted(r[1] for r in rows if r[-2:] == [b'/bin/sh', b'-i'])
-            workers = [r[1] for r in rows if r[4:5] == [b'/bin/fileops']]
-            jobs = [r[1] for r in rows if r[-2:] == [b'sleep', b'73']]
-            if (shells == [b'guest', user] and workers == [user]
-                    and jobs == ([user] if background else [])):
-                return
-            sleep(0.1)
-        raise RuntimeError('Incorrect session identities or leftover jobs')
-
     def files(root):
-        key(stream, 'f1')
-        screen('fresh home and empty clipboard',
-               lambda im: im.getpixel((300, 34)) == (RED if root else WHITE) and
-               im.getpixel((694, 105)) == PAPER and im.getpixel((301, 156)) == HIGHLIGHT and
-               im.getpixel((580, 177)) == HIGHLIGHT)
-        processes(root)
+        taskbar(stream, 'files')
+        files_home(stream, ppm, root)
+        processes(vm, root)
         key(stream, 'ctrl', 'x')
         screen('file clipboard', lambda im: im.getpixel((694, 105)) == HIGHLIGHT)
 
     # The operator selects a new, disposable password at runtime, never via
     # argv, a preinstalled account or a privileged test backdoor.
     password = 'T!' + token_hex(4)
-    key(stream, 'f2')
+    taskbar(stream, 'terminal')
     prompt(stream, ppm)
     files(False)
-    key(stream, 'f2')
+    taskbar(stream, 'terminal')
     key(stream, 'f6')
-    dialog()
-    key(stream, 'f9')  # No app shortcuts or shell input through the modal.
+    password_dialog(stream, ppm)
+    key(stream, 'meta_l')  # No Start menu or shell input through the modal.
     key(stream, 'ret')
-    dialog(error=True)
+    password_dialog(stream, ppm, error=True)
     key(stream, 'esc')
     prompt(stream, ppm)
     type_keys(stream, 'su\n')
-    dialog()
+    password_dialog(stream, ppm)
     type_keys(stream, password)
     screen('masked root password',
            lambda im: all(im.getpixel((171 + 7 * i, 342)) == INK for i in range(len(password))))
     key(stream, 'ret')
-    dialog()
+    password_dialog(stream, ppm)
     type_keys(stream, password + 'z\n')  # Confirmation does not match.
-    dialog(error=True)
-    processes(False)
+    password_dialog(stream, ppm, error=True)
+    processes(vm, False)
     type_keys(stream, password + '\n' + password + '\n')
     prompt(stream, ppm, root=True)
     files(True)
@@ -503,36 +535,142 @@ def check_access(vm, stream, ppm):
     type_keys(stream, 'admin\n')
     screen('root file created', lambda im: im.getpixel((301, 328)) == HIGHLIGHT)
     require(vm, b'[ -f /etc/admin ] && [ ! -w /etc/admin ] && [ "$(id -u)" = 1000 ]')
-    key(stream, 'f2')
+    taskbar(stream, 'terminal')
     prompt(stream, ppm, root=True)
     type_keys(stream, 'umask 022;id>/etc/r;pwd>>/etc/r;sleep 73 &\n')
-    processes(True, background=True)
+    processes(vm, True, background=True)
     output = console(vm, b'cat /etc/r')
     if b'uid=0(root) gid=0(root) groups=0(root)\n/root\n' not in output:
         raise RuntimeError('The graphical shell did not become root in /root')
     type_keys(stream, 'exit\n')
     prompt(stream, ppm)
     files(False)  # Neither the root worker, clipboard nor sleep may survive.
-    key(stream, 'f2')
+    taskbar(stream, 'terminal')
     key(stream, 'f8')  # Root passwords must still use US keys.
     click(stream, 594, 40)
-    dialog()
+    password_dialog(stream, ppm)
     type_keys(stream, password + 'z\n')
-    dialog(error=True)
-    processes(False)
+    password_dialog(stream, ppm, error=True)
+    processes(vm, False)
     console(vm, b'sleep 2')  # Failed authentication has a guest-side cooldown.
     type_keys(stream, password + '\n')
     prompt(stream, ppm, root=True)
-    processes(True)
+    processes(vm, True)
     key(stream, 'f6')
     prompt(stream, ppm)
-    processes(False)
+    processes(vm, False)
     key(stream, 'esc')
-    key(stream, 'f1')
+    taskbar(stream, 'files')
     click(stream, 765, 45)  # Close Files, even if the refresh is still underway.
     desktop(stream, ppm)
     require(vm, b'[ ! -e /dev/pts/0 ] && [ ! -w /etc ]')
     print('OK: su/F6, cancellation, mismatch, wrong password, root Files and PTY, guest logout')
+    return password
+
+
+def check_restarts(vm, stream, ppm, args, password):
+    # Run both like a stand-alone ISO (no dedicated memory) and through
+    # the shipped BIOS launcher. Do not infer privilege from a badge alone.
+    retained = not args.offline
+    if retained:
+        require(vm, b'[ -e /sys/bus/pci/devices/0000:00:1c.0/resource2 ]')
+    else:
+        require(vm, b'[ ! -e /sys/bus/pci/devices/0000:00:1c.0/resource2 ]')
+    mounts = console(vm, b'cat /proc/mounts')
+
+    def menu():
+        click(stream, 56, 570)
+        click(stream, 136, 445)
+        wait_for_screen(stream, ppm, 'Quick restart selected',
+                        lambda im: im.getpixel((159, 205)) == im.getpixel((408, 470)) == BLUE)
+
+    def restart(full, root):
+        require(vm, b'touch marker')
+        if full:
+            # Reach Restart with the keyboard alone. Select the full reboot.
+            for code in ('meta_l', 'up', 'up', 'ret', 'down'):
+                key(stream, code)
+            wait_for_screen(stream, ppm, 'Full reboot selected',
+                            lambda im: im.getpixel((159, 303)) == im.getpixel((408, 470)) == RED)
+            key(stream, 'ret')
+        else:
+            menu()
+            click(stream, 527, 486)
+        guest_console(vm, args)  # Fresh serial login; must still be unprivileged.
+        jobs = console(vm, b'ps')
+        if (b'/bin/init live' in jobs) == full or b'sleep 73' in jobs or b'/bin/fileops' in jobs:
+            raise RuntimeError('Incorrect init or leftover applications after restart')
+        if mounts != console(vm, b'cat /proc/mounts'):
+            raise RuntimeError('Changed or stacked mounts after restart')
+        require(vm, b'[ ! -e marker ]' if full else b'[ -f marker ]')
+        require(vm, b'[ ! -e /dev/pts/0 ]')
+        choose_language(vm, stream, ppm, args)
+        if args.offline:
+            key(stream, 'f7')
+        else:
+            connected(stream, ppm, True)
+            key(stream, 'ret')
+        desktop(stream, ppm)
+        taskbar(stream, 'files')
+        files_home(stream, ppm, root)
+        processes(vm, root, terminal=False)
+
+    # Enter root directly from Files, with no shell open. Cancel once.
+    taskbar(stream, 'files')
+    files_home(stream, ppm, False)
+    click(stream, 594, 40)
+    password_dialog(stream, ppm)
+    type_keys(stream, password + '\n')
+    files_home(stream, ppm, True)
+    processes(vm, True, terminal=False)
+    menu()
+    click(stream, 210, 318)
+    key(stream, 'esc')
+    files_home(stream, ppm, True)
+    restart(full=False, root=True)
+    require(vm, b'[ -f /etc/admin ] && [ ! -w /etc/admin ]')
+    click(stream, 194, 328)
+    wait_for_screen(stream, ppm, 'system folder', lambda im: im.getpixel((301, 328)) == HIGHLIGHT)
+    key(stream, 'insert')
+    type_keys(stream, 'again\n')
+    wait_for_screen(stream, ppm, 'root write after restart',
+                    lambda im: im.getpixel((301, 328)) == HIGHLIGHT)
+    require(vm, b'[ -f /etc/again ] && [ ! -w /etc/again ]')
+
+    # Closing Files as the only privileged app must revoke the saved role.
+    # The verifier must still reject a wrong password and accept the old one.
+    click(stream, 765, 45)
+    desktop(stream, ppm)
+    restart(full=retained, root=False)
+    key(stream, 'f6')
+    password_dialog(stream, ppm)
+    type_keys(stream, password + 'z\n')
+    password_dialog(stream, ppm, error=True)
+    processes(vm, False, terminal=False)
+    console(vm, b'sleep 2')
+    type_keys(stream, password + '\n')
+    files_home(stream, ppm, True)
+    taskbar(stream, 'terminal')
+    prompt(stream, ppm, root=True)
+    type_keys(stream, 'sleep 73 &\n')
+    processes(vm, True, background=True)
+    restart(full=True, root=retained)
+    require(vm, b'[ ! -e /etc/admin ] && [ ! -e /etc/again ]')
+    if not retained:
+        # On a fresh, diskless boot root must still be usable by setting a
+        # new password. A preconfigured password would fail this sequence.
+        new = 'P!' + token_hex(4)
+        key(stream, 'f6')
+        password_dialog(stream, ppm)
+        type_keys(stream, new + '\n' + new + '\n')
+        files_home(stream, ppm, True)
+    taskbar(stream, 'terminal')
+    prompt(stream, ppm, root=True)
+    processes(vm, True)
+    key(stream, 'f6')
+    prompt(stream, ppm)
+    processes(vm, False)
+    print('OK: Files login, live restart, guest logout, password, full reboot, VM RAM:', retained)
 
 
 def check_snake(stream, ppm):
@@ -543,7 +681,7 @@ def check_snake(stream, ppm):
             panel = image.resize((800, 600), Image.Resampling.NEAREST)
             return panel.crop((640, 154, 767, 198)).tobytes()
 
-    key(stream, 'f3')
+    taskbar(stream, 'snake')
     wait_for_screen(stream, ppm, 'Snake board and apple',
                     lambda im: im.getpixel((485, 285)) == head and
                     im.getpixel((557, 286)) == (255, 70, 85))
@@ -689,7 +827,9 @@ def online(vm, stream, ppm, folder, args):
     else:
         key(stream, 'ret')
     desktop(stream, ppm)
-    key(stream, 'f9')
+    # Some optical and USB boots only have a keyboard, no tablet.
+    for code in ('meta_l', 'down', 'ret'):
+        key(stream, code)
     connected(stream, ppm, not args.wifi)
     if args.dual:
         switch_to_ethernet(vm, stream, ppm)
@@ -755,7 +895,8 @@ def smoke(tmp, args):
     ppm = f'{tmp}/screen.ppm'
     start = monotonic()
     vm = Popen([*cmd, '-display', 'none', '-qmp', f'unix:{monitor},server=on,wait=off'],
-               stdin=PIPE, stdout=PIPE, stderr=STDOUT)
+               stdin=PIPE, stdout=PIPE, stderr=STDOUT,
+               env=dict(os.environ, MINI_VM_LOGIN='0' if args.offline else '1'))
     try:
         guest_console(vm, args)
         print(f'QEMU start to guest console: {monotonic() - start:.2f}s')
@@ -774,7 +915,8 @@ def smoke(tmp, args):
                     # Also verify the privilege switch on the actual optical ISO.
                     key(stream, 'esc')
                     desktop(stream, ppm)
-                    check_access(vm, stream, ppm)
+                    password = check_access(vm, stream, ppm)
+                    check_restarts(vm, stream, ppm, args, password)
                 if not args.package:
                     if args.offline:
                         click(stream, 617, 127)
@@ -787,8 +929,10 @@ def smoke(tmp, args):
                         check_artwork(vm, stream, ppm)
                         desktop_controls(stream, ppm)
                         check_apps(vm, stream, ppm, lang)
-                        check_access(vm, stream, ppm)
+                        password = check_access(vm, stream, ppm)
                         check_snake(stream, ppm)
+                        if args.offline:
+                            check_restarts(vm, stream, ppm, args, password)
                     elif not wifi:
                         # Re-open settings. Only an explicit request can restart DHCP.
                         click(stream, 567, 571)

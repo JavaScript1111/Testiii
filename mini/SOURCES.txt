@@ -19,8 +19,9 @@ MiniLinux-Sources.tar.gz выполните sha256sum -c /путь/из/ZIP/SOUR
   и Sans Mono. Для замены значка сохраните его имя и формат RGBA 192×192.
   Тексты интерфейса собраны в mini/messages.def. Памятки на английском
   и русском — mini/Welcome.txt и mini/Welcome.ru.txt. В mini/auth.c и
-  mini/session.c — локальная проверка пароля и запуск сеансов. Пароли
-  пользователей не входят ни в комплект исходников, ни в образ.
+  mini/session.c — локальная проверка пароля и запуск сеансов. Перезагрузка:
+  mini/restart.c, mini/inittab и mini/boot; выделенная память ВМ — mini/run.
+  Пароли пользователей не входят ни в комплект исходников, ни в образ.
 * linux/.cache/mini/ — проверенные исходные архивы BusyBox, GLFW, hostap,
   libnl-tiny и open-ath9k-htc-firmware 1.4.0 (включая части eCos).
   В firmware/ лежат неизменённые двоичные прошивки и их LICENCE.*.

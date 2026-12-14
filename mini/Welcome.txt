@@ -1,8 +1,8 @@
 Welcome to Mini Linux!
 
-Files and settings stay in RAM until you shut down.
-F1  Files          F2  Terminal          F3  Snake
-F8  Keyboard       F9  Network           F10 Power off
+Click an icon or select it with arrows and press Enter.
+Super opens Start. F8 changes the keyboard layout.
+F10 powers off. Files live in RAM, not on disk.
 
 Try this in Terminal:
   pwd
@@ -11,10 +11,14 @@ Try this in Terminal:
 
 In Files, press F5, select hello.txt and press Enter.
 Ctrl+C / Ctrl+X / Ctrl+V: copy, cut and paste.
-Esc: go back. Space: pause Snake.
+The black arrow goes back. Space pauses Snake.
 
-Root access is optional. In Terminal press F6 or type su.
-Set a password twice the first time you use it this boot.
-Use 8–64 characters on the US keyboard. Keep it private.
-Terminal and Files restart with full access to this VM.
-Use exit or F6 in Terminal to return to guest.
+For root, click the lock in Files or Terminal, press F6
+or type su in Terminal. Enter a password twice on first
+use (8–64 characters on the US keyboard). Keep it private.
+Both apps restart with full access. F6 returns to guest.
+
+Start > Restart: Quick keeps your files and root access.
+Full reloads the kernel and discards files. Check the
+lock message before confirming: it tells you whether
+root will stay active. Powering off clears everything.

@@ -3,6 +3,7 @@
 #include "desktop.h"
 #include <limits.h>
 #include <locale.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/sysinfo.h>
@@ -42,6 +43,7 @@ enum damage {
 
 static unsigned int dirty = PAGE;
 static enum page page, return_page;
+static enum desktop_action finish = DESK_POWER;
 static struct utsname system_name;
 static unsigned long uptime;
 static int mouse_x = -1, mouse_y = -1;
@@ -301,8 +303,10 @@ static void desktop_action(GLFWwindow *window, enum desktop_action action)
 {
 	if (action == DESK_NETWORK)
 		change_page(HOME);
-	else if (action == DESK_POWER)
+	else if (action == DESK_POWER || action == DESK_RESTART || action == DESK_REBOOT) {
+		finish = action;
 		glfwSetWindowShouldClose(window, GLFW_TRUE);
+	}
 }
 
 static void activate(GLFWwindow *window, int key)
@@ -397,9 +401,7 @@ static void on_move(GLFWwindow *window, double x, double y)
 {
 	mouse_x = (int)x;
 	mouse_y = (int)y;
-	if (page == NETWORKS)
-		select_row(row_under_pointer());
-	else if (page == DESKTOP)
+	if (page == DESKTOP)
 		desktop_move(mouse_x * WIDTH / fb_width, mouse_y * HEIGHT / fb_height);
 }
 
@@ -879,13 +881,14 @@ static void draw_login(void)
 /* The welcome screen is bilingual before there is an interface language. */
 static void draw_language(void)
 {
-	static const uint32_t ocean[] = { 0x101a46, 0x244fd7, 0x59e1ff };
 	static const wchar_t *const names[] = { L"English", L"Русский" };
 
-	gradient(RECT(0, 0, WIDTH, HEIGHT), ocean);
+	desktop_background();
 	box(RECT(144, 87, 512, 426), 24, WHITE);
 	icon(MARK, 198, 136, BLUE);
 	text(BOLD, 229, 136, INK, L"Mini Linux");
+	if (desktop_root())
+		badge(RECT(550, 121, 74, 30), L"root", WHITE, RED);
 	text(TITLE, 176, 191, INK, L"Choose your language");
 	text(BODY, 177, 226, GRAY, L"Выберите язык системы");
 	for (size_t i = 0; i < ARRAY_SIZE(choices); i++) {
@@ -948,6 +951,7 @@ int main(void)
 		glfwTerminate();
 		return 1;
 	}
+	desktop_init();
 	uname(&system_name);
 	sysinfo(&info);
 	uptime = info.uptime;
@@ -972,7 +976,16 @@ int main(void)
 	forget_password();
 	close(channel);
 	glfwTerminate();
-	execl("/bin/poweroff", "poweroff", (char *)NULL);
-	perror("poweroff");
+	if (finish == DESK_RESTART) {
+		/* BusyBox init stops all processes and execs the restart entry. */
+		if (!kill(1, SIGQUIT))
+			return 0;
+		perror("restart");
+	} else {
+		const char *command = finish == DESK_REBOOT ? "reboot" : "poweroff";
+
+		execl("/bin/busybox", "busybox", command, (char *)NULL);
+		perror(command);
+	}
 	return 1;
 }

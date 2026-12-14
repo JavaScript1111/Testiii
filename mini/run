@@ -31,6 +31,13 @@ else
 	# The downloadable ZIP carries only the bootable ISO.
 	set -- -cdrom "$dir/MiniLinux.iso" -boot order=d "$@"
 fi
+# This single anonymous RAM page lives only until QEMU exits. It has no
+# backing file or peers. Other hypervisors can still use the live restart.
+if [ "${MINI_VM_LOGIN:-1}" = 1 ] &&
+	qemu-system-x86_64 -device ivshmem-plain,help 2>/dev/null | grep -q acpi-index; then
+	set -- -object memory-backend-ram,id=login,size=4K,share=off,merge=off,dump=off \
+		-device ivshmem-plain,memdev=login,master=on,addr=1c.0,acpi-index=12777 "$@"
+fi
 exec qemu-system-x86_64 -name 'Mini Linux' -nodefaults -machine pc -m 64M \
 	-device VGA -device virtio-tablet-pci -device virtio-rng-pci \
 	-chardev stdio,id=term,signal=off -serial chardev:term "$@"
