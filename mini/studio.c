@@ -183,25 +183,22 @@ void studio_draw(struct rect area, bool partial, int clip_left)
 	controls = false;
 	box(RECT(x + 450, y + 12, 188, 340), 0, CARD);
 	text(BOLD, x + 461, y + 34, INK, tr(UI_MODEL));
-	box(at(area, reset), 8, PAPER);
-	icon(REFRESH, x + 613, y + 35, BLUE);
+	button_box(at(area, reset), 8, NORMAL_BUTTON);
+	icon(REFRESH, x + 613, y + 35, BUTTON_TEXT);
 	for (int i = 0; i < MODEL_COUNT; i++) {
 		bool active = camera.model == i;
 		struct rect button = at(area, choice(i));
 
-		box(button, 9, active ? PRIMARY : PAPER);
-		text(DETAIL, x + 471, button.y + 20, active ? WHITE : GRAY, L"%d", i + 1);
-		text(SMALL, x + 495, button.y + 20, active ? WHITE : INK, tr(names[i]));
+		button_box(button, 9, active ? CHOSEN_BUTTON : NORMAL_BUTTON);
+		text(DETAIL, x + 474, button.y + 20, BUTTON_DIM, L"%d", i + 1);
+		text(SMALL, x + 495, button.y + 20, BUTTON_TEXT, tr(names[i]));
 	}
 	text(DETAIL, x + 461, y + 217, GRAY, tr(UI_ZOOM));
-	box(at(area, minus), 8, PAPER);
-	box(at(area, plus), 8, PAPER);
-	center(BOLD, at(area, minus), BLUE, L"–");
-	center(BOLD, at(area, plus), BLUE, L"+");
+	button_label(at(area, minus), 8, NORMAL_BUTTON, BOLD, L"–");
+	button_label(at(area, plus), 8, NORMAL_BUTTON, BOLD, L"+");
 	swprintf(percent, ARRAY_SIZE(percent), L"%d%%", camera.zoom);
 	center(DETAIL, RECT(x + 505, y + 237, 75, 40), INK, percent);
-	box(at(area, play), 10, camera.speed ? HIGHLIGHT : PRIMARY);
-	center(SMALL, at(area, play), WHITE, tr(camera.speed ? UI_PAUSE : UI_ROTATE));
+	button_label(at(area, play), 10, NORMAL_BUTTON, SMALL, tr(camera.speed ? UI_PAUSE : UI_ROTATE));
 	box(RECT(x + 16, y + 355, 612, 37), 0, CARD);
 	r = RECT(x + 16, y + 357, 127, 32);
 	hardware = virgl && gpu_device() == GL_GPU;

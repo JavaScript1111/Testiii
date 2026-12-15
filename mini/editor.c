@@ -11,9 +11,9 @@
 
 #define ROWS 14
 #define COLS 54
-#define CODE_BG 0x101c31
-#define GUTTER 0x192b46
-#define ACTIVE_LINE 0x213955
+#define CODE_BG 0x1b2a42
+#define GUTTER 0x24364d
+#define ACTIVE_LINE 0x2e4561
 #define NUMBER 0x9eb3cd
 
 static const struct rect save = { 402, 10, 116, 42 }, run = { 526, 10, 116, 42 };
@@ -466,10 +466,8 @@ static void confirm(struct rect area)
 	center(BOLD, RECT(r.x, r.y + 16, r.w, 54), INK, tr(root ? UI_ROOT_RUN : UI_UNSAVED));
 	value(SMALL, r.x + 32, r.y + 97, r.w - 64, INK, edit.name, false);
 	text(DETAIL, r.x + 32, r.y + 140, RED, L"%ls", tr(root ? UI_ROOT_WARNING : UI_NO_UNDO));
-	box(at(area, cancel), 9, CARD);
-	center(SMALL, at(area, cancel), INK, tr(UI_CANCEL));
-	box(at(area, accept), 9, DANGER);
-	center(SMALL, at(area, accept), WHITE, tr(root ? UI_RUN : UI_DISCARD));
+	button_label(at(area, cancel), 9, NORMAL_BUTTON, SMALL, tr(UI_CANCEL));
+	button_label(at(area, accept), 9, DANGER_BUTTON, SMALL, tr(root ? UI_RUN : UI_DISCARD));
 }
 
 static void draw_status(struct rect area, const wchar_t *error, bool partial)
@@ -544,11 +542,9 @@ void editor_draw(struct rect area, bool russian, const wchar_t *error)
 		return;
 	}
 	text(DETAIL, x + 333, y + 31, GRAY, russian ? tr(UI_RU_KEYS) : L"EN  F8");
-	box(at(area, save), 9, edit.runnable ? PAPER : PRIMARY);
-	center(DETAIL, at(area, save), edit.runnable ? INK : WHITE, tr(UI_SAVE));
+	button_label(at(area, save), 9, NORMAL_BUTTON, DETAIL, tr(UI_SAVE));
 	if (edit.runnable) {
-		box(at(area, run), 9, PRIMARY);
-		center(SMALL, at(area, run), WHITE, tr(edit.c ? UI_BUILD_EXE : UI_RUN));
+		button_label(at(area, run), 9, NORMAL_BUTTON, SMALL, tr(edit.c ? UI_BUILD_EXE : UI_RUN));
 	}
 	draw_text(area, edit.top, edit.top + ROWS - 1, false);
 	draw_status(area, error, false);

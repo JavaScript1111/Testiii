@@ -128,6 +128,30 @@ void box(struct rect r, int radius, uint32_t color)
 	fill(pixels(r), px(radius), neutral(color));
 }
 
+uint32_t button_box(struct rect r, int radius, enum button_style style)
+{
+	if (style == DISABLED_BUTTON) {
+		box(r, radius, BUTTON_OFF);
+		return BUTTON_DIM;
+	}
+	if (style == DANGER_BUTTON) {
+		box(r, radius, BUTTON_RISK);
+		return BUTTON_RED;
+	}
+	box(r, radius, style == CHOSEN_BUTTON ? BUTTON_ON : BUTTON_BG);
+	if (style == CHOSEN_BUTTON)
+		box(RECT(r.x + 5, r.y + 8, 4, r.h - 16), 2, BUTTON_MARK);
+	return BUTTON_TEXT;
+}
+
+void button_label(struct rect r, int radius, enum button_style style, enum face font,
+		  const wchar_t *label)
+{
+	uint32_t fg = button_box(r, radius, style);
+
+	center(font, r, fg, label);
+}
+
 /* Inset in physical pixels: all four sides keep the same stem width even
  * when the layout scale (e.g. 1024 / 800) is fractional.
  */

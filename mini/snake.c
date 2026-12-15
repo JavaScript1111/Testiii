@@ -153,10 +153,9 @@ void snake_draw(struct rect area)
 
 		a.x += x;
 		a.y += y;
-		box(a, 9, MIST);
-		center(BOLD, a, INK, keys[i]);
+		button_label(a, 9, NORMAL_BUTTON, BOLD, keys[i]);
 	}
-	box(r, 10, game.state == LOST ? DANGER : PRIMARY);
-	center(CAPTION, r, WHITE, tr(actions[game.state]));
+	button_label(r, 10, game.state == LOST ? DANGER_BUTTON : NORMAL_BUTTON,
+		     CAPTION, tr(actions[game.state]));
 	center(DETAIL, RECT(r.x, y + 319, r.w, 28), GRAY, tr(UI_SPACE));
 }

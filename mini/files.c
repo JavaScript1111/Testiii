@@ -745,7 +745,7 @@ bool files_key(int key, int mods)
 
 static struct rect place(int i)
 {
-	return RECT(14, 66 + 43 * i, 158, 41);
+	return RECT(14, 66 + 44 * i, 158, 36);
 }
 
 static struct rect row(int i)
@@ -896,23 +896,21 @@ static void draw_list(struct rect area)
 		bool enabled = helper.fd >= 0 && !folder.mounted &&
 			       (paste ? clipboard.action != LIST : folder.count);
 		struct rect r = at(area, tools[i].r);
+		uint32_t fg = button_box(r, 9, enabled ? NORMAL_BUTTON : DISABLED_BUTTON);
 
-		box(r, 9, paste && enabled ? HIGHLIGHT : PAPER);
-		icon(tools[i].image, r.x + 22, r.y + 21, enabled ? BLUE : DIM);
+		icon(tools[i].image, r.x + 22, r.y + 21, fg);
 	}
-	box(at(area, system_apps), 9, HIGHLIGHT);
-	center(CAPTION, at(area, system_apps), BLUE, L"EXE");
-	box(at(area, reload), 9, PAPER);
-	icon(REFRESH, x + 620, y + 31, BLUE);
-	box(at(area, RECT(14, 65, 158, 258)), 9, PAPER);
+	button_label(at(area, system_apps), 9, NORMAL_BUTTON, CAPTION, L"EXE");
+	button_box(at(area, reload), 9, NORMAL_BUTTON);
+	icon(REFRESH, x + 620, y + 31, BUTTON_TEXT);
 	for (size_t i = 0; i < ARRAY_SIZE(places); i++) {
 		struct rect r = at(area, place(i));
 		bool here = !strcmp(place_path(i), path);
+		int cy = r.y + r.h / 2;
 
-		if (here)
-			box(r, 8, HIGHLIGHT);
-		artwork(places[i].image, r.x + 21, r.y + 20, SMALL_ICON);
-		text(DETAIL, r.x + 44, r.y + 20, here ? BLUE : INK, L"%ls", tr(places[i].label));
+		button_box(r, 8, here ? CHOSEN_BUTTON : NORMAL_BUTTON);
+		artwork(places[i].image, r.x + 29, cy, SMALL_ICON);
+		text(DETAIL, r.x + 51, cy, BUTTON_TEXT, L"%ls", tr(places[i].label));
 	}
 	text(DETAIL, x + 227, y + 72, GRAY, tr(UI_NAME));
 	text(DETAIL, x + 514, y + 72, GRAY, tr(UI_SIZE));
@@ -953,14 +951,10 @@ static void draw_list(struct rect area)
 		bool open = actions[i].key == GLFW_KEY_ENTER;
 		bool active = helper.fd >= 0 && (i < 3 || folder.count) &&
 			      (open || !folder.mounted);
-		bool primary = open && active;
-		uint32_t fg = actions[i].key == GLFW_KEY_DELETE ? RED : INK;
+		enum button_style style = actions[i].key == GLFW_KEY_DELETE ?
+			DANGER_BUTTON : NORMAL_BUTTON;
 
-		if (actions[i].key == GLFW_KEY_P)
-			fg = BLUE;
-
-		box(r, 9, primary ? PRIMARY : PAPER);
-		center(DETAIL, r, primary ? WHITE : active ? fg : DIM, tr(actions[i].label));
+		button_label(r, 9, active ? style : DISABLED_BUTTON, DETAIL, tr(actions[i].label));
 	}
 }
 
@@ -980,8 +974,8 @@ static void draw_preview(struct rect area)
 	int x = area.x, y = area.y;
 
 	if (can_edit || (pe == PE_CONSOLE && !desktop_root())) {
-		box(at(area, edit), 9, PRIMARY);
-		center(DETAIL, at(area, edit), WHITE, tr(pe == PE_CONSOLE ? UI_RUN : UI_EDIT));
+		button_label(at(area, edit), 9, NORMAL_BUTTON, DETAIL,
+			     tr(pe == PE_CONSOLE ? UI_RUN : UI_EDIT));
 	}
 	box(at(area, RECT(14, 62, 628, 300)), 10, PAPER);
 	if (picture >= 0) {
@@ -1050,12 +1044,10 @@ static void draw_dialog(struct rect area, bool russian)
 		text(DETAIL, x + 82, y + 229, GRAY, tr(UI_ABSOLUTE_PATH));
 	else if (replace)
 		text(DETAIL, x + 82, y + 229, GRAY, tr(UI_REPLACE_HINT));
-	box(at(area, cancel), 9, CARD);
-	center(SMALL, at(area, cancel), INK, tr(UI_CANCEL));
-	box(button, 9, editing() ? PRIMARY : DANGER);
+	button_label(at(area, cancel), 9, NORMAL_BUTTON, SMALL, tr(UI_CANCEL));
 	if (!editing())
 		label = tr(pending ? UI_DELETING : UI_DELETE);
-	center(SMALL, button, WHITE, label);
+	button_label(button, 9, editing() ? NORMAL_BUTTON : DANGER_BUTTON, SMALL, label);
 }
 
 void files_draw(struct rect area, bool russian, bool partial)
@@ -1068,8 +1060,8 @@ void files_draw(struct rect area, bool russian, bool partial)
 		return;
 	box(RECT(x + 1, y + 1, FILES_W - 2, FILES_H - 14), 0, CARD);
 	box(RECT(x + 14, y + FILES_H - 14, FILES_W - 28, 13), 0, CARD);
-	box(at(area, up), 9, PAPER);
-	icon(BACK, x + 36, y + 31, INK);
+	button_box(at(area, up), 9, NORMAL_BUTTON);
+	icon(BACK, x + 36, y + 31, BUTTON_TEXT);
 	if (editor_active()) {
 		editor_draw(area, russian, error);
 	} else {

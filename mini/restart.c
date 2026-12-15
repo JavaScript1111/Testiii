@@ -75,15 +75,15 @@ enum desktop_action restart_click(int x, int y)
 
 static void option(struct rect r, bool selected, enum message title, enum message line)
 {
-	uint32_t accent = cold ? RED : BLUE;
+	uint32_t accent = cold ? BUTTON_RED : BUTTON_MARK;
 	int x = r.x + 53, y = r.y;
 
-	border(r, 14, selected ? 2 : 1, selected ? accent : EDGE, PAPER);
-	border(RECT(r.x + 18, y + 17, 22, 22), 11, 2, selected ? accent : GRAY, PAPER);
+	button_box(r, 14, selected ? CHOSEN_BUTTON : NORMAL_BUTTON);
+	border(RECT(r.x + 18, y + 17, 22, 22), 11, 2, selected ? accent : EDGE, WHITE);
 	if (selected)
 		box(RECT(r.x + 23, y + 22, 12, 12), 6, accent);
-	text(BOLD, x, y + 28, INK, tr(title));
-	text(SMALL, x, y + 58, GRAY, tr(line));
+	text(BOLD, x, y + 28, BUTTON_TEXT, tr(title));
+	text(SMALL, x, y + 58, BUTTON_DIM, tr(line));
 }
 
 void restart_draw(void)
@@ -113,9 +113,7 @@ void restart_draw(void)
 	} else {
 		text(DETAIL, 130, 438, GRAY, tr(UI_RESTART_KEYS));
 	}
-	box(cancel, 12, PAPER);
-	center(BODY, cancel, INK, tr(UI_CANCEL));
-	box(confirm, 12, cold ? DANGER : PRIMARY);
-	center(BOLD, confirm, WHITE, tr(UI_RESTART_NOW));
+	button_label(cancel, 12, NORMAL_BUTTON, BODY, tr(UI_CANCEL));
+	button_label(confirm, 12, cold ? DANGER_BUTTON : NORMAL_BUTTON, BOLD, tr(UI_RESTART_NOW));
 	present(RECT(0, 0, WIDTH, HEIGHT));
 }

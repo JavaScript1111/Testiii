@@ -582,15 +582,19 @@ static void draw_window(const struct utsname *system)
 	text(BOLD, x + 56, y + 26, INK, L"%ls", tr(items[opened].label));
 	if (client_active(opened) && has_access_button()) {
 		struct rect r = access_button();
+		uint32_t fg = button_box(r, 9, admin ? DANGER_BUTTON : NORMAL_BUTTON);
 
-		box(r, 9, admin ? DANGER : PAPER);
-		icon(LOCK, r.x + 24, y + 26, admin ? WHITE : GRAY);
+		icon(LOCK, r.x + 24, y + 26, fg);
 		r.x += 36;
 		r.w -= 42;
-		center(DETAIL, r, admin ? WHITE : INK, tr(admin ? UI_ROOT_OFF : UI_ROOT_ON));
+		center(DETAIL, r, fg, tr(admin ? UI_ROOT_OFF : UI_ROOT_ON));
 	}
-	icon(MINIMIZE, control(1).x + 23, y + 26, INK);
-	icon(CLOSE, control(0).x + 23, y + 26, INK);
+	for (int i = 0; i < 2; i++) {
+		int cx = control(i).x + 23;
+
+		button_box(RECT(cx - 18, y + 8, 36, 36), 9, NORMAL_BUTTON);
+		icon(i ? MINIMIZE : CLOSE, cx, y + 26, BUTTON_TEXT);
+	}
 	box(RECT(x + 1, y + TITLE_H, w - 2, 1), 0, EDGE);
 	if (!client_active(opened)) {
 		wchar_t path[48];
@@ -637,10 +641,9 @@ static void draw_menu(void)
 static void draw_bar(void)
 {
 	box(RECT(0, BAR_Y, WIDTH, HEIGHT - BAR_Y), 0, PAPER);
-	if (menu)
-		box(start, 10, MIST);
-	icon(MARK, 39, 570, BLUE);
-	text(BOLD, 68, 570, INK, tr(UI_START));
+	button_box(start, 10, menu ? CHOSEN_BUTTON : NORMAL_BUTTON);
+	icon(MARK, 42, 570, BUTTON_MARK);
+	text(BOLD, 68, 570, BUTTON_TEXT, tr(UI_START));
 	box(RECT(141, 554, 1, 32), 0, EDGE);
 	for (int i = 0; i < APP_COUNT; i++) {
 		struct rect r = pin(i);

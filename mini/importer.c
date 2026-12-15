@@ -233,8 +233,7 @@ static struct rect at(struct rect area, struct rect r)
 
 static void tab(struct rect r, enum message name, bool active)
 {
-	box(r, 9, active ? PRIMARY : PAPER);
-	center(CAPTION, r, active ? WHITE : INK, tr(name));
+	button_label(r, 9, active ? CHOSEN_BUTTON : NORMAL_BUTTON, CAPTION, tr(name));
 }
 
 void importer_draw(struct rect area)
@@ -254,8 +253,8 @@ void importer_draw(struct rect area)
 	}
 	tab(at(area, host_tab), UI_FROM_PC, host);
 	tab(at(area, downloads), UI_DOWNLOADS, !host);
-	box(at(area, refresh), 9, PAPER);
-	icon(REFRESH, x + 596, y + 35, BLUE);
+	button_box(at(area, refresh), 9, NORMAL_BUTTON);
+	icon(REFRESH, x + 596, y + 35, BUTTON_TEXT);
 	text(DETAIL, x + 356, y + 35, GRAY, L"Tab   ·   F5");
 	if (e) {
 		text(DETAIL, x + 476, y + 35, GRAY, L"%d / %d", list.offset + selected + 1, list.total);
@@ -292,7 +291,6 @@ void importer_draw(struct rect area)
 		text(CAPTION, x + 18, y + 358, SUCCESS, tr(UI_IMPORTED));
 	else
 		text(DETAIL, x + 18, y + 358, GRAY, tr(pending ? UI_IMPORT_WAIT : UI_IMPORT_LIMIT));
-	box(at(area, install), 10, ready ? PRIMARY : PAPER);
-	center(CAPTION, at(area, install), ready ? WHITE : GRAY,
-	       tr(installed ? UI_SHOW_APP : UI_IMPORT));
+	button_label(at(area, install), 10, ready ? NORMAL_BUTTON : DISABLED_BUTTON,
+		     CAPTION, tr(installed ? UI_SHOW_APP : UI_IMPORT));
 }

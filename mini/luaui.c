@@ -50,7 +50,7 @@ static void widget(lua_State *state, struct widget *w)
 		memcpy(w->text, s, len);
 		lua_pop(state, 1);
 	}
-	w->color = number(state, field, w->type == LABEL ? INK : PRIMARY);
+	w->color = number(state, field, w->type == LABEL ? INK : w->type == BUTTON ? BUTTON_BG : PRIMARY);
 }
 
 static int show(lua_State *state)

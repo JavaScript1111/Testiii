@@ -30,6 +30,12 @@ enum icon {
 	DUPLICATE, CUT, PASTE
 };
 
+enum button_style { NORMAL_BUTTON, CHOSEN_BUTTON, DISABLED_BUTTON, DANGER_BUTTON };
+/* button_box returns the matching foreground for custom labels and icons. */
+uint32_t button_box(struct rect r, int radius, enum button_style style);
+void button_label(struct rect r, int radius, enum button_style style, enum face font,
+		  const wchar_t *label);
+
 /* Drawing uses layout units, with text and icons centered vertically. */
 void box(struct rect r, int radius, uint32_t color);
 void border(struct rect r, int radius, int inset, uint32_t edge, uint32_t inside);

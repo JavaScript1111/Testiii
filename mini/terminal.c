@@ -171,8 +171,7 @@ void terminal_draw(struct rect area, bool russian, bool partial)
 		     shell.fd < 0 ? tr(UI_RESTART) : L"");
 	else
 		text(DETAIL, x + 18, y + 404, GRAY, tr(UI_TERM_HINT));
-	box(layout, 7, MIST);
-	center(DETAIL, layout, INK, russian ? tr(UI_RU_KEYS) : L"EN  F8");
+	button_label(layout, 7, NORMAL_BUTTON, DETAIL, russian ? tr(UI_RU_KEYS) : L"EN  F8");
 	if (partial)
 		present(full ? area : layout);
 }

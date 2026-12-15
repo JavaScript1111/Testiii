@@ -202,14 +202,18 @@ static void draw_canvas(int x, int y)
 			box(r, 0, w->color);
 		} else if (w->type == BUTTON) {
 			wchar_t label[128];
+			/* Lua can override the default light button with a custom RGB. */
+			uint32_t luma = 299 * (w->color >> 16) + 587 * (w->color >> 8 & 255) +
+					114 * (w->color & 255);
+			uint32_t fg = luma >= 140000 ? BUTTON_TEXT : WHITE;
 
 			box(r, 8, w->color);
 			if (mbstowcs(label, w->text, ARRAY_SIZE(label)) < ARRAY_SIZE(label) &&
 			    text_width(SMALL, label) <= r.w - 12)
-				center(SMALL, r, WHITE, label);
+				center(SMALL, r, fg, label);
 			else
 				value(DETAIL, r.x + 4, r.y + r.h / 2, r.w - 8,
-					      WHITE, w->text, false);
+					      fg, w->text, false);
 		} else {
 			value(SMALL, r.x, r.y + r.h / 2, r.w, w->color, w->text, false);
 		}
@@ -236,13 +240,10 @@ void program_draw(struct rect area, bool russian, bool exe)
 
 	last_layout = russian;
 	painted_tty = !graphical && child.fd >= 0 && !*status;
-	if (child.fd >= 0) {
-		box(button, 9, DANGER);
-		center(SMALL, button, WHITE, tr(UI_STOP));
-	} else {
-		box(button, 9, PRIMARY);
-		center(SMALL, button, WHITE, tr(exe ? UI_BACK : UI_EDIT));
-	}
+	if (child.fd >= 0)
+		button_label(button, 9, DANGER_BUTTON, SMALL, tr(UI_STOP));
+	else
+		button_label(button, 9, NORMAL_BUTTON, SMALL, tr(exe ? UI_BACK : UI_EDIT));
 	if (graphical)
 		draw_canvas(x + LEFT, y + TOP);
 	else

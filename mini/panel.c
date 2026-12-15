@@ -459,11 +459,11 @@ static void badge(struct rect r, const wchar_t *key, uint32_t fg, uint32_t bg)
 }
 
 static void button(struct rect r, enum icon image, const wchar_t *label, const wchar_t *key,
-		   uint32_t fg, uint32_t bg)
+		   enum button_style style)
 {
 	int cy = r.y + r.h / 2;
+	uint32_t fg = button_box(r, 13, style);
 
-	box(r, 13, bg);
 	if (image != NO_ICON) {
 		icon(image, r.x + 28, cy, fg);
 		r.x += 43;
@@ -471,7 +471,7 @@ static void button(struct rect r, enum icon image, const wchar_t *label, const w
 	}
 	if (key) {
 		int width = text_width(SMALL, key) + 16;
-		uint32_t shade = bg == PRIMARY ? 0x1043aa : bg == MIST ? CARD : PAPER;
+		uint32_t shade = style == DISABLED_BUTTON ? BUTTON_OFF : KEYCAP;
 
 		badge(RECT(r.x + r.w - width - 10, cy - 14, width, 28), key, fg, shade);
 		r.w -= width + 12;
@@ -557,12 +557,11 @@ static void on_click(GLFWwindow *window, int code, int action, int mods)
 static void choice(struct rect r, enum icon image, const wchar_t *title, const wchar_t *detail,
 		   const wchar_t *key, bool active)
 {
-	border(r, 16, active ? 2 : 1, active ? BLUE : EDGE, CARD);
-	icon(image, r.x + 34, r.y + 31, active ? BLUE : INK);
-	badge(RECT(r.x + r.w - 56, r.y + 15, 40, 28), key,
-	      active ? WHITE : INK, active ? PRIMARY : MIST);
-	text(BOLD, r.x + 18, r.y + 66, INK, L"%ls", title);
-	text(SMALL, r.x + 18, r.y + 94, GRAY, L"%ls", detail);
+	button_box(r, 16, active ? CHOSEN_BUTTON : NORMAL_BUTTON);
+	icon(image, r.x + 34, r.y + 31, active ? BUTTON_MARK : BUTTON_TEXT);
+	badge(RECT(r.x + r.w - 56, r.y + 15, 40, 28), key, BUTTON_TEXT, KEYCAP);
+	text(BOLD, r.x + 18, r.y + 66, BUTTON_TEXT, L"%ls", title);
+	text(SMALL, r.x + 18, r.y + 94, BUTTON_DIM, L"%ls", detail);
 }
 
 static void service_error(int x, int y, uint32_t color, const char *path, int err, int status)
@@ -623,7 +622,7 @@ static void draw_link(void)
 	choice(offline, DISCONNECTED, tr(UI_OFFLINE), tr(UI_OFFLINE_MODE), L"F7",
 	       net.mode == NET_OFFLINE);
 
-	box(RECT(24, 206, 752, 184), 18, 0x102743);
+	box(RECT(24, 206, 752, 184), 18, 0x263f5b);
 	icon(GLOBE, 664, wireless ? 267 : 297, BLUE);
 	if (net.mode == NET_WIFI && net.radio.current.ssid[0]) {
 		text(SMALL, 47, 234, GRAY, L"Wi-Fi   /");
@@ -636,12 +635,11 @@ static void draw_link(void)
 		service_error(47, 303, RED, DHCP_CLIENT, net.dhcp_error, net.dhcp_status);
 	else
 		text(BODY, 47, 303, INK, L"%ls", note);
-	button(check, NO_ICON, tr(UI_CHECK), L"F5", probe ? WHITE : DIM, probe ? PRIMARY : CARD);
-	button(scan, NO_ICON, tr(UI_SCAN), L"F2", INK, HIGHLIGHT);
-	button(renew, NO_ICON, tr(UI_RENEW), L"F6", can_renew ? INK : DIM,
-	       can_renew ? HIGHLIGHT : CARD);
+	button(check, NO_ICON, tr(UI_CHECK), L"F5", probe ? NORMAL_BUTTON : DISABLED_BUTTON);
+	button(scan, NO_ICON, tr(UI_SCAN), L"F2", NORMAL_BUTTON);
+	button(renew, NO_ICON, tr(UI_RENEW), L"F6", can_renew ? NORMAL_BUTTON : DISABLED_BUTTON);
 	if (wireless)
-		button(leave, NO_ICON, tr(UI_DISCONNECT), L"F4", RED, CARD);
+		button(leave, NO_ICON, tr(UI_DISCONNECT), L"F4", DANGER_BUTTON);
 
 	box(RECT(24, 404, 752, 90), 16, CARD);
 	for (int i = 0; i < 3; i++) {
@@ -654,7 +652,7 @@ static void draw_link(void)
 	}
 	box(proceed, 0, PAPER);
 	button(proceed, NO_ICON, desktop_started ? tr(UI_TO_DESKTOP) : tr(UI_CONTINUE),
-	       L"Enter", enter ? WHITE : GRAY, enter ? PRIMARY : MIST);
+	       L"Enter", enter ? NORMAL_BUTTON : DISABLED_BUTTON);
 }
 
 static void transfer(int x, enum icon arrow, const wchar_t *label, unsigned long long bytes)
@@ -687,7 +685,7 @@ static void draw_home(void)
 			badge(RECT(224, 23, 70, 30), L"root", WHITE, DANGER);
 		else
 			value(SMALL, 224, 39, 172, GRAY, system_name.release, false);
-		button(power, POWER, tr(UI_SHUTDOWN), NULL, INK, MIST);
+		button(power, POWER, tr(UI_SHUTDOWN), NULL, NORMAL_BUTTON);
 	}
 	if ((dirty & PAGE) || last != t) {
 		last = t;
@@ -745,7 +743,8 @@ static void draw_search(bool looking)
 
 	box(message, 0, PAPER);
 	box(more, 0, PAPER);
-	button(more, REFRESH, tr(UI_REFRESH), L"F5", !looking && radio_ready() ? BLUE : GRAY, MIST);
+	button(more, REFRESH, tr(UI_REFRESH), L"F5",
+	       !looking && radio_ready() ? NORMAL_BUTTON : DISABLED_BUTTON);
 	if (net.radio.start_error || net.radio.exit_status)
 		hint = tr(UI_WIFI_FAILED);
 	else if (looking)
@@ -770,11 +769,11 @@ static void draw_networks(void)
 	struct rect list = RECT(24, 126, 752, 356), navigation = RECT(548, 513, 228, 60);
 
 	if (dirty & PAGE) {
-		button(back, BACK, tr(UI_BACK), NULL, INK, MIST);
+		button(back, BACK, tr(UI_BACK), NULL, NORMAL_BUTTON);
 		text(TITLE, 192, 40, INK, tr(UI_WIFI_LIST));
 		if (desktop_root())
 			badge(RECT(478, 25, 60, 30), L"root", WHITE, DANGER);
-		button(add, PLUS, tr(UI_MANUAL_LOGIN), L"F3", WHITE, PRIMARY);
+		button(add, PLUS, tr(UI_MANUAL_LOGIN), L"F3", NORMAL_BUTTON);
 	}
 	if (dirty & (PAGE | LINK | SEARCH))
 		draw_search(looking);
@@ -809,11 +808,11 @@ static void draw_networks(void)
 	box(navigation, 0, PAPER);
 	if (net.radio.count > ROWS) {
 		int pages = (net.radio.count + ROWS - 1) / ROWS;
+		bool more_rows = first + ROWS < net.radio.count;
 
-		box(prev, 13, MIST);
-		box(next, 13, MIST);
-		icon(BACK, 580, 543, first ? BLUE : GRAY);
-		icon(FORWARD, 744, 543, first + ROWS < net.radio.count ? BLUE : GRAY);
+		icon(BACK, 580, 543, button_box(prev, 13, first ? NORMAL_BUTTON : DISABLED_BUTTON));
+		icon(FORWARD, 744, 543,
+		     button_box(next, 13, more_rows ? NORMAL_BUTTON : DISABLED_BUTTON));
 		text(BODY, 639, 543, INK, L"%d / %d", first / ROWS + 1, pages);
 	}
 	if (!(dirty & PAGE)) {
@@ -837,7 +836,7 @@ static void draw_name(void)
 	if (dirty & (PAGE | NAME)) {
 		field(name_box, focus, tr(UI_SSID));
 		if (manual)
-			badge(layout, russian ? tr(UI_RU_KEYS) : L"EN  F8", INK, MIST);
+			badge(layout, russian ? tr(UI_RU_KEYS) : L"EN  F8", BUTTON_TEXT, BUTTON_BG);
 	} else {
 		box(input, 0, PAPER);
 	}
@@ -849,7 +848,7 @@ static void draw_name(void)
 		text(BOLD, 515, 238, manual ? BLUE : INK,
 		     chosen.secured ? L"WPA2" : tr(UI_NO_PASSWORD));
 		if (manual)
-			badge(RECT(646, 189, 38, 28), L"F9", INK, MIST);
+			badge(RECT(646, 189, 38, 28), L"F9", BUTTON_TEXT, BUTTON_BG);
 	} else {
 		present(dirty & NAME ? name_box : input);
 	}
@@ -867,7 +866,8 @@ static void draw_password(void)
 	}
 	if (dirty & (PAGE | PASSWORD)) {
 		field(pass_box, focus, tr(UI_PASSWORD));
-		icon(show ? HIDE : EYE, 662, 322, GRAY);
+		button_box(RECT(641, 301, 42, 42), 10, NORMAL_BUTTON);
+		icon(show ? HIDE : EYE, 662, 322, BUTTON_TEXT);
 	} else {
 		box(input, 0, PAPER);
 	}
@@ -911,7 +911,7 @@ static void draw_message(void)
 		text(BODY, 106, 401, color, L"%ls", hint);
 	box(join, 0, CARD);
 	button(join, NO_ICON, submitting ? tr(UI_CONNECTING) : tr(UI_CONNECT), L"Enter",
-	       available ? WHITE : GRAY, available ? PRIMARY : MIST);
+	       available ? NORMAL_BUTTON : DISABLED_BUTTON);
 }
 
 static void draw_login(void)
@@ -924,8 +924,8 @@ static void draw_login(void)
 		text(TITLE, 154, 124, INK, manual && chosen.secured ? tr(UI_WIFI_PASSWORD) :
 		     tr(UI_CONNECTION));
 		button(method, NO_ICON, manual ? tr(UI_WIFI_LIST) : tr(UI_MANUAL_NAME),
-		       manual ? L"F2" : L"F3", INK, MIST);
-		button(cancel, BACK, tr(UI_BACK), L"Esc", INK, MIST);
+		       manual ? L"F2" : L"F3", NORMAL_BUTTON);
+		button(cancel, BACK, tr(UI_BACK), L"Esc", NORMAL_BUTTON);
 	}
 	if ((dirty & (PAGE | NAME)) || (edit_name && (dirty & INPUT)))
 		draw_name();
@@ -958,16 +958,15 @@ static void draw_language(void)
 		bool active = selection == i;
 		int cy = r.y + r.h / 2;
 
-		box(r, 15, active ? PRIMARY : PAPER);
-		badge(RECT(r.x + 18, cy - 18, 36, 36), i ? L"2" : L"1",
-		      active ? BLUE : INK, CARD);
-		text(BOLD, r.x + 74, cy, active ? WHITE : INK, L"%ls", names[i]);
-		icon(FORWARD, r.x + r.w - 35, cy, active ? WHITE : GRAY);
+		button_box(r, 15, active ? CHOSEN_BUTTON : NORMAL_BUTTON);
+		badge(RECT(r.x + 18, cy - 18, 36, 36), i ? L"2" : L"1", BUTTON_TEXT, KEYCAP);
+		text(BOLD, r.x + 74, cy, BUTTON_TEXT, L"%ls", names[i]);
+		icon(FORWARD, r.x + r.w - 35, cy, BUTTON_TEXT);
 	}
 	text(SMALL, 178, 469, GRAY, L"↑  ↓     Enter");
-	box(language_power, 12, PAPER);
-	icon(POWER, 568, 469, GRAY);
-	text(DETAIL, 588, 469, GRAY, L"F10");
+	button_box(language_power, 12, NORMAL_BUTTON);
+	icon(POWER, 568, 469, BUTTON_TEXT);
+	text(DETAIL, 588, 469, BUTTON_TEXT, L"F10");
 }
 
 static void draw(void)

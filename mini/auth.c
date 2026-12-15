@@ -426,9 +426,8 @@ void auth_draw(bool full)
 	if (!busy)
 		box(RECT(x, 330, 2, 25), 0, BLUE);
 	text(DETAIL, 151, 392, error ? RED : GRAY, tr(error ? error : hint));
-	box(cancel, 11, PAPER);
-	center(SMALL, cancel, INK, tr(UI_CANCEL));
-	box(accept, 11, busy ? MIST : PRIMARY);
-	center(SMALL, accept, WHITE, busy ? prompt : tr(stage == CREATE ? UI_NEXT : UI_ENABLE));
+	button_label(cancel, 11, NORMAL_BUTTON, SMALL, tr(UI_CANCEL));
+	button_label(accept, 11, busy ? DISABLED_BUTTON : NORMAL_BUTTON, SMALL,
+		     busy ? prompt : tr(stage == CREATE ? UI_NEXT : UI_ENABLE));
 	present(full ? RECT(0, 0, WIDTH, HEIGHT) : form);
 }
