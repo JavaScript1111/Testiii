@@ -67,11 +67,13 @@ static void insert(struct batch *b, const struct entry *e, bool reverse)
 
 static int list(DIR *dir, const struct file_request *req, struct file_reply *out)
 {
-	struct batch before = { 0 }, after = { 0 };
+	struct batch before, after;
 	struct entry pivot = { 0 };
 	struct stat st;
 	int left;
 
+	/* insert initializes the occupied prefix of each page. */
+	before.count = after.count = 0;
 	if (component(req->name) && !fstatat(dirfd(dir), req->name, &st, AT_SYMLINK_NOFOLLOW)) {
 		memcpy(pivot.name, req->name, sizeof(pivot.name));
 		pivot.type = kind(st.st_mode);
@@ -99,8 +101,6 @@ static int list(DIR *dir, const struct file_request *req, struct file_reply *out
 		item.bytes = st.st_size;
 		item.inode = st.st_ino;
 		item.mode = st.st_mode;
-		item.uid = st.st_uid;
-		item.gid = st.st_gid;
 		item.type = kind(st.st_mode);
 		if (req->action == INBOX && (item.type != REGULAR || !exe_name(item.name)))
 			continue;
@@ -212,7 +212,10 @@ static int preview(int dir, const struct file_request *req, struct file_reply *o
 		return -ESTALE;
 	if (S_ISLNK(st.st_mode)) {
 		n = readlinkat(dir, req->source, out->content, PATH_MAX - 1);
-		return n < 0 ? -errno : 0;
+		if (n < 0)
+			return -errno;
+		out->bytes = n;
+		return 0;
 	}
 	/* Never open a device, socket or FIFO to determine its contents. */
 	if (!S_ISREG(st.st_mode))
@@ -507,9 +510,8 @@ static int request(const struct file_request *req, struct file_reply *out)
 	int fd, error;
 	DIR *dir;
 
-	if (req->path[0] != '/' || !memchr(req->path, 0, sizeof(req->path)) ||
-	    !memchr(req->source, 0, sizeof(req->source)) ||
-	    !memchr(req->from, 0, sizeof(req->from)) ||
+	if (req->path[0] != '/' || !memchr(req->source, 0, sizeof(req->source)) ||
+	    ((req->action == COPY || req->action == MOVE) && !memchr(req->from, 0, sizeof(req->from))) ||
 	    !memchr(req->name, 0, sizeof(req->name)))
 		return -EINVAL;
 	bool importing = req->action == INBOX || req->action == IMPORT_EXE;
@@ -562,10 +564,15 @@ int main(int argc, char **argv)
 		return 1;
 	if (getuid() != uid || geteuid() != uid || getgid() != uid || getegid() != uid)
 		return 1;
-	while (recv(STDIN_FILENO, &req, sizeof(req), 0) == sizeof(req)) {
-		memset(&out, 0, sizeof(out));
+	for (;;) {
+		ssize_t n = recv(STDIN_FILENO, &req, sizeof(req), MSG_TRUNC);
+
+		if (!valid_request(&req, n))
+			break;
+		memset(&out, 0, REPLY_HEADER);
 		out.error = -request(&req, &out);
-		if (send(STDIN_FILENO, &out, sizeof(out), MSG_NOSIGNAL) != sizeof(out))
+		n = reply_bytes(&out);
+		if (send(STDIN_FILENO, &out, n, MSG_NOSIGNAL) != n)
 			break;
 	}
 	return 0;

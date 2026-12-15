@@ -140,15 +140,16 @@ static void worker_failed(int err)
 
 static void send_request(void)
 {
-	ssize_t n;
+	ssize_t n, bytes;
 
 	error = NULL;
 	if (helper.fd < 0 && !session_start(&helper, NULL, desktop_root(), NULL)) {
 		worker_failed(errno);
 		return;
 	}
-	n = send(helper.fd, &request, sizeof(request), MSG_NOSIGNAL);
-	pending = n == sizeof(request);
+	bytes = request_bytes(&request);
+	n = send(helper.fd, &request, bytes, MSG_NOSIGNAL);
+	pending = n == bytes;
 	if (!pending)
 		worker_failed(n < 0 ? errno : 0);
 }
@@ -156,7 +157,8 @@ static void send_request(void)
 static void load_page(const char *to, const char *highlight, bool end, int step)
 {
 	page_step = step;
-	request = (struct file_request){ .action = LIST, .end = end };
+	init_request(&request, LIST);
+	request.end = end;
 	if (strlen(to) >= sizeof(request.path)) {
 		error = message(ENAMETOOLONG);
 		return;
@@ -337,8 +339,10 @@ static void preview(struct file_reply *reply)
 	if (!current())
 		return;
 	if (current()->type == LINK) {
-		memcpy(link_to, reply->content, sizeof(link_to));
-		link_to[sizeof(link_to) - 1] = 0;
+		size_t n = reply->bytes < sizeof(link_to) ? reply->bytes : sizeof(link_to) - 1;
+
+		memcpy(link_to, reply->content, n);
+		link_to[n] = 0;
 		return;
 	}
 	picture = -1;
@@ -377,7 +381,7 @@ static void listed(const struct file_reply *reply)
 		memcpy(path, request.path, sizeof(path));
 		first = selected = 0;
 	}
-	folder = *reply;
+	memcpy(&folder, reply, reply_bytes(reply));
 	if (request.action == MOVE)
 		clipboard.action = LIST;
 	view = LIST;
@@ -411,11 +415,7 @@ bool files_read(void)
 	n = recv(helper.fd, &reply, sizeof(reply), MSG_TRUNC);
 	if (n < 0 && (errno == EINTR || errno == EAGAIN))
 		return false;
-	if (!pending || n != sizeof(reply) || reply.count < 0 || reply.count > PAGE_ENTRIES ||
-	    reply.total < reply.count || reply.offset < 0 ||
-	    reply.offset > reply.total - reply.count ||
-	    (unsigned int)reply.pe > PE_CONSOLE ||
-	    reply.bytes > (reply.png ? MAX_PNG : TEXT_LIMIT)) {
+	if (!pending || !valid_reply(&reply, n, request.action)) {
 		worker_failed(n < 0 ? errno : 0);
 		return true;
 	}
@@ -462,7 +462,8 @@ static void open_item(const struct entry *item)
 		snprintf(to, sizeof(to), "%s%s%s", path, strcmp(path, "/") ? "/" : "", item->name);
 		navigate(to, NULL);
 	} else if (item->type == REGULAR || item->type == LINK) {
-		request = (struct file_request){ .action = PREVIEW, .inode = item->inode };
+		init_request(&request, PREVIEW);
+		request.inode = item->inode;
 		memcpy(request.source, item->name, sizeof(request.source));
 		memcpy(request.path, path, sizeof(path));
 		send_request();
@@ -476,7 +477,7 @@ static void dialog(enum file_action action)
 	view = action;
 	removed = 0;
 	error = NULL;
-	request = (struct file_request){ .action = action };
+	init_request(&request, action);
 	memcpy(request.path, path, sizeof(path));
 	if (action == COPY || action == MOVE) {
 		request.inode = clipboard.inode;
@@ -944,15 +945,8 @@ static void draw_list(struct rect area)
 		text(DETAIL, x + 16, y + 339, BLUE, L"%ls · Ctrl+V",
 		     clipboard.action == COPY ? tr(UI_COPY) : tr(UI_MOVE));
 		value(DETAIL, x + 177, y + 339, 450, GRAY, clipboard.name, false);
-	} else if (current()) {
-		const struct entry *e = current();
-
-		text(DETAIL, x + 16, y + 339, GRAY, tr(UI_PROPERTIES),
-		     folder.offset + selected + 1, folder.total, e->mode & 07777, e->uid, e->gid);
-		text(DETAIL, x + 482, y + 339, GRAY, L"%ls",
-		     folder.mounted ? tr(UI_MOUNTED) : L"Ctrl+L     F5");
-	} else {
-		text(DETAIL, x + 16, y + 339, GRAY, tr(UI_ITEM_COUNT), folder.total);
+	} else if (folder.mounted) {
+		text(DETAIL, x + 16, y + 339, GRAY, tr(UI_MOUNTED));
 	}
 	for (size_t i = 0; i < ARRAY_SIZE(actions); i++) {
 		struct rect r = at(area, actions[i].r);

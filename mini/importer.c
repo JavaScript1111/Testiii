@@ -47,7 +47,7 @@ static void failure(int err)
 
 static void submit(enum file_action action, const char *pivot, bool end)
 {
-	ssize_t n;
+	ssize_t n, bytes;
 
 	if (desktop_root() || pending)
 		return;
@@ -55,7 +55,8 @@ static void submit(enum file_action action, const char *pivot, bool end)
 		failure(errno);
 		return;
 	}
-	request = (struct file_request){ .action = action, .end = end };
+	init_request(&request, action);
+	request.end = end;
 	snprintf(request.path, sizeof(request.path), "%s", host ? HOST_DIR : DOWNLOAD_DIR);
 	if (pivot)
 		snprintf(request.name, sizeof(request.name), "%s", pivot);
@@ -68,8 +69,9 @@ static void submit(enum file_action action, const char *pivot, bool end)
 		snprintf(request.source, sizeof(request.source), "%s", e->name);
 	}
 	error = NULL;
-	n = send(worker.fd, &request, sizeof(request), MSG_NOSIGNAL);
-	pending = n == sizeof(request);
+	bytes = request_bytes(&request);
+	n = send(worker.fd, &request, bytes, MSG_NOSIGNAL);
+	pending = n == bytes;
 	if (!pending)
 		failure(n < 0 ? errno : 0);
 }
@@ -110,9 +112,7 @@ static void receive(void)
 
 	if (n < 0 && (errno == EINTR || errno == EAGAIN))
 		return;
-	if (!pending || n != sizeof(reply) || reply.count < 0 || reply.count > PAGE_ENTRIES ||
-	    reply.offset < 0 || reply.total < reply.count || reply.offset > reply.total - reply.count ||
-	    (unsigned int)reply.pe > PE_CONSOLE) {
+	if (!pending || !valid_reply(&reply, n, request.action)) {
 		failure(n < 0 ? errno : EIO);
 		return;
 	}
@@ -140,7 +140,7 @@ static void receive(void)
 				return;
 			}
 		}
-		list = reply;
+		memcpy(&list, &reply, n);
 		first = 0;
 		select_row(target - list.offset);
 	}
