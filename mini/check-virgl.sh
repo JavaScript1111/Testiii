@@ -6,13 +6,20 @@ cd "$(dirname "$(realpath "$0")")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-# The strict launcher should fail before it starts a VM on forced software GL.
-status=0
-LIBGL_ALWAYS_SOFTWARE=1 timeout 5s ./mini/run --gpu --offline -display none || status=$?
-if [[ $status != 2 ]]; then
-	echo 'Expected --gpu to refuse software OpenGL' >&2
-	exit 1
-fi
+# Both checks must fail before starting a VM, even on hosts without a GPU.
+refuse() {
+	local reason=$1 status=0
+	shift
+	LIBGL_ALWAYS_SOFTWARE=1 timeout 5s ./mini/run --gpu --offline -display none "$@" \
+		>"$tmp/launcher.log" 2>&1 || status=$?
+	if [[ $status != 2 ]] || ! grep -Fq "$reason" "$tmp/launcher.log"; then
+		cat "$tmp/launcher.log" >&2
+		echo "Expected --gpu to refuse: $reason" >&2
+		exit 1
+	fi
+}
+refuse 'программный OpenGL'
+refuse 'ACPI' -machine pc,acpi=off
 
 read -ra flags <<< "$(pkg-config --cflags --libs virglrenderer)"
 cc -O2 -Wall -Wextra -I.cache/mini/glfw-3.4/include \

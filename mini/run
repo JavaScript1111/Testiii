@@ -57,6 +57,15 @@ fi
 custom=
 accel=auto
 for arg in "$@"; do
+	# On x86 Linux discovers QEMU's fw_cfg through ACPI. Do not let a
+	# machine override silently discard Studio's hardware-only request.
+	if [ "$require_gpu" = yes ]; then
+		case ",$arg," in
+			,-no-acpi,|,--no-acpi,|*,acpi=off,*|*,acpi=no,*|*,acpi=false,*|*,acpi=0,*)
+				echo 'Для --gpu нужен ACPI. Уберите отключение ACPI или используйте --virgl.' >&2
+				exit 2 ;;
+		esac
+	fi
 	case "$arg" in
 		-accel|-enable-kvm|-no-kvm|-machine|-M) accel=custom ;;
 	esac

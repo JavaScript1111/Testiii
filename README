@@ -54,8 +54,9 @@ press Ctrl+Enter. This is a subset of x86 Windows console applications,
 not general support for GUI programs, x64, .NET or Windows games.
 
 Open Computer to see the renderer. Use ./run --gpu for hardware-only 3D:
-it requires an accessible host GPU, QEMU with virtio-vga-gl and a GL display.
-If the host driver is unknown or software, Studio refuses to draw. This
+it requires an accessible host GPU, QEMU with virtio-vga-gl, a GL display
+and the default ACPI support to convey the policy to the guest. If the host
+driver is unknown or software, Studio refuses to draw. This
 uses the host's GPU via VirGL, not PCI passthrough. ./run --virgl allows
 software GL and fallback. ./run --virtio selects KMS without 3D. ./run --vga
 uses the CPU and firmware framebuffer.
@@ -177,7 +178,9 @@ Wi-Fi — ./run --wifi VID:PID. Если доступны /dev/kvm и KVM
 * ./run --gpu — только аппаратное 3D. Нужны доступ к видеокарте хоста
   (/dev/dri/renderD* или /dev/nvidia0), рабочий драйвер OpenGL, QEMU с
   virtio-vga-gl, virglrenderer и графическое окно GTK или SDL с OpenGL.
-  При отсутствии доступа, явно заданном программном OpenGL или недоступном
+  Не отключайте ACPI: через него ядро находит устройство fw_cfg, которым
+  скрипт передаёт требование аппаратного 3D. При отсутствии доступа
+  к видеокарте, явно заданном программном OpenGL или недоступном
   графическом режиме скрипт завершится с ошибкой до старта ВМ. В госте
   «3D-студия» проверяет GL_RENDERER из VirGL2 именно этого контекста.
   При неизвестном или программном драйвере, неудаче пробы или потере
@@ -209,11 +212,11 @@ Wi-Fi — ./run --wifi VID:PID. Если доступны /dev/kvm и KVM
 Колесо и кнопки −/+ меняют масштаб. Пробел или Enter включает и выключает
 автовращение, R или Home возвращает исходный вид. При ручном повороте
 автовращение останавливается. На паузе, при сворачивании, перетаскивании
-окна и за меню «Пуск» автоматическая отрисовка кадров не нужна.
+окна и за меню «Пуск» автоматическая отрисовка кадров останавливается.
 
 При запуске VirGL панель проверяет копирование пикселя. Перед первой сценой
-она рисует два перекрывающихся треугольника и проверяет результат поворота
-оси Y, освещения, цвета и теста глубины. В обычном режиме при сбое VirGL
+она рисует два перекрывающихся треугольника и проверяет инверсию оси Y,
+освещение, цвет и тест глубины. В обычном режиме при сбое VirGL
 система пробует KMS 2D, затем fbdev. В режиме --gpu программное 3D запрещено.
 
 На VirGL геометрия, нормали и цвета загружаются в буфер вершин один раз
