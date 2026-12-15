@@ -85,7 +85,7 @@ double snake_wait(void)
 	double remaining = deadline - glfwGetTime();
 
 	if (game.state != PLAYING || !client_active(SNAKE))
-		return 1;
+		return 0;
 	return remaining > 0 ? remaining : 0.001;
 }
 

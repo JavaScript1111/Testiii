@@ -26,6 +26,9 @@ MSG(IMPORT_DOWNLOAD, "Save an .exe here, then press F5:", "Сохраните .e
 MSG(IMPORTED, "Copied to Apps · not started", "Скопировано в Apps · без запуска")
 MSG(IMPORT, "Import", "Импортировать")
 MSG(SHOW_APP, "Show in Files", "Показать файл")
+MSG(GPU_REQUIRED, "Hardware OpenGL not confirmed", "Аппаратный OpenGL не подтверждён")
+MSG(GPU_HELP, "Check the host GPU driver or restart without --gpu.",
+    "Проверьте драйвер видеокарты или запустите без --gpu.")
 MSG(MODEL, "Model", "Модель")
 MSG(ISLAND, "Lighthouse", "Маяк")
 MSG(KNOT, "Trefoil", "Узел")

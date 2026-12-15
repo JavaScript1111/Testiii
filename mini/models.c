@@ -10,24 +10,7 @@
 #define TAU 6.28318530718f
 #define V(x, y, z) ((struct vec){ (x), (y), (z) })
 
-struct vec {
-	float x, y, z;
-};
-
-struct face {
-	struct vec normal;
-	float plane;
-	uint32_t color;
-	uint16_t index[3];
-};
-
-static struct vec positions[3 * MAX_TRIANGLES];
-static struct vertex projected[3 * MAX_TRIANGLES];
-static unsigned int vertices;
-
-static struct face faces[MAX_TRIANGLES];
-static unsigned int count;
-static struct mesh output;
+static struct mesh shape;
 
 static struct vec plus(struct vec a, struct vec b)
 {
@@ -42,11 +25,6 @@ static struct vec minus(struct vec a, struct vec b)
 static struct vec scale(struct vec a, float s)
 {
 	return V(a.x * s, a.y * s, a.z * s);
-}
-
-static float dot(struct vec a, struct vec b)
-{
-	return a.x * b.x + a.y * b.y + a.z * b.z;
 }
 
 static struct vec cross(struct vec a, struct vec b)
@@ -65,22 +43,22 @@ static struct vec unit(struct vec a)
  */
 static uint16_t index_of(struct vec p)
 {
-	unsigned int limit = vertices > 48 ? vertices - 48 : 0;
+	unsigned int limit = shape.vertices > 48 ? shape.vertices - 48 : 0;
 
-	for (unsigned int i = vertices; i > limit; i--)
-		if (!memcmp(positions + i - 1, &p, sizeof(p)))
+	for (unsigned int i = shape.vertices; i > limit; i--)
+		if (!memcmp(shape.positions + i - 1, &p, sizeof(p)))
 			return i - 1;
-	positions[vertices] = p;
-	return vertices++;
+	shape.positions[shape.vertices] = p;
+	return shape.vertices++;
 }
 
 static void face(struct vec a, struct vec b, struct vec c, uint32_t color)
 {
 	struct vec n = cross(minus(b, a), minus(c, a));
 
-	if (count < ARRAY_SIZE(faces) && dot(n, n) > 1e-12f) {
+	if (shape.count < ARRAY_SIZE(shape.faces) && dot(n, n) > 1e-12f) {
 		n = unit(n);
-		faces[count++] = (struct face){
+		shape.faces[shape.count++] = (struct triangle){
 			.normal = n, .plane = dot(n, a) * .25f, .color = color,
 			.index = { index_of(a), index_of(b), index_of(c) }
 		};
@@ -221,54 +199,33 @@ static void robot(void)
 	}
 }
 
-void make_model(enum model model)
-{
-	count = vertices = 0;
-	if (model == ISLAND)
-		island();
-	else if (model == KNOT)
-		knot();
-	else
-		robot();
-}
-
-/* Shade in object space. Project shared corners once. All models stay inside
- * a radius of 1.4 at a camera distance of 4, well clear of the near plane.
+/* The host shader and the software fallback use the same five vectors.
+ * All models stay within radius 1.4 at a camera distance of 4. Clip W is
+ * the distance along the view axis, Z = W - 2; no near-plane intersections.
  */
-const struct mesh *project_model(float yaw, float pitch, float zoom)
+const struct mesh *model_frame(enum model model, float yaw, float pitch, float zoom)
 {
 	float c = cosf(yaw), s = sinf(yaw), a = cosf(pitch), b = sinf(pitch);
 	struct vec right = V(c, 0, s), up = V(b * s, a, -b * c), view = V(-s * a, b, c * a);
 	struct vec light = plus(scale(right, -.46f), plus(scale(up, .72f), scale(view, .52f)));
-	float f = 3.17f * zoom, fx = f * VIEW_H / VIEW_W;
+	float f = 3.17f * zoom;
 
-	for (unsigned int i = 0; i < vertices; i++) {
-		struct vec p = positions[i];
-		float d = 4 - dot(view, p);
-
-		projected[i] = (struct vertex){
-			dot(right, p) * fx, -dot(up, p) * f, d - 2, d, 0
-		};
+	if (!shape.count || shape.id != model) {
+		shape.id = model;
+		shape.count = shape.vertices = 0;
+		if (model == ISLAND)
+			island();
+		else if (model == KNOT)
+			knot();
+		else
+			robot();
 	}
-	output.count = 0;
-	for (unsigned int i = 0; i < count; i++) {
-		const struct face *face = &faces[i];
-		uint32_t rgb = face->color;
-		unsigned int k, rgba;
-		float intensity;
-
-		if (dot(face->normal, view) <= face->plane)
-			continue;
-		intensity = dot(face->normal, light);
-		k = 126 + (unsigned int)(130 * (intensity > 0 ? intensity : 0));
-		rgb = ((rgb & 0xff00ff) * k >> 8 & 0xff00ff) | ((rgb & 0xff00) * k >> 8 & 0xff00);
-		rgba = swap_channels(rgb) | 0xff000000;
-		for (int j = 0; j < 3; j++) {
-			struct vertex *v = &output.points[output.count++];
-
-			*v = projected[face->index[j]];
-			v->rgba = rgba;
-		}
-	}
-	return &output;
+	shape.transform = (struct transform){
+		.x = { scale(right, f * VIEW_H / VIEW_W), 0 },
+		.y = { scale(up, -f), 0 },
+		.z = { scale(view, -1), 2 },
+		.w = { scale(view, -1), 4 },
+		.light = { scale(light, 130.f / 256), 126.f / 256 },
+	};
+	return &shape;
 }

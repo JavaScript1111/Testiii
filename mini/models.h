@@ -5,7 +5,6 @@
 #include "mesh.h"
 
 enum model { ISLAND, KNOT, ROBOT, MODEL_COUNT };
-void make_model(enum model model);
-const struct mesh *project_model(float yaw, float pitch, float zoom);
+const struct mesh *model_frame(enum model model, float yaw, float pitch, float zoom);
 
 #endif

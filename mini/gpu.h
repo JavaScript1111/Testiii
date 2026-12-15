@@ -5,6 +5,11 @@
 #include "fb.h"
 
 enum gpu_backend { NO_DRM, VIRTIO_2D, VIRGL };
+enum gl_device { GL_UNKNOWN, GL_CPU, GL_GPU };
+
+bool gpu_required(void);
+enum gl_device gpu_device(void);
+const char *gpu_name(void);
 
 enum gpu_backend gpu_open(bool allow_3d);
 void gpu_close(void);

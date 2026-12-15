@@ -5,13 +5,14 @@
 #include "apps.h"
 #include "clients/api.h"
 #include "models.h"
+#include "gpu.h"
 
 static const struct rect view = { 16, 17, VIEW_W, VIEW_H };
 static const struct rect minus = { 457, 237, 48, 40 }, plus = { 580, 237, 48, 40 };
 static const struct rect play = { 457, 296, 171, 46 };
 static const struct rect reset = { 597, 19, 32, 32 };
 static struct camera camera;
-static bool accelerated, controls, turning;
+static bool virgl, controls, turning;
 static float yaw;
 static int move_x, move_y;
 static double last_tick, deadline;
@@ -37,8 +38,6 @@ static void command(int kind, int key)
 		client_close(STUDIO);
 		return;
 	}
-	if (kind == OPEN_WINDOW || c->model != camera.model)
-		make_model(c->model);
 	controls |= kind == OPEN_WINDOW || c->model != camera.model ||
 		    c->speed != camera.speed || c->zoom != camera.zoom;
 	camera = *c;
@@ -105,15 +104,15 @@ double studio_update(bool *dirty)
 {
 	double now, elapsed;
 
-	if (!camera.speed && !turning)
-		return 1;
+	if ((gpu_required() && gpu_device() != GL_GPU) || (!camera.speed && !turning))
+		return 0;
 	now = glfwGetTime();
 	if (turning) {
 		if (!*dirty && now < deadline)
 			return deadline - now;
 		command(TURN, 0);
 		*dirty = true;
-		return 1;
+		return 0;
 	}
 	if (!deadline) {
 		last_tick = now;
@@ -146,17 +145,37 @@ static struct rect at(struct rect area, struct rect r)
 	return r;
 }
 
-void studio_draw(struct rect area, bool partial, bool covered)
+void studio_draw(struct rect area, bool partial, int clip_left)
 {
 	static const enum message names[] = { UI_ISLAND, UI_KNOT, UI_ROBOT };
 	int x = area.x, y = area.y;
 	struct rect r = at(area, view);
-	const struct mesh *mesh = project_model(yaw, camera.pitch * .001f, camera.zoom * .01f);
+	const struct mesh *mesh;
 	wchar_t percent[8];
-	bool gpu = draw_mesh(r, mesh, partial, !covered);
+	const wchar_t *badge = L"CPU · 3D";
+	bool hardware, rendered;
 
-	if (!covered && gpu != accelerated) {
-		accelerated = gpu;
+	if (gpu_required() && gpu_device() != GL_GPU) {
+		/* The desktop remains usable. Never silently reroute a strict
+		 * 3D session through the software rasterizer on a device loss.
+		 */
+		center(BOLD, RECT(x, y + 132, area.w, 42), RED, tr(UI_GPU_REQUIRED));
+		center(SMALL, RECT(x, y + 179, area.w, 42), INK, tr(UI_GPU_HELP));
+		if (gpu_name()[0]) {
+			wchar_t name[64];
+			int left;
+
+			swprintf(name, ARRAY_SIZE(name), L"%s", gpu_name());
+			left = (area.w - text_width(DETAIL, name)) / 2;
+			value(DETAIL, x + (left > 36 ? left : 36), y + 251, area.w - 72,
+			      GRAY, gpu_name(), false);
+		}
+		return;
+	}
+	mesh = model_frame(camera.model, yaw, camera.pitch * .001f, camera.zoom * .01f);
+	rendered = draw_mesh(r, mesh, partial, clip_left);
+	if (rendered != virgl) {
+		virgl = rendered;
 		controls = true;
 	}
 	if (partial && !controls)
@@ -185,9 +204,11 @@ void studio_draw(struct rect area, bool partial, bool covered)
 	center(SMALL, at(area, play), WHITE, tr(camera.speed ? UI_PAUSE : UI_ROTATE));
 	box(RECT(x + 16, y + 355, 612, 37), 0, CARD);
 	r = RECT(x + 16, y + 357, 127, 32);
-	box(r, 8, accelerated ? 0x153b32 : HIGHLIGHT);
-	center(DETAIL, r, accelerated ? SUCCESS : BLUE,
-	       accelerated ? L"VirGL · 3D" : L"CPU · 3D");
+	hardware = virgl && gpu_device() == GL_GPU;
+	if (virgl)
+		badge = hardware ? L"VirGL · GPU" : gpu_device() == GL_CPU ? L"VirGL · CPU" : L"VirGL · 3D";
+	box(r, 8, hardware ? 0x153b32 : HIGHLIGHT);
+	center(DETAIL, r, hardware ? SUCCESS : BLUE, badge);
 	text(DETAIL, x + 157, y + 373, GRAY, tr(UI_VIEW_HINT));
 	if (partial) {
 		present(RECT(x + 450, y + 12, 188, 340));

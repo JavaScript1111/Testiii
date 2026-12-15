@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Software triangle backend for fbdev, plain KMS and VirGL fallback.
- * Convert projected positions to 16.16 once. Walk both edges with integer
+ * Convert each shared vertex to 16.16 once. Walk both edges with integer
  * additions and interpolate reciprocal depth, not z, across each span.
  */
 #include "mesh.h"
@@ -81,20 +81,11 @@ static inline void span(uint32_t *dst, int w, int y, struct edge a, struct edge 
 	}
 }
 
-static void triangle(uint32_t *dst, int w, int h, const struct vertex *v)
+static void triangle(uint32_t *dst, int w, int h, struct point p[3], uint32_t rgb)
 {
-	uint32_t rgb = swap_channels(v[0].rgba);
-	struct point p[3];
 	struct edge a;
 	int y, bottom;
 
-	for (int i = 0; i < 3; i++) {
-		float scale = 1.0f / v[i].w;
-
-		p[i].x = (1 + v[i].x * scale) * (w * (ONE / 2));
-		p[i].y = (1 + v[i].y * scale) * (h * (ONE / 2));
-		p[i].z = (1 - v[i].z * scale) * (1 << 24);
-	}
 	sort_y(&p[0], &p[1]);
 	sort_y(&p[1], &p[2]);
 	sort_y(&p[0], &p[1]);
@@ -123,6 +114,42 @@ static void triangle(uint32_t *dst, int w, int h, const struct vertex *v)
 	}
 }
 
+/* Only the fallback pays for per-vertex CPU work. Project directly to
+ * pixels instead of expanding every visible face into clip-space vertices.
+ */
+static void draw_faces(uint32_t *dst, int w, int h, const struct mesh *mesh)
+{
+	static struct point screen[3 * MAX_TRIANGLES];
+	const struct transform *t = &mesh->transform;
+
+	for (unsigned int i = 0; i < mesh->vertices; i++) {
+		struct vec p = mesh->positions[i];
+		float inv = 1 / (dot(t->w.xyz, p) + t->w.w);
+
+		screen[i] = (struct point){
+			(1 + dot(t->x.xyz, p) * inv) * (w * (ONE / 2)),
+			(1 + dot(t->y.xyz, p) * inv) * (h * (ONE / 2)),
+			(t->w.w - t->z.w) * inv * (1 << 24),
+		};
+	}
+	for (unsigned int i = 0; i < mesh->count; i++) {
+		const struct triangle *f = &mesh->faces[i];
+		uint32_t rgb = f->color;
+		struct point p[3];
+		float light;
+		unsigned int k;
+
+		if (dot(f->normal, t->w.xyz) >= -f->plane)
+			continue;
+		light = dot(f->normal, t->light.xyz);
+		k = (t->light.w + (light > 0 ? light : 0)) * 256;
+		rgb = ((rgb & 0xff00ff) * k >> 8 & 0xff00ff) | ((rgb & 0xff00) * k >> 8 & 0xff00);
+		for (int j = 0; j < 3; j++)
+			p[j] = screen[f->index[j]];
+		triangle(dst, w, h, p, rgb);
+	}
+}
+
 /* On a turn, erase only the previous silhouette. Return the union of the
  * old and new damage so shrinking/rotating never leaves stale pixels on
  * scanout. Full exposures (including a move or mode change) reset both.
@@ -140,8 +167,7 @@ struct coverage rasterize(uint32_t *dst, int width, int height, const struct mes
 	old_height = height;
 	for (int pass = 0; pass < 2; pass++) {
 		if (pass)
-			for (unsigned int i = 0; i + 2 < mesh->count; i += 3)
-				triangle(dst, width, height, mesh->points + i);
+			draw_faces(dst, width, height, mesh);
 		for (int y = 0; y < height; y++) {
 			int l = partial ? touched[y].left : 0;
 			int r = partial ? touched[y].right : width;

@@ -49,7 +49,7 @@ int text_width(enum face face, const wchar_t *s);
 void center(enum face face, struct rect r, uint32_t color, const wchar_t *label);
 void value(enum face face, int x, int cy, int width, uint32_t color, const char *s, bool editing);
 struct mesh;
-bool draw_mesh(struct rect r, const struct mesh *mesh, bool partial, bool allow_gpu);
+bool draw_mesh(struct rect r, const struct mesh *mesh, bool partial, int clip_left);
 void cache_wallpaper(void (*draw)(void));
 void restore_wallpaper(int height, struct rect window);
 void slide_window(struct rect to);

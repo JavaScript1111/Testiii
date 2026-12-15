@@ -2,6 +2,8 @@
 /* One foreground window. Other launched applications keep their own state. */
 #include "desktop.h"
 #include "apps.h"
+#include "gpu.h"
+#include "rootfs.h"
 #include "auth.h"
 #include "restart.h"
 #include "program.h"
@@ -51,7 +53,7 @@ static enum item opened = NONE, requested = NONE;
 static bool running[APP_COUNT], russian[APP_COUNT];
 static int focus = -1;
 static size_t theme;
-static bool menu, redraw, content, dragging, turning, admin, sliding;
+static bool menu, redraw, content, dragging, turning, admin, sliding, icons_dirty;
 static int grab_x, grab_y;
 
 static struct rect shortcut(int i)
@@ -538,6 +540,8 @@ static void draw_system(const struct utsname *system)
 	text(SMALL, x, y + 84, INK, tr(UI_MEM_SIZE), r->system.mb, r->system.percent);
 	value(BOLD, x, y + 126, 245, INK, r->system.display, false);
 	value(BOLD, x, y + 168, 245, INK, fb_renderer(), false);
+	if (gpu_name()[0])
+		value(DETAIL, window.x + 28, y + 192, window.w - 56, GRAY, gpu_name(), false);
 }
 
 static void draw_style(void)
@@ -560,7 +564,7 @@ static void draw_client(void)
 	if (opened == SNAKE)
 		snake_draw(client());
 	else if (opened == STUDIO)
-		studio_draw(client(), false, menu);
+		studio_draw(client(), false, menu ? menu_box.x + menu_box.w : 0);
 	else if (opened == IMPORTER)
 		importer_draw(client());
 	else if (opened == TERMINAL)
@@ -672,7 +676,12 @@ double desktop_update(bool visible)
 	static double next_output;
 	static bool output;
 	bool granted;
+	double delay = 0;
 
+	/* Drain changes even behind the network and password pages; load the
+	 * images only when the desktop actually becomes visible again.
+	 */
+	icons_dirty |= fb_changed(WATCH_ICONS, ICON_DIR);
 	for (int i = 0; i < APP_COUNT; i++) {
 		if (i == NETWORK || !client_failed(i))
 			continue;
@@ -714,14 +723,12 @@ double desktop_update(bool visible)
 	 */
 	if (opened != STUDIO || !visible || dragging || menu || auth_visible() || restart_visible())
 		studio_suspend();
-	if (opened != NONE && !client_active(opened))
-		return 1;
-	if (dragging)
-		return 1;
 	if (!visible || menu || auth_visible() || restart_visible()) {
 		output = false;
-		return 1;
+		goto idle;
 	}
+	if (dragging || (opened != NONE && !client_active(opened)))
+		goto idle;
 	if (output && has_access_button()) {
 		double now = glfwGetTime();
 
@@ -731,12 +738,19 @@ double desktop_update(bool visible)
 		content = true;
 	}
 	output = false;
-	if (opened == STUDIO)
-		return studio_update(&content);
-	if (opened != SNAKE)
-		return 1;
-	content |= snake_step();
-	return snake_wait();
+	if (opened == STUDIO) {
+		delay = studio_update(&content);
+	} else if (opened == SNAKE) {
+		content |= snake_step();
+		delay = snake_wait();
+	}
+	if (delay > 0)
+		return delay;
+idle:
+	/* Sockets, devices and directory watches wake ppoll even during
+	 * pause. Only the minute clock still needs a desktop timer.
+	 */
+	return 60 - time(NULL) % 60;
 }
 
 void desktop_shutdown(void)
@@ -755,7 +769,7 @@ void desktop_draw(const struct network *net, const struct utsname *system, bool 
 	static int last_focus;
 	static enum net_mode mode;
 	static bool leased;
-	static time_t minute, icons_at;
+	static time_t minute;
 	static size_t cached = SIZE_MAX;
 	time_t now = time(NULL);
 	bool moved = window.x != old.x || window.y != old.y;
@@ -777,11 +791,8 @@ void desktop_draw(const struct network *net, const struct utsname *system, bool 
 		redraw = content = false;
 		return;
 	}
-	/* Revalidate the live icons at most once per second, not on every
-	 * key or mouse event. Changes also reach the taskbar.
-	 */
-	if (icons_at != now) {
-		icons_at = now;
+	if (icons_dirty) {
+		icons_dirty = false;
 		if (reload_artwork()) {
 			cached = SIZE_MAX;
 			full = true;
@@ -821,7 +832,7 @@ void desktop_draw(const struct network *net, const struct utsname *system, bool 
 		} else if (opened == FILES) {
 			files_draw(client(), russian[opened], true);
 		} else if (opened == STUDIO) {
-			studio_draw(client(), true, false);
+			studio_draw(client(), true, 0);
 		} else {
 			draw_client();
 			present(client());

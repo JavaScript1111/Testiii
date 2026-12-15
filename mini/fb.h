@@ -19,13 +19,14 @@ extern int fb_width, fb_height;
 
 enum watch {
 	WATCH_NET, WATCH_PTY, WATCH_SHELL, WATCH_REQUEST, WATCH_AUTH, WATCH_FILES,
-	WATCH_APP, WATCH_APP_PID, WATCH_CANVAS, WATCH_IMPORT,
+	WATCH_APP, WATCH_APP_PID, WATCH_CANVAS, WATCH_IMPORT, WATCH_INPUT, WATCH_ICONS,
 	WATCH_CLIENT, WATCH_COUNT = WATCH_CLIENT + APP_COUNT
 };
 
 bool fb_attach(GLFWwindow *window, int wake_fd);
 void fb_watch(enum watch source, int fd);
 bool fb_ready(enum watch source);
+bool fb_changed(enum watch source, const char *directory);
 
 /* src points at the first RAM pixel, stride MAX_WIDTH. Only GPU blits
  * need the old coordinates as well. Redraw if the backend changes.

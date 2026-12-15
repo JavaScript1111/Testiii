@@ -384,6 +384,45 @@ def check_artwork(vm, stream, ppm):
                     lambda im: all(colorful(im, 174 + 48 * i) for i in range(len(APPS))))
 
 
+def check_gpu_policy(tmp, folder):
+    # Pass the strict launch policy to an intentionally 2D VM. Neither
+    # a missing capset nor the firmware framebuffer may enable a CPU scene.
+    monitor = f'{tmp}/policy-qmp'
+    ppm = f'{tmp}/policy.ppm'
+    cmd = [folder / 'run', '--virtio', '--offline', '-display', 'none',
+           '-fw_cfg', 'name=opt/mini/gpu-required,string=1',
+           '-qmp', f'unix:{monitor},server=on,wait=off']
+    vm = Popen(cmd, stdin=PIPE, stdout=PIPE, stderr=STDOUT)
+    try:
+        read_until(vm, b'GPU required: hardware OpenGL not confirmed; 3D disabled', 75)
+        with socket(AF_UNIX) as sock:
+            sock.settimeout(10)
+            sock.connect(monitor)
+            with sock.makefile('rwb', buffering=0) as stream:
+                stream.readline()
+                qmp(stream, 'qmp_capabilities')
+                wait_for_screen(stream, ppm, 'language selection with strict GPU policy',
+                                lambda im: im.getpixel((195, 271)) == PRIMARY)
+                key(stream, '2')
+                home(stream, ppm)
+                key(stream, 'f7')
+                desktop(stream, ppm)
+                taskbar(stream, 'studio')
+                wait_for_screen(stream, ppm, 'GPU required, no software scene',
+                                lambda im: im.getpixel((172, 99)) == CARD and
+                                RED in im.crop((185, 201, 742, 244)).getdata())
+                key(stream, 'esc')
+                desktop(stream, ppm)
+                key(stream, 'f10')
+                if vm.wait(timeout=15):
+                    raise RuntimeError('Power off failed after GPU refusal')
+    finally:
+        if vm.poll() is None:
+            vm.terminate()
+            vm.wait(timeout=15)
+    print('OK: strict GPU policy refuses 2D, desktop still usable')
+
+
 def check_studio(vm, stream, ppm, *, native=False):
     view = (162, 87, 587, 412)
     sky = (16, 27, 57)
@@ -411,6 +450,15 @@ def check_studio(vm, stream, ppm, *, native=False):
     screen('3D robot', lambda im: im.getpixel((610, 242)) == PRIMARY and
            im.getpixel((374, 250)) != sky)
     robot = pixels(ppm, view)
+    # A partial overlap must not replace the menu with a 3D blit or
+    # make the uncovered part of a paused model disappear.
+    exposed = (305, 110, 575, 400)
+    right = pixels(ppm, exposed)
+    key(stream, 'meta_l')
+    screen('menu over paused scene', lambda im: im.getpixel((270, 348)) == CARD and
+           im.crop(exposed).tobytes() == right)
+    key(stream, 'esc')
+    screen('restored scene', lambda im: im.crop(view).tobytes() == robot)
     key(stream, 'right')
     screen('manual turn', lambda im: im.crop(view).tobytes() != robot)
     key(stream, 'r')
@@ -1582,6 +1630,8 @@ def smoke(tmp, args):
     root = Path(__file__).resolve().parents[1]
     wifi = args.wifi
     folder = root / ('.cache/mini/wifi-test' if wifi else 'build')
+    if args.offline and args.virtio:
+        check_gpu_policy(tmp, folder)
     cmd = [folder / 'run', '--virtio' if args.virtio else '--vga']
     host = import_source(tmp, root) if args.import_exe else None
     if host:

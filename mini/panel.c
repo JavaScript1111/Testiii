@@ -1040,6 +1040,8 @@ int main(void)
 			desktop_action(window, desktop_pending());
 		begin = glfwGetTime();
 		timeout = desktop_update(page == DESKTOP);
+		if (page == HOME && timeout > 1)
+			timeout = 1; /* Uptime with seconds, unlike the desktop clock. */
 		/* The shell can exit while the network page is in front. */
 		if (root != desktop_root())
 			dirty |= PAGE;

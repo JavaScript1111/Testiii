@@ -5,8 +5,10 @@ set -eu
 # An explicit video option goes before the network option. Respect callers
 # supplying their own -display (in particular headless QMP tests).
 video=auto
+require_gpu=no
 case "${1:-}" in
-	--gpu) video=gpu; shift ;;
+	--gpu) video=virgl; require_gpu=yes; shift ;;
+	--virgl) video=virgl; shift ;;
 	--virtio) video=virtio; shift ;;
 	--vga) video=vga; shift ;;
 esac
@@ -71,18 +73,34 @@ if [ "$accel" = auto ] && [ -r /dev/kvm ] && [ -w /dev/kvm ] &&
 	qemu-system-x86_64 -accel help 2>/dev/null | grep -qx kvm; then
 	machine=pc,accel=kvm:tcg
 fi
-if [ "$video" = auto ]; then
-	video=vga
-	# A render node can still be present in a session explicitly using
-	# a software GL driver. Avoid an extra emulated GPU in that case.
-	software=
-	case "${LIBGL_ALWAYS_SOFTWARE:-}:${GALLIUM_DRIVER:-}:${MESA_LOADER_DRIVER_OVERRIDE:-}" in
-		1:*|true:*|yes:*|*:softpipe:*|*:llvmpipe:*|*:swrast) software=yes ;;
+# Preflight, not proof of acceleration. A render node alone doesn't tell
+# us which GL driver the QEMU window will actually use. In --gpu mode
+# Studio also checks the renderer reported by *that* VirGL context.
+if [ "$video" = auto ] || [ "$require_gpu" = yes ]; then
+	available=no
+	for node in /dev/dri/renderD* /dev/nvidia0; do
+		if [ -c "$node" ] && [ -r "$node" ] && [ -w "$node" ]; then
+			available=yes
+			break
+		fi
+	done
+	drivers=$(printf '%s:%s:%s' "${LIBGL_ALWAYS_SOFTWARE:-}" "${GALLIUM_DRIVER:-}" \
+		"${MESA_LOADER_DRIVER_OVERRIDE:-}" | tr '[:upper:]' '[:lower:]')
+	case "$drivers" in
+		1:*|true:*|yes:*|on:*|*softpipe*|*llvmpipe*|*swrast*|*lavapipe*) available=no ;;
 	esac
-	if [ -z "$software$custom" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
-		for node in /dev/dri/renderD*; do
-			if [ -r "$node" ] && [ -w "$node" ]; then video=gpu; break; fi
-		done
+	if [ "$require_gpu" = yes ]; then
+		if [ "$available" != yes ]; then
+			echo 'Нет доступа к видеокарте или задан программный OpenGL. Для запуска без GPU уберите --gpu.' >&2
+			exit 2
+		fi
+		# The signed kernel ignores -append. fw_cfg carries only a request
+		# to refuse software 3D, never a device name or a success flag.
+		set -- "$@" -fw_cfg name=opt/mini/gpu-required,string=1
+	elif [ "$available" = yes ] && [ -z "$custom" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+		video=virgl
+	else
+		video=vga
 	fi
 fi
 
@@ -124,7 +142,7 @@ if [ "${MINI_VM_LOGIN:-1}" = 1 ] &&
 fi
 # A 3D guest additionally needs a GL-capable QEMU display and host driver.
 # If a backend is absent the same kernel also handles plain KMS and VESA.
-if [ "$video" = gpu ]; then
+if [ "$video" = virgl ]; then
 	display=
 	if qemu-system-x86_64 -device virtio-vga-gl,help >/dev/null 2>&1; then
 		case "$custom" in
@@ -140,6 +158,10 @@ if [ "$video" = gpu ]; then
 		esac
 	fi
 	if [ -z "$display" ]; then
+		if [ "$require_gpu" = yes ]; then
+			echo 'Для --gpu нужен QEMU с virtio-vga-gl и дисплеем OpenGL (GTK, SDL или EGL).' >&2
+			exit 2
+		fi
 		echo 'Нет графического режима VirGL в QEMU, пробуем VirtIO 2D.' >&2
 		video=virtio
 	elif [ "$display" != custom ]; then
@@ -151,7 +173,7 @@ if [ "$video" = virtio ] && ! qemu-system-x86_64 -device virtio-vga,help >/dev/n
 	video=vga
 fi
 case "$video" in
-	gpu) device=virtio-vga-gl,xres=1024,yres=768 ;;
+	virgl) device=virtio-vga-gl,xres=1024,yres=768 ;;
 	virtio) device=virtio-vga,xres=1024,yres=768 ;;
 	*) device=VGA ;;
 esac

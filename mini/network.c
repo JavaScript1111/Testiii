@@ -4,6 +4,7 @@
 #include "network.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/rtnetlink.h>
 #include <netdb.h>
 #include <poll.h>
 #include <signal.h>
@@ -236,10 +237,29 @@ static void handle(const struct command *cmd)
 	}
 }
 
+/* Listen before the first scan, so an adapter plugged in between the
+ * scan and poll cannot be missed. Messages are wake-ups only: recheck
+ * sysfs and the supplicant instead of trusting notification contents.
+ */
+static int watch_links(void)
+{
+	struct sockaddr_nl addr = { .nl_family = AF_NETLINK, .nl_groups = RTMGRP_LINK };
+	int fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC | SOCK_NONBLOCK, NETLINK_ROUTE);
+
+	if (fd >= 0 && bind(fd, (struct sockaddr *)&addr, sizeof(addr))) {
+		close(fd);
+		return -1;
+	}
+	return fd;
+}
+
 static void worker(int fd)
 {
 	struct network previous = { 0 };
-	struct pollfd inputs[] = { { .fd = fd, .events = POLLIN }, { .events = POLLIN } };
+	struct pollfd inputs[] = {
+		{ .fd = fd, .events = POLLIN }, { .events = POLLIN },
+		{ .fd = watch_links(), .events = POLLIN },
+	};
 	int quiet = open("/dev/null", O_WRONLY);
 
 	if (quiet >= 0) {
@@ -248,7 +268,7 @@ static void worker(int fd)
 		close(quiet);
 	}
 	for (;;) {
-		bool busy;
+		bool busy, idle;
 		int ready;
 
 		net.ethernet = !access("/sys/class/net/eth0", F_OK);
@@ -266,11 +286,26 @@ static void worker(int fd)
 		inputs[1].fd = wifi_fd();
 		busy = wifi.state == STARTING || probe > 0 || net.status == RENEWING ||
 		       (net.carrier && !lease && net.status != DHCP_FAILED);
-		ready = poll(inputs, 2, busy ? 150 : 1000);
+		/* No traffic counters or supplicant deadlines while offline
+		 * without a radio. Keep the 1 s poll if notifications failed.
+		 */
+		idle = inputs[2].fd >= 0 && !net.carrier && wifi.state == NO_ADAPTER;
+		ready = poll(inputs, 3, busy ? 150 : idle ? 60000 : 1000);
 		if (ready < 0 && errno == EINTR)
 			continue;
 		if (ready < 0 || (inputs[0].revents & (POLLHUP | POLLERR)))
 			break;
+		if (inputs[2].revents) {
+			char byte;
+
+			/* One datagram per pass, keeping commands responsive even
+			 * during hotplug bursts. Loss of the socket is non-fatal.
+			 */
+			if (recv(inputs[2].fd, &byte, 1, 0) <= 0) {
+				close(inputs[2].fd);
+				inputs[2].fd = -1;
+			}
+		}
 		if (inputs[0].revents & POLLIN) {
 			struct command cmd;
 

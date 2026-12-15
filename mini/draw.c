@@ -4,7 +4,6 @@
 #include "mesh.h"
 #include "gpu.h"
 #include <sys/stat.h>
-#include <time.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -35,6 +34,7 @@ static bool translated;
 static uint32_t patch[32][MAX_WIDTH];
 static struct rect viewport, pointer;
 static bool pending_mesh;
+static int view_offset;
 static bool repaint_pointer;
 
 /* Scale positions, not pixels. The two edges of adjacent boxes must coincide. */
@@ -210,8 +210,6 @@ int icon_file(const char *name)
 
 bool reload_artwork(void)
 {
-	static struct stat last[ARRAY_SIZE(sprites)];
-	time_t now = time(NULL);
 	char data[MAX_PNG];
 	bool changed = false;
 
@@ -222,26 +220,10 @@ bool reload_artwork(void)
 
 		if (fd >= 0) {
 			if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > 0 &&
-			    st.st_size <= MAX_PNG) {
-				const struct stat *old = &last[i];
-
-				/* Avoid rereading all PNGs while idle. Don't cache a
-				 * fresh write: timestamps can alias within a clock tick.
-				 */
-				if (st.st_ino == old->st_ino && st.st_dev == old->st_dev &&
-				    st.st_size == old->st_size && st.st_ctime == old->st_ctime &&
-				    st.st_ctim.tv_nsec == old->st_ctim.tv_nsec) {
-					id = loaded[i];
-				} else if (read(fd, data, st.st_size) == st.st_size) {
-					id = match_png(data, st.st_size);
-					if (st.st_ctime < now - 1)
-						last[i] = st;
-				}
-			}
+			    st.st_size <= MAX_PNG && read(fd, data, st.st_size) == st.st_size)
+				id = match_png(data, st.st_size);
 			close(fd);
 		}
-		if (id < 0)
-			last[i].st_size = 0;
 		changed |= loaded[i] != id;
 		loaded[i] = id;
 	}
@@ -422,7 +404,7 @@ void present_cells(int x, int cy, int start, int end, int rows)
 	commit(grid(x, cy, start, end, rows));
 }
 
-bool draw_mesh(struct rect r, const struct mesh *mesh, bool partial, bool allow_gpu)
+bool draw_mesh(struct rect r, const struct mesh *mesh, bool partial, int clip_left)
 {
 	int scale = fb_width == MAX_WIDTH;
 	const struct glyph *g = &icons[POINTER][scale];
@@ -433,11 +415,17 @@ bool draw_mesh(struct rect r, const struct mesh *mesh, bool partial, bool allow_
 	struct coverage dirty;
 
 	r = pixels(r);
-	if (allow_gpu && gpu_mesh(mesh, r.w, r.h, &shape)) {
-		viewport = r;
-		pending_mesh = true;
+	if (gpu_mesh(mesh, r.w, r.h, &shape)) {
+		/* Start can cover the left of the scene. Composite only the
+		 * visible part, without reading back or rendering it on the CPU.
+		 */
+		view_offset = px(clip_left) > r.x ? px(clip_left) - r.x : 0;
+		viewport = RECT(r.x + view_offset, r.y, r.w - view_offset, r.h);
+		pending_mesh = viewport.w > 0;
 		return true;
 	}
+	if (gpu_required())
+		return false;
 	dirty = rasterize(&frame[r.y][r.x], r.w, r.h, mesh, partial && !viewport.w);
 	viewport.w = 0;
 	if (partial && dirty.left < dirty.right)
@@ -559,7 +547,10 @@ static void paint_cursor(int x, int y)
 		return;
 	if (x == pointer.x && y == pointer.y && pointer.w && !repaint_pointer)
 		return;
-	if (pointer.w && (x != pointer.x || y != pointer.y || over_view(pointer))) {
+	/* The GPU cursor is opaque. At a fixed position the new mesh and
+	 * pointer already replace it; no extra restore blit under the mouse.
+	 */
+	if (pointer.w && (x != pointer.x || y != pointer.y)) {
 		const uint32_t *src = &frame[pointer.y][pointer.x];
 
 		if (translated) {
@@ -594,7 +585,8 @@ bool cursor(int x, int y)
 {
 	if (pending_mesh) {
 		/* Compose after any full desktop paint, before the pointer. */
-		fb_present(NULL, viewport.x, viewport.y, viewport.w, viewport.h, FB_MESH, 0, 0);
+		fb_present(NULL, viewport.x, viewport.y, viewport.w, viewport.h, FB_MESH,
+			   view_offset, 0);
 		repaint_pointer |= over_view(pointer);
 		pending_mesh = false;
 	}

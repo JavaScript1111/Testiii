@@ -32,7 +32,7 @@ void studio_turn(int dx, int dy);
 void studio_key(int key);
 bool studio_click(int x, int y);
 double studio_update(bool *dirty);
-void studio_draw(struct rect area, bool partial, bool covered);
+void studio_draw(struct rect area, bool partial, int clip_left);
 
 void snake_open(void);
 void snake_pause(void);

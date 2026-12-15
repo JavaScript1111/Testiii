@@ -15,6 +15,7 @@
 #include <poll.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/inotify.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <time.h>
@@ -134,6 +135,35 @@ bool fb_ready(enum watch source)
 	return inputs[APP_FD + source].revents != 0;
 }
 
+/* Each of these tiny directories has its own descriptor. All notifications,
+ * including queue overflow and a watch being removed, mean the same thing:
+ * re-arm before scanning the current directory. Closing discards the whole
+ * burst. Periodically re-resolve ancestors, or poll if watches aren't usable.
+ */
+bool fb_changed(enum watch source, const char *directory)
+{
+	static double expires[WATCH_COUNT];
+	const unsigned int mask = IN_ONLYDIR | IN_DONT_FOLLOW | IN_ATTRIB | IN_CREATE |
+		IN_DELETE | IN_MOVE | IN_MOVE_SELF | IN_DELETE_SELF | IN_MODIFY | IN_CLOSE_WRITE;
+	double now = glfwGetTime();
+	int fd = inputs[APP_FD + source].fd;
+
+	if (!fb_ready(source) && now < expires[source])
+		return false;
+	if (fd >= 0) {
+		fb_watch(source, -1);
+		close(fd);
+	}
+	fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+	if (fd >= 0 && inotify_add_watch(fd, directory, mask) < 0) {
+		close(fd);
+		fd = -1;
+	}
+	fb_watch(source, fd);
+	expires[source] = now + (fd >= 0 ? 60 : 1);
+	return true;
+}
+
 static int position(const struct input_absinfo *axis, int value, int size)
 {
 	int64_t range = (int64_t)axis->maximum - axis->minimum;
@@ -184,6 +214,8 @@ static void dispatch(struct pointer_state *dev, const struct input_event *ev)
 
 static void find_inputs(void)
 {
+	if (!fb_changed(WATCH_INPUT, "/dev/input"))
+		return;
 	/* PS/2, USB and VirtIO can appear in any order, even after init. */
 	for (size_t i = 0; i < ARRAY_SIZE(devices); i++) {
 		char path[32];
@@ -204,20 +236,18 @@ static void find_inputs(void)
 
 static void wait_events(double timeout)
 {
-	static double next_check;
 	struct input_event events[64];
-	double now = glfwGetTime();
-	struct timespec wait = { .tv_sec = (time_t)timeout };
+	struct timespec wait;
+
+	if (timeout > 1 && (inputs[APP_FD + WATCH_INPUT].fd < 0 || inputs[APP_FD + WATCH_ICONS].fd < 0))
+		timeout = 1;
+	wait.tv_sec = (time_t)timeout;
 
 	/* Preserve the fractional part of a display interval. Over budget,
 	 * check for input without introducing an extra kernel tick of sleep.
 	 */
 	wait.tv_nsec = (timeout - wait.tv_sec) * 1e9;
-	if (now >= next_check) {
-		find_inputs();
-		next_check = now + 1;
-	}
-	if (ppoll(inputs, ARRAY_SIZE(inputs), &wait, NULL) <= 0)
+	if (ppoll(inputs, ARRAY_SIZE(inputs), &wait, NULL) < 0)
 		return;
 	if (inputs[NET_FD].revents & (POLLHUP | POLLERR))
 		inputs[NET_FD].fd = -1;
@@ -237,6 +267,7 @@ static void wait_events(double timeout)
 		for (size_t j = 0; j < (size_t)n / sizeof(events[0]); j++)
 			dispatch(&devices[i], &events[j]);
 	}
+	find_inputs();
 }
 
 static bool map_framebuffer(void)
@@ -294,8 +325,13 @@ static bool map_framebuffer(void)
 
 const char *fb_renderer(void)
 {
-	if (backend == VIRGL)
+	if (backend == VIRGL) {
+		if (gpu_device() == GL_GPU)
+			return "VirGL / GPU";
+		if (gpu_device() == GL_CPU)
+			return "VirGL / CPU";
 		return "VirtIO / VirGL";
+	}
 	if (backend == VIRTIO_2D)
 		return "VirtIO / KMS 2D";
 	return "CPU / fbdev";
@@ -304,6 +340,8 @@ const char *fb_renderer(void)
 bool fb_attach(GLFWwindow *window, int wake_fd)
 {
 	backend = gpu_open(true);
+	if (gpu_required() && gpu_device() != GL_GPU)
+		fputs("Mini Linux | GPU required: hardware OpenGL not confirmed; 3D disabled\n", stderr);
 	if (backend != NO_DRM) {
 		xres = fb_width;
 		yres = fb_height;
@@ -315,6 +353,8 @@ bool fb_attach(GLFWwindow *window, int wake_fd)
 	glfwSetWindowSize(window, fb_width, fb_height);
 	cursor_x = fb_width / 2;
 	cursor_y = fb_height / 2;
+	/* Queue input arriving during the first paint, not just after it. */
+	find_inputs();
 	fb_watch(WATCH_NET, wake_fd);
 	_glfw.platform.waitEventsTimeout = wait_events;
 	return true;
