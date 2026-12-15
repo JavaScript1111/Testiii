@@ -911,9 +911,10 @@ Python с Pillow). Полная проверка после подписанно
 Для root дополнительно проверяет отмену запуска, подтверждение, отдельный
 PTY и очистку задач при выходе.
 
-Для отдельной проверки VirGL после ./build.sh на Debian/Ubuntu:
+Проверить VirGL можно отдельно, до сборки ядра. На Debian/Ubuntu:
 
-    sudo apt install libvirglrenderer-dev libegl-mesa0 libgl1 libgl1-mesa-dri
+    sudo apt install build-essential pkg-config libvirglrenderer-dev libegl1 \
+        libegl-mesa0 libopengl0 libgl1 libgl1-mesa-dri
     LIBGL_ALWAYS_SOFTWARE=1 ./mini/check-virgl.sh
 
 Так же работает CI. Тест посылает команды в virglrenderer через EGL без окна,

@@ -5,8 +5,6 @@
 #include "clients/api.h"
 #include <stdbool.h>
 #include <stdint.h>
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
 
 /* Layout units, and the largest native set of font and icon masks. */
 #define WIDTH 800
@@ -23,7 +21,8 @@ enum watch {
 	WATCH_CLIENT, WATCH_COUNT = WATCH_CLIENT + APP_COUNT
 };
 
-bool fb_attach(GLFWwindow *window, int wake_fd);
+struct GLFWwindow;
+bool fb_attach(struct GLFWwindow *window, int wake_fd);
 void fb_watch(enum watch source, int fd);
 bool fb_ready(enum watch source);
 bool fb_changed(enum watch source, const char *directory);

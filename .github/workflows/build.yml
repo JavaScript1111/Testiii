@@ -44,7 +44,7 @@ jobs:
             cmake ninja-build clang-18 llvm-18 lld-18 libclang-18-dev python3-clang-18 \
             python3-pil python3-pip python3-cryptography python3-pefile fonts-dejavu-core \
             grub-common grub-pc-bin xorriso mtools zip unzip sbsigntool \
-            libvirglrenderer-dev libegl-mesa0 libgl1 libgl1-mesa-dri \
+            libvirglrenderer-dev libegl1 libegl-mesa0 libopengl0 libgl1 libgl1-mesa-dri \
             qemu-system-x86 seabios ovmf ipxe-qemu
           # Only for creating temporary OVMF variable stores. Use distro dependencies.
           echo 'virt-firmware==25.12 --hash=sha256:19b8e8d725b39146c5355f5ca4f0e80e5ce323357192d3ef5bffdde985065fdd' |
@@ -58,6 +58,22 @@ jobs:
             echo 'CCACHE_COMPILERCHECK=content'
             echo 'CCACHE_MAXSIZE=350M'
           } >> "$GITHUB_ENV"
+
+      - name: Check VirGL shaders and retained geometry against the CPU rasterizer
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        shell: bash
+        run: |
+          # Check the standalone encoder before the long kernel build. Keep
+          # a small diagnostic in the check when a host GL library fails.
+          log="$RUNNER_TEMP/virgl.log"
+          if ! ./mini/check-virgl.sh 2>&1 | tee "$log"; then
+            tail -n 8 "$log" | awk '{
+              gsub(/%/, "%25"); gsub(/\r/, "%0D")
+              print "::error::VirGL: " substr($0, 1, 512)
+            }'
+            exit 1
+          fi
 
       # Cache compiler objects only. Never restore the checkout, source kit,
       # downloaded inputs, signing material, kernel tree or lab files.
@@ -92,11 +108,6 @@ jobs:
             exit 1
           fi
           ccache -s
-
-      - name: Check VirGL shaders and retained geometry against the CPU rasterizer
-        env:
-          LIBGL_ALWAYS_SOFTWARE: '1'
-        run: ./mini/check-virgl.sh
 
       - name: Verify signatures, rebuild kit and test BIOS, UEFI, Secure Boot, TLS and WPA2
         shell: bash

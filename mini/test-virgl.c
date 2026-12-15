@@ -147,6 +147,7 @@ int main(void)
 	struct pointer_shape pointer = { 2, 1, mask, mask };
 	int flags = VIRGL_RENDERER_USE_EGL | VIRGL_RENDERER_USE_SURFACELESS;
 
+	setvbuf(stdout, NULL, _IOLBF, 0);
 	check_names();
 	REQUIRE(!virgl_renderer_init(&cb, flags, &cb));
 	check_driver();

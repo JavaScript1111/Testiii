@@ -6,6 +6,8 @@
 #include "language.h"
 #include "palette.h"
 #include <wchar.h>
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
 
 struct rect {
 	int x, y, w, h;

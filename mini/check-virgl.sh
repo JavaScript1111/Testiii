@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
-# Host-side test, after build.sh. No guest dependency on Mesa or libvirglrenderer.
+# Standalone host-side test. No guest dependency on Mesa or libvirglrenderer.
 set -euo pipefail
 cd "$(dirname "$(realpath "$0")")/.."
 tmp=$(mktemp -d)
@@ -22,6 +22,5 @@ refuse 'программный OpenGL'
 refuse 'ACPI' -machine pc,acpi=off
 
 read -ra flags <<< "$(pkg-config --cflags --libs virglrenderer)"
-cc -O2 -Wall -Wextra -I.cache/mini/glfw-3.4/include \
-	mini/{test-virgl,virgl,models,raster}.c "${flags[@]}" -lm -o "$tmp/test-virgl"
+cc -O2 -Wall -Wextra mini/{test-virgl,virgl,models,raster}.c "${flags[@]}" -lm -o "$tmp/test-virgl"
 EGL_PLATFORM=surfaceless "$tmp/test-virgl"

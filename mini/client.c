@@ -13,6 +13,8 @@
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
 
 #define SETUP_FAILED 126
 
