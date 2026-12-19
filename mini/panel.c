@@ -448,6 +448,8 @@ static void on_move(GLFWwindow *window, double x, double y)
 {
 	mouse_x = (int)x;
 	mouse_y = (int)y;
+	if (fb_width)
+		draw_hot(mouse_x * WIDTH / fb_width, mouse_y * HEIGHT / fb_height);
 	if (page == DESKTOP)
 		desktop_move(mouse_x * WIDTH / fb_width, mouse_y * HEIGHT / fb_height);
 }

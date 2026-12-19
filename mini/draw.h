@@ -37,6 +37,8 @@ enum button_style { NORMAL_BUTTON, CHOSEN_BUTTON, DISABLED_BUTTON, DANGER_BUTTON
 uint32_t button_box(struct rect r, int radius, enum button_style style);
 void button_label(struct rect r, int radius, enum button_style style, enum face font,
 		  const wchar_t *label);
+/* Last pointer position in layout units, for hover feedback. */
+void draw_hot(int x, int y);
 
 /* Drawing uses layout units, with text and icons centered vertically. */
 void box(struct rect r, int radius, uint32_t color);

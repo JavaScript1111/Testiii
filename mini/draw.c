@@ -9,6 +9,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+static int hot_x = -1, hot_y = -1;
+
+void draw_hot(int x, int y)
+{
+	hot_x = x;
+	hot_y = y;
+}
+
 struct glyph {
 	int width, height, dx, dy, advance;
 	const char *alpha;
@@ -130,6 +138,12 @@ void box(struct rect r, int radius, uint32_t color)
 
 uint32_t button_box(struct rect r, int radius, enum button_style style)
 {
+	struct rect face = r;
+
+	/* On hover grow only the painted face by two layout units; labels,
+	 * the chosen mark and hit tests keep the layout rectangle. */
+	if (style != DISABLED_BUTTON && contains(r, hot_x, hot_y))
+		r = RECT(r.x - 2, r.y - 2, r.w + 4, r.h + 4);
 	if (style == DISABLED_BUTTON) {
 		box(r, radius, BUTTON_OFF);
 		return BUTTON_DIM;
@@ -140,7 +154,7 @@ uint32_t button_box(struct rect r, int radius, enum button_style style)
 	}
 	box(r, radius, style == CHOSEN_BUTTON ? BUTTON_ON : BUTTON_BG);
 	if (style == CHOSEN_BUTTON)
-		box(RECT(r.x + 5, r.y + 8, 4, r.h - 16), 2, BUTTON_MARK);
+		box(RECT(face.x + 5, face.y + 8, 4, face.h - 16), 2, BUTTON_MARK);
 	return BUTTON_TEXT;
 }
 
