@@ -15,10 +15,10 @@ panel_objs := $(ui:%=$(obj)/%.o) $(backend:%=$(obj)/glfw-%.o)
 nl_objs := $(patsubst $(NL)/%.c,$(obj)/nl-%.o,$(wildcard $(NL)/*.c))
 
 compile = musl-gcc -MD -MP -ffunction-sections -fdata-sections $(UAPI) -c $< -o $@
-panel_flags := -O2 -DNDEBUG -pthread -I$(GLFW)/include -I$(GLFW)/src -I$(WORK) -I$(HOSTAP)/src
+panel_flags := -O3 -flto -DNDEBUG -pthread -I$(GLFW)/include -I$(GLFW)/src -I$(WORK) -I$(HOSTAP)/src
 
 $(WORK)/panel: $(panel_objs) $(HOSTAP)/wpa_supplicant/libwpa_client.a
-	musl-gcc -static -s -Wl,--gc-sections $^ -pthread -lm -ldl -o $@
+	musl-gcc -static -s -flto -Wl,--gc-sections $^ -pthread -lm -ldl -o $@
 
 $(obj)/gpu.o: panel_flags += -I$(WORK)/linux/usr/include
 
@@ -49,7 +49,7 @@ $(WORK)/deskapp: $(obj)/deskapp.o $(controllers)
 	musl-gcc -static -s -Wl,--gc-sections $^ -o $@
 
 $(WORK)/fileops $(WORK)/winapp: $(WORK)/%: $(obj)/%.o
-	musl-gcc -static -s -Wl,--gc-sections $^ -o $@
+	musl-gcc -static -s -flto -Wl,--gc-sections $^ -o $@
 
 $(NL)/libnl-tiny.a: $(nl_objs)
 	rm -f $@

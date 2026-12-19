@@ -6,6 +6,7 @@
 #include "mesh.h"
 #include "fb.h"
 #include <string.h>
+#include <emmintrin.h>
 
 #define VIEW_MAX_W (VIEW_W * MAX_WIDTH / WIDTH)
 #define VIEW_MAX_H (VIEW_H * MAX_HEIGHT / HEIGHT)
@@ -73,10 +74,37 @@ static inline void span(uint32_t *dst, int w, int y, struct edge a, struct edge 
 	slope = (int64_t)(b.z - a.z) * ONE / (b.x - a.x);
 	z = a.z + ((l * ONE + ONE / 2 - a.x) * slope >> 16);
 	dz = r - l > 1 ? (int)slope : 0;
-	for (int x = l; x < r; x++, z += dz) {
-		if (z > depth[y][x]) {
-			depth[y][x] = z;
-			dst[y * MAX_WIDTH + x] = rgb;
+	{
+		int *dep = depth[y] + l, n = r - l, i = 0;
+		uint32_t *out = dst + y * MAX_WIDTH + l;
+
+#ifdef __SSE2__
+		/* Same signed compare and select as the scalar loop, four at
+		 * a time, still bit for bit. */
+		if (n >= 4) {
+			__m128i vz = _mm_setr_epi32(z, z + dz, z + 2 * dz, z + 3 * dz);
+			__m128i step = _mm_set1_epi32(4 * dz), tone = _mm_set1_epi32((int)rgb);
+
+			for (; i + 4 <= n; i += 4) {
+				__m128i d = _mm_loadu_si128((const __m128i *)(dep + i));
+				__m128i m = _mm_cmpgt_epi32(vz, d);
+
+				_mm_storeu_si128((__m128i *)(dep + i),
+					_mm_or_si128(_mm_and_si128(m, vz), _mm_andnot_si128(m, d)));
+				_mm_storeu_si128((__m128i *)(out + i),
+					_mm_or_si128(_mm_and_si128(m, tone), _mm_andnot_si128(m,
+						_mm_loadu_si128((const __m128i *)(out + i)))));
+				vz = _mm_add_epi32(vz, step);
+			}
+		}
+#endif
+		for (; i < n; i++) {
+			int v = z + i * dz;
+
+			if (v > dep[i]) {
+				dep[i] = v;
+				out[i] = rgb;
+			}
 		}
 	}
 }
