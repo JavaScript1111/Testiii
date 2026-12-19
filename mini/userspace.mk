@@ -14,7 +14,10 @@ backend := context init input monitor platform vulkan window egl_context osmesa_
 panel_objs := $(ui:%=$(obj)/%.o) $(backend:%=$(obj)/glfw-%.o)
 nl_objs := $(patsubst $(NL)/%.c,$(obj)/nl-%.o,$(wildcard $(NL)/*.c))
 
-compile = musl-gcc -MD -MP -ffunction-sections -fdata-sections $(UAPI) -c $< -o $@
+# musl-gcc compiles with -nostdinc, which also hides the compiler's own
+# include directory; re-add it so intrinsics headers (emmintrin.h) resolve.
+gccinc := $(shell gcc -print-file-name=include)
+compile = musl-gcc -MD -MP -ffunction-sections -fdata-sections $(UAPI) -isystem $(gccinc) -c $< -o $@
 panel_flags := -O3 -flto -DNDEBUG -pthread -I$(GLFW)/include -I$(GLFW)/src -I$(WORK) -I$(HOSTAP)/src
 
 $(WORK)/panel: $(panel_objs) $(HOSTAP)/wpa_supplicant/libwpa_client.a
