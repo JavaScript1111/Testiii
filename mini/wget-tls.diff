@@ -1,0 +1,17 @@
+SPDX-License-Identifier: GPL-2.0-only
+
+Mini Linux: require end-to-end HTTPS and verify the IP without the port.
+
+--- a/networking/wget.c
++++ b/networking/wget.c
+@@ -3,0 +4 @@
++ * Mini Linux, 2026-12-12: verify the bare IP and prevent TLS downgrades.
+@@ -738 +739 @@
+-				*argp++ = (char*)host;         //[11]
++				*argp++ = (char*)servername;   //[11]
+@@ -1177,0 +1179,2 @@
++	if (target.protocol == P_HTTPS && use_proxy)
++		bb_simple_error_msg_and_die("HTTPS requires a direct connection");
+@@ -1430,0 +1434,2 @@
++					if (server.protocol == P_HTTPS && target.protocol != P_HTTPS)
++						bb_simple_error_msg_and_die("refusing HTTPS downgrade");

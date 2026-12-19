@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Single-radio WPA2-Personal client. Only wpa_supplicant handles authentication. */
+#define _GNU_SOURCE
 #include "wifi.h"
 #include <utils/includes.h>
 #include <utils/common.h>
 #include <common/wpa_ctrl.h>
 #include <fcntl.h>
+#include <spawn.h>
 #include <sys/wait.h>
 
 #define CTRL_DIR "/run/wpa"
@@ -13,8 +15,8 @@
 struct wireless wifi;
 static struct wpa_ctrl *commands, *events;
 static char reply[8192];
-static double scan_until, join_until, next_poll;
-static pid_t dhcp;
+static double scan_until, join_until, retry_at;
+static pid_t supplicant;
 
 /* Commands go directly to a private Unix socket, never a shell, file or argv. */
 static bool request(const char *fmt, ...)
@@ -34,40 +36,10 @@ static bool request(const char *fmt, ...)
 	return !rc && strncmp(reply, "FAIL", 4) && strncmp(reply, "UNKNOWN", 7);
 }
 
-static void stop_dhcp(void)
-{
-	if (dhcp > 0) {
-		/* -R makes udhcpc run the deconfig hook before exiting. */
-		kill(dhcp, SIGTERM);
-		while (waitpid(dhcp, NULL, 0) < 0 && errno == EINTR)
-			;
-		dhcp = 0;
-	}
-	unlink("/run/lease");
-}
-
-static void start_dhcp(void)
-{
-	dhcp = fork();
-	if (!dhcp) {
-		int fd = open("/dev/null", O_WRONLY);
-
-		if (fd >= 0) {
-			dup2(fd, STDOUT_FILENO);
-			dup2(fd, STDERR_FILENO);
-			close(fd);
-		}
-		execl("/bin/udhcpc", "udhcpc", "-f", "-R", "-i", "wlan0", "-T", "1",
-		      "-A", "5", "-p", "/run/udhcpc.pid", (char *)NULL);
-		_exit(1);
-	}
-}
-
 void wifi_disconnect(void)
 {
 	if (!commands)
 		return;
-	stop_dhcp();
 	request("REMOVE_NETWORK all");
 	wifi.state = WIFI_IDLE;
 	wifi.current = (struct access_point){ 0 };
@@ -189,6 +161,11 @@ static void read_events(void)
 		if (wifi.scanning && !strncmp(event, WPA_EVENT_SCAN_RESULTS,
 					     strlen(WPA_EVENT_SCAN_RESULTS)))
 			scan_results();
+		if (wifi.scanning && !strncmp(event, WPA_EVENT_SCAN_FAILED,
+					     strlen(WPA_EVENT_SCAN_FAILED))) {
+			wifi.scanning = false;
+			wifi.scan_failed = true;
+		}
 		if (wifi.state == JOINING && !strncmp(event, WPA_EVENT_TEMP_DISABLED,
 						     strlen(WPA_EVENT_TEMP_DISABLED))) {
 			wifi_disconnect();
@@ -199,26 +176,53 @@ static void read_events(void)
 
 static void drop_radio(void)
 {
-	stop_dhcp();
 	wpa_ctrl_close(events);
 	wpa_ctrl_close(commands);
 	events = commands = NULL;
 	wifi = (struct wireless){ 0 };
 }
 
+int wifi_fd(void)
+{
+	return events ? wpa_ctrl_get_fd(events) : -1;
+}
+
 void wifi_poll(double now)
 {
 	bool complete;
+	int status;
 
-	if (now < next_poll)
-		return;
-	next_poll = now + 0.2;
-	if (access("/sys/class/net/wlan0", F_OK) || access(CTRL_PATH, F_OK)) {
-		if (commands)
+	if (supplicant > 0 && waitpid(supplicant, &status, WNOHANG) == supplicant) {
+		supplicant = 0;
+		drop_radio();
+		wifi.state = STARTING;
+		wifi.exit_status = status;
+		retry_at = now + 2;
+	}
+	if (access("/sys/class/net/wlan0", F_OK)) {
+		if (wifi.state != NO_ADAPTER)
 			drop_radio();
 		return;
 	}
+	/* USB may appear after boot, including in a VM with a working eth0. */
+	if (supplicant <= 0 && now >= retry_at) {
+		static char *const args[] = {
+			"wpa_supplicant", "-i", "wlan0", "-D", "nl80211", "-C", CTRL_DIR, NULL
+		};
+
+		wifi.state = STARTING;
+		wifi.exit_status = 0;
+		wifi.start_error = posix_spawn(&supplicant, SUPPLICANT, NULL, NULL, args, environ);
+		if (wifi.start_error)
+			supplicant = 0;
+		retry_at = now + 2;
+	}
+	if (supplicant <= 0)
+		return;
 	if (!commands) {
+		wifi.state = STARTING;
+		if (access(CTRL_PATH, F_OK))
+			return;
 		commands = wpa_ctrl_open2(CTRL_PATH, CTRL_DIR);
 		events = wpa_ctrl_open2(CTRL_PATH, CTRL_DIR);
 		if (!commands || !events || wpa_ctrl_attach(events)) {
@@ -226,15 +230,16 @@ void wifi_poll(double now)
 			return;
 		}
 		fcntl(wpa_ctrl_get_fd(commands), F_SETFD, FD_CLOEXEC);
-		fcntl(wpa_ctrl_get_fd(events), F_SETFD, FD_CLOEXEC);
+		fcntl(wifi_fd(), F_SETFD, FD_CLOEXEC);
 		wifi.state = WIFI_IDLE;
-		wifi_scan(now);
 	}
 	read_events();
 	if (wifi.scanning && now >= scan_until) {
 		wifi.scanning = false;
 		wifi.scan_failed = true;
 	}
+	if (wifi.state != JOINING && wifi.state != ASSOCIATED)
+		return;
 	if (!request("STATUS")) {
 		drop_radio();
 		return;
@@ -242,22 +247,15 @@ void wifi_poll(double now)
 	/* Carrier can be up during the WPA handshake. Do not run DHCP yet. */
 	complete = strstr(reply, "\nwpa_state=COMPLETED\n") != NULL;
 	if (wifi.state == ASSOCIATED && !complete) {
-		stop_dhcp();
 		wifi.state = JOINING;
 		join_until = now + 25;
 	}
 	if (wifi.state == JOINING) {
 		if (complete) {
 			wifi.state = ASSOCIATED;
-			start_dhcp();
 		} else if (now >= join_until) {
 			wifi_disconnect();
 			wifi.state = JOIN_FAILED;
 		}
-	}
-	if (wifi.state == ASSOCIATED && (dhcp < 0 || waitpid(dhcp, NULL, WNOHANG) == dhcp)) {
-		dhcp = 0;
-		wifi_disconnect();
-		wifi.state = JOIN_FAILED;
 	}
 }

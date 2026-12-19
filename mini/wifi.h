@@ -4,6 +4,8 @@
 
 #include <stdbool.h>
 
+#define SUPPLICANT "/bin/wpa_supplicant"
+
 struct access_point {
 	char ssid[33];
 	int signal;
@@ -11,19 +13,21 @@ struct access_point {
 };
 
 enum wifi_state {
-	NO_ADAPTER, WIFI_IDLE, JOINING, ASSOCIATED, WRONG_KEY, JOIN_FAILED
+	NO_ADAPTER, STARTING, WIFI_IDLE, JOINING, ASSOCIATED, WRONG_KEY, JOIN_FAILED
 };
 
 struct wireless {
 	enum wifi_state state;
 	struct access_point list[32];
 	int count;
+	int start_error, exit_status;
 	bool scanning, scan_failed;
 	struct access_point current;
 };
 
 extern struct wireless wifi;
 
+int wifi_fd(void);
 void wifi_poll(double now);
 void wifi_scan(double now);
 void wifi_join(const struct access_point *ap, const char *password, bool hidden, double now);

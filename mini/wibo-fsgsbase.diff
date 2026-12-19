@@ -1,0 +1,19 @@
+SPDX-License-Identifier: MIT
+
+Mini Linux, 2026-12-12: check Linux user-mode FSGSBASE support, not just CPUID.
+--- a/src/setup_linux.cpp
++++ b/src/setup_linux.cpp
+@@ -210 +210,2 @@
+-#include <cpuid.h>
++#include <asm/hwcap2.h>
++#include <sys/auxv.h>
+@@ -256,6 +257,3 @@
+-	// Check for FSBASE/GSBASE instruction support
+-	unsigned int regs[4];
+-	unsigned int cpuidMax = __get_cpuid_max(0, nullptr);
+-	if (cpuidMax >= 0x7 && __get_cpuid_count(0x7, 0, &regs[0], &regs[1], &regs[2], &regs[3])) {
+-		teb->HasFsGsBase = !!(regs[1] & 1);
+-	}
++	// CPUID alone does not mean Linux enabled these instructions in ring 3.
++	// Otherwise the trampolines must use the arch_prctl path.
++	teb->HasFsGsBase = (getauxval(AT_HWCAP2) & HWCAP2_FSGSBASE) != 0;

@@ -2,7 +2,121 @@
 # SPDX-License-Identifier: GPL-2.0-only
 set -eu
 
-if [ "${1:-}" = --wifi ]; then
+# An explicit video option goes before the network option. Respect callers
+# supplying their own -display (in particular headless QMP tests).
+video=auto
+require_gpu=no
+case "${1:-}" in
+	--gpu) video=virgl; require_gpu=yes; shift ;;
+	--virgl) video=virgl; shift ;;
+	--virtio) video=virtio; shift ;;
+	--vga) video=vga; shift ;;
+esac
+# Expose a private snapshot of only the selected EXE(s), never the host
+# directory. Paths, including commas, never enter QEMU option parsing.
+share=
+stage() {
+	if [ ! -f "$1" ] || [ -L "$1" ] || [ ! -r "$1" ]; then return; fi
+	bytes=$(stat -c %s -- "$1")
+	if [ "$bytes" -gt 8388608 ] || [ "$count" -ge 64 ]; then
+		echo 'Импорт: до 64 файлов .exe, не более 8 МиБ каждый.' >&2
+		exit 2
+	fi
+	# Bound the read itself, even if another process is still writing the
+	# source. Never follow a file replaced with a symlink after the test.
+	copy=$share/inbox/${1##*/}
+	dd if="$1" of="$copy" bs=65536 iflag=nofollow,nonblock,count_bytes \
+		count=8388609 status=none
+	if [ "$(stat -c %s -- "$copy")" -ne "$bytes" ]; then
+		echo 'Файл изменился при копировании. Повторите импорт.' >&2
+		exit 2
+	fi
+	chmod 0444 "$copy"
+	count=$((count + 1))
+}
+if [ "${1:-}" = --import ]; then
+	if ! qemu-system-x86_64 -device virtio-9p-pci,help >/dev/null 2>&1; then
+		echo 'Для импорта нужен QEMU с VirtFS (virtio-9p-pci).' >&2
+		exit 2
+	fi
+	share=$(mktemp -d /tmp/mini-import.XXXXXXXXXX)
+	trap 'rm -rf -- "$share"' EXIT
+	mkdir -m 0755 "$share/inbox"
+	count=0
+	if [ -d "${2:-}" ] && [ ! -L "$2" ]; then
+		for file in "$2"/*.[eE][xX][eE]; do stage "$file"; done
+	else
+		case "${2:-}" in *.[eE][xX][eE]) stage "$2" ;; esac
+	fi
+	if [ "$count" = 0 ]; then
+		echo 'Укажите файл .exe или папку с файлами .exe: ./run --import App.exe' >&2
+		exit 2
+	fi
+	shift 2
+fi
+custom=
+accel=auto
+for arg in "$@"; do
+	# On x86 Linux discovers QEMU's fw_cfg through ACPI. Do not let a
+	# machine override silently discard Studio's hardware-only request.
+	if [ "$require_gpu" = yes ]; then
+		case ",$arg," in
+			,-no-acpi,|,--no-acpi,|*,acpi=off,*|*,acpi=no,*|*,acpi=false,*|*,acpi=0,*)
+				echo 'Для --gpu нужен ACPI. Уберите отключение ACPI или используйте --virgl.' >&2
+				exit 2 ;;
+		esac
+	fi
+	case "$arg" in
+		-accel|-enable-kvm|-no-kvm|-machine|-M) accel=custom ;;
+	esac
+	if [ "$custom" = next ]; then custom=$arg; continue; fi
+	case "$arg" in
+		-display) custom=next ;;
+		-nographic) custom=none ;;
+	esac
+done
+# KVM and VirGL are independent. Keep the same image usable without either,
+# including when /dev/kvm exists but the hypervisor denies initialization.
+machine=pc
+if [ "$accel" = auto ] && [ -r /dev/kvm ] && [ -w /dev/kvm ] &&
+	qemu-system-x86_64 -accel help 2>/dev/null | grep -qx kvm; then
+	machine=pc,accel=kvm:tcg
+fi
+# Preflight, not proof of acceleration. A render node alone doesn't tell
+# us which GL driver the QEMU window will actually use. In --gpu mode
+# Studio also checks the renderer reported by *that* VirGL context.
+if [ "$video" = auto ] || [ "$require_gpu" = yes ]; then
+	available=no
+	for node in /dev/dri/renderD* /dev/nvidia0; do
+		if [ -c "$node" ] && [ -r "$node" ] && [ -w "$node" ]; then
+			available=yes
+			break
+		fi
+	done
+	drivers=$(printf '%s:%s:%s' "${LIBGL_ALWAYS_SOFTWARE:-}" "${GALLIUM_DRIVER:-}" \
+		"${MESA_LOADER_DRIVER_OVERRIDE:-}" | tr '[:upper:]' '[:lower:]')
+	case "$drivers" in
+		1:*|true:*|yes:*|on:*|*softpipe*|*llvmpipe*|*swrast*|*lavapipe*) available=no ;;
+	esac
+	if [ "$require_gpu" = yes ]; then
+		if [ "$available" != yes ]; then
+			echo 'Нет доступа к видеокарте или задан программный OpenGL. Для запуска без GPU уберите --gpu.' >&2
+			exit 2
+		fi
+		# The signed kernel ignores -append. fw_cfg carries only a request
+		# to refuse software 3D, never a device name or a success flag.
+		set -- "$@" -fw_cfg name=opt/mini/gpu-required,string=1
+	elif [ "$available" = yes ] && [ -z "$custom" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+		video=virgl
+	else
+		video=vga
+	fi
+fi
+
+if [ "${1:-}" = --offline ]; then
+	shift
+	set -- -nic none "$@"
+elif [ "${1:-}" = --wifi ]; then
 	# Match one USB adapter by VID:PID, never a user-supplied QEMU option.
 	case "${2:-}" in
 		*[![:xdigit:]:]*|*:*:*|0000:*|*:0000) id= ;;
@@ -20,7 +134,71 @@ if [ "${1:-}" = --wifi ]; then
 else
 	set -- -nic user,model=virtio-net-pci,ipv6=off "$@"
 fi
-exec qemu-system-x86_64 -name 'Mini Linux' -nodefaults -machine pc -m 64M \
-	-kernel "$(dirname "$0")/bzImage" -append 'quiet console=ttyS0,115200 vga=0x343' \
-	-device VGA -device virtio-tablet-pci -device virtio-rng-pci \
+dir=$(dirname "$0")
+if [ -f "$dir/bzImage" ]; then
+	# Local kernel builds and the isolated Wi-Fi test lab.
+	set -- -kernel "$dir/bzImage" -append 'vga=0x344' "$@"
+else
+	# The downloadable ZIP carries only the bootable ISO.
+	set -- -cdrom "$dir/MiniLinux.iso" -boot order=d "$@"
+fi
+# This single anonymous RAM page lives only until QEMU exits. It has no
+# backing file or peers. Other hypervisors can still use the live restart.
+if [ "${MINI_VM_LOGIN:-1}" = 1 ] &&
+	qemu-system-x86_64 -device ivshmem-plain,help 2>/dev/null | grep -q acpi-index; then
+	set -- -object memory-backend-ram,id=login,size=4K,share=off,merge=off,dump=off \
+		-device ivshmem-plain,memdev=login,master=on,addr=1c.0,acpi-index=12777 "$@"
+fi
+# A 3D guest additionally needs a GL-capable QEMU display and host driver.
+# If a backend is absent the same kernel also handles plain KMS and VESA.
+if [ "$video" = virgl ]; then
+	display=
+	if qemu-system-x86_64 -device virtio-vga-gl,help >/dev/null 2>&1; then
+		case "$custom" in
+			egl-headless*|*,gl=on*|*,gl=core*|*,gl=es*) display=custom ;;
+			'')
+				if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+					backends=$(qemu-system-x86_64 -display help)
+					case "$backends" in
+						*gtk*) display=gtk ;;
+						*sdl*) display=sdl ;;
+					esac
+				fi ;;
+		esac
+	fi
+	if [ -z "$display" ]; then
+		if [ "$require_gpu" = yes ]; then
+			echo 'Для --gpu нужен QEMU с virtio-vga-gl и дисплеем OpenGL (GTK, SDL или EGL).' >&2
+			exit 2
+		fi
+		echo 'Нет графического режима VirGL в QEMU, пробуем VirtIO 2D.' >&2
+		video=virtio
+	elif [ "$display" != custom ]; then
+		set -- -display "$display,gl=on" "$@"
+	fi
+fi
+if [ "$video" = virtio ] && ! qemu-system-x86_64 -device virtio-vga,help >/dev/null 2>&1; then
+	echo 'Нет VirtIO VGA в QEMU, используем VGA.' >&2
+	video=vga
+fi
+case "$video" in
+	virgl) device=virtio-vga-gl,xres=1024,yres=768 ;;
+	virtio) device=virtio-vga,xres=1024,yres=768 ;;
+	*) device=VGA ;;
+esac
+set -- -name 'Mini Linux' -nodefaults -machine "$machine" -m 96M \
+	-device "$device" -device virtio-tablet-pci -device virtio-rng-pci \
 	-chardev stdio,id=term,signal=off -serial chardev:term "$@"
+if [ -n "$share" ]; then
+	# Keep the serial console attached. When a caller stops the launcher,
+	# let QEMU release the share before removing the temporary directory.
+	exec 3<&0
+	qemu-system-x86_64 -fsdev "local,id=inbox,path=$share/inbox,security_model=none,readonly=on" \
+		-device virtio-9p-pci,fsdev=inbox,mount_tag=mini-import "$@" <&3 3<&- &
+	vm=$!
+	exec 3<&-
+	trap 'kill -TERM "$vm" 2>/dev/null || :; wait "$vm" || :; exit 1' HUP INT TERM
+	wait "$vm"
+else
+	exec qemu-system-x86_64 "$@"
+fi
