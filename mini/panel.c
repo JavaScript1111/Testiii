@@ -179,6 +179,8 @@ static void update_network(void)
 			error = tr(UI_WRONG_PASSWORD);
 		else if (radio_ready())
 			error = tr(UI_CHECK_DETAILS);
+		else
+			error = tr(net.radio.state == STARTING ? UI_WIFI_START : UI_NO_WIFI);
 	}
 }
 
@@ -201,8 +203,14 @@ static void focus_name(bool name)
 
 static void submit(void)
 {
-	if (!radio_ready())
+	if (!radio_ready()) {
+		/* A grey button must still answer the click: say why nothing
+		 * happened instead of swallowing the attempt silently.
+		 */
+		error = tr(net.radio.state == STARTING ? UI_WIFI_START : UI_NO_WIFI);
+		dirty |= MESSAGE;
 		return;
+	}
 	dirty |= MESSAGE;
 	if (!chosen.ssid[0]) {
 		focus_name(true);
@@ -897,14 +905,16 @@ static void draw_message(void)
 
 	if (submitting)
 		hint = tr(UI_ESC_CANCEL);
-	else if (net.radio.state == STARTING)
+	else if (error) {
+		/* An explicit result outranks the passive state hints, so a
+		 * rejected attempt stays visible even without a ready radio.
+		 */
+		hint = error;
+		color = RED;
+	} else if (net.radio.state == STARTING)
 		hint = tr(UI_WIFI_START);
 	else if (!radio_ready())
 		hint = tr(UI_PLUG_ADAPTER);
-	else if (error) {
-		hint = error;
-		color = RED;
-	}
 	box(feedback, 0, CARD);
 	if (net.radio.start_error || net.radio.exit_status)
 		service_error(106, 401, RED, SUPPLICANT, net.radio.start_error,
