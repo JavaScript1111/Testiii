@@ -22,6 +22,7 @@ struct wireless {
 	int count;
 	int start_error, exit_status;
 	bool scanning, scan_failed;
+	bool driverless; /* USB radio in the guest, but no driver bound. */
 	struct access_point current;
 };
 

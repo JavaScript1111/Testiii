@@ -5,6 +5,7 @@
 #include <utils/includes.h>
 #include <utils/common.h>
 #include <common/wpa_ctrl.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <spawn.h>
 #include <sys/wait.h>
@@ -187,6 +188,41 @@ int wifi_fd(void)
 	return events ? wpa_ctrl_get_fd(events) : -1;
 }
 
+/* A VM can receive a USB radio over xHCI and still lack a driver for it:
+ * the device is visible with wireless class e0 while wlan0 never appears.
+ * Distinguish that from a VM that was simply started without an adapter.
+ */
+static bool usb_wireless(void)
+{
+	DIR *dir = opendir("/sys/bus/usb/devices");
+	struct dirent *entry;
+	bool found = false;
+
+	if (!dir)
+		return false;
+	while (!found && (entry = readdir(dir))) {
+		char path[288], kind[4];
+		const char *node;
+		int fd, n;
+
+		if (entry->d_name[0] == '.')
+			continue;
+		node = strchr(entry->d_name, ':') ? "bInterfaceClass" : "bDeviceClass";
+		n = snprintf(path, sizeof(path), "/sys/bus/usb/devices/%s/%s",
+			     entry->d_name, node);
+		if (n < 0 || (size_t)n >= sizeof(path))
+			continue;
+		fd = open(path, O_RDONLY);
+		if (fd < 0)
+			continue;
+		n = read(fd, kind, sizeof(kind));
+		close(fd);
+		found = n >= 2 && kind[0] == 'e' && kind[1] == '0';
+	}
+	closedir(dir);
+	return found;
+}
+
 void wifi_poll(double now)
 {
 	bool complete;
@@ -202,8 +238,10 @@ void wifi_poll(double now)
 	if (access("/sys/class/net/wlan0", F_OK)) {
 		if (wifi.state != NO_ADAPTER)
 			drop_radio();
+		wifi.driverless = usb_wireless();
 		return;
 	}
+	wifi.driverless = false;
 	/* USB may appear after boot, including in a VM with a working eth0. */
 	if (supplicant <= 0 && now >= retry_at) {
 		static char *const args[] = {

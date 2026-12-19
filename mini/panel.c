@@ -69,6 +69,14 @@ static bool radio_ready(void)
 	return net.radio.state != NO_ADAPTER && net.radio.state != STARTING;
 }
 
+/* Why the radio is not ready, for a rejected attempt. */
+static const wchar_t *not_ready(void)
+{
+	if (net.radio.state == STARTING)
+		return tr(UI_WIFI_START);
+	return tr(net.radio.driverless ? UI_USB_NO_DRIVER : UI_NO_WIFI);
+}
+
 static unsigned int command(enum net_action action)
 {
 	return network_send(channel, action, NULL, NULL, false);
@@ -129,7 +137,8 @@ static void update_network(void)
 		bool looking = scanning || net.radio.scanning;
 		bool radio_changed = net.radio.state != current.radio.state ||
 			net.radio.start_error != current.radio.start_error ||
-			net.radio.exit_status != current.radio.exit_status;
+			net.radio.exit_status != current.radio.exit_status ||
+			net.radio.driverless != current.radio.driverless;
 
 		if (page == HOME) {
 			if (net.rx != current.rx || net.tx != current.tx)
@@ -180,7 +189,7 @@ static void update_network(void)
 		else if (radio_ready())
 			error = tr(UI_CHECK_DETAILS);
 		else
-			error = tr(net.radio.state == STARTING ? UI_WIFI_START : UI_NO_WIFI);
+			error = not_ready();
 	}
 }
 
@@ -207,7 +216,7 @@ static void submit(void)
 		/* A grey button must still answer the click: say why nothing
 		 * happened instead of swallowing the attempt silently.
 		 */
-		error = tr(net.radio.state == STARTING ? UI_WIFI_START : UI_NO_WIFI);
+		error = not_ready();
 		dirty |= MESSAGE;
 		return;
 	}
@@ -803,11 +812,12 @@ static void draw_networks(void)
 			      net.radio.exit_status);
 	} else if (net.radio.state == NO_ADAPTER) {
 		icon(RADIO, 400, 215, BLUE);
-		center(BOLD, RECT(24, 245, 752, 46), INK, tr(UI_NO_WIFI));
+		center(BOLD, RECT(24, 245, 752, 46), INK,
+		       tr(net.radio.driverless ? UI_USB_NO_DRIVER : UI_NO_WIFI));
 		center(BODY, RECT(24, 300, 752, 36), GRAY,
 		       tr(UI_NAT_HINT));
 		center(BODY, RECT(24, 341, 752, 36), GRAY,
-		       tr(UI_WIFI_HINT));
+		       tr(net.radio.driverless ? UI_USB_OTHER : UI_WIFI_HINT));
 	} else if (!net.radio.count) {
 		icon(RADIO, 400, 258, BLUE);
 		center(BOLD, RECT(24, 291, 752, 46), INK, net.radio.state == STARTING ?
@@ -914,7 +924,7 @@ static void draw_message(void)
 	} else if (net.radio.state == STARTING)
 		hint = tr(UI_WIFI_START);
 	else if (!radio_ready())
-		hint = tr(UI_PLUG_ADAPTER);
+		hint = tr(net.radio.driverless ? UI_USB_NO_DRIVER : UI_PLUG_ADAPTER);
 	box(feedback, 0, CARD);
 	if (net.radio.start_error || net.radio.exit_status)
 		service_error(106, 401, RED, SUPPLICANT, net.radio.start_error,

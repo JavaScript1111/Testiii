@@ -34,6 +34,21 @@ stage() {
 	chmod 0444 "$copy"
 	count=$((count + 1))
 }
+
+# Print each USB interface or device of wireless class e0 as VID:PID.
+usb_wireless() {
+	for class in /sys/bus/usb/devices/*/bInterfaceClass \
+		/sys/bus/usb/devices/*/bDeviceClass; do
+		[ -r "$class" ] || continue
+		IFS= read -r kind < "$class" || continue
+		[ "$kind" = e0 ] || continue
+		dev=${class%/*}
+		case $dev in *:*) dev=${dev%:*} ;; esac
+		vid=$(cat "$dev/idVendor" 2>/dev/null) || continue
+		pid=$(cat "$dev/idProduct" 2>/dev/null) || continue
+		echo "$vid:$pid"
+	done | sort -u
+}
 if [ "${1:-}" = --import ]; then
 	if ! qemu-system-x86_64 -device virtio-9p-pci,help >/dev/null 2>&1; then
 		echo 'Для импорта нужен QEMU с VirtFS (virtio-9p-pci).' >&2
@@ -117,17 +132,49 @@ if [ "${1:-}" = --offline ]; then
 	shift
 	set -- -nic none "$@"
 elif [ "${1:-}" = --wifi ]; then
-	# Match one USB adapter by VID:PID, never a user-supplied QEMU option.
-	case "${2:-}" in
-		*[![:xdigit:]:]*|*:*:*|0000:*|*:0000) id= ;;
-		????:????) id=$2 ;;
-		*) id= ;;
+	# --wifi [VID:PID] hands one USB Wi-Fi adapter to the guest over xHCI.
+	# Without an id the launcher picks the only wireless USB interface the
+	# host exposes; several devices require an explicit choice from lsusb.
+	shift
+	id=
+	bad=
+	case "${1:-}" in
+		-*) ;; # a QEMU option, not an id: auto-detect
+		'') ;;
+		[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F])
+			case "${1:-}" in
+				0000:*|*:0000) bad=yes ;;
+				*) id=${1:-}; shift ;;
+			esac ;;
+		*) bad=yes ;;
 	esac
-	if [ -z "$id" ]; then
-		echo 'Укажите VID:PID из lsusb, например: ./run --wifi 0cf3:9271' >&2
+	if [ -n "$bad" ]; then
+		echo 'Неверный VID:PID. Формат из lsusb, например: ./run --wifi 0cf3:9271' >&2
 		exit 2
 	fi
-	shift 2
+	found=$(usb_wireless)
+	if [ -z "$found" ]; then
+		echo 'USB Wi-Fi адаптер не найден на хосте. Вставьте его в компьютер и повторите.' >&2
+		echo 'Поддерживаемые чипы 2,4 ГГц: Atheros AR9271, Realtek RTL8187/RTL8188EU,' >&2
+		echo 'MediaTek MT7601U. Или укажите VID:PID: ./run --wifi 0cf3:9271' >&2
+		exit 2
+	fi
+	if [ -z "$id" ]; then
+		set -- $found
+		if [ "$#" -gt 1 ]; then
+			echo 'Несколько USB Wi-Fi адаптеров, укажите VID:PID:' >&2
+			for one in "$@"; do
+				echo "  $one" >&2
+			done
+			echo 'Пример: ./run --wifi 0cf3:9271 (lsusb на хосте).' >&2
+			exit 2
+		fi
+		id=$1
+		echo "USB Wi-Fi: $id" >&2
+	elif ! printf '%s\n' "$found" | grep -qix "$id"; then
+		echo "Адаптер $id не найден на хосте. Проверьте lsusb и подключение." >&2
+		exit 2
+	fi
 	# Disable NAT: a Wi-Fi failure must not silently use the host's Internet.
 	set -- -nic none -device qemu-xhci,id=xhci \
 		-device "usb-host,bus=xhci.0,vendorid=0x${id%:*},productid=0x${id#*:}" "$@"

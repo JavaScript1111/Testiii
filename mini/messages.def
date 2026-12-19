@@ -139,6 +139,10 @@ MSG(SCAN_ADAPTER, "Scanning requires a Wi-Fi adapter in the guest.",
 MSG(BACK, "Back", "Назад")
 MSG(MANUAL_LOGIN, "Enter name and password", "Ввести имя и пароль")
 MSG(NO_WIFI, "No Wi-Fi adapter", "Нет Wi-Fi-адаптера")
+MSG(USB_NO_DRIVER, "No supported driver for this adapter.",
+    "Нет поддерживаемого драйвера для адаптера.")
+MSG(USB_OTHER, "Try a different USB Wi-Fi adapter.",
+    "Попробуйте другой USB-адаптер.")
 MSG(NAT_HINT, "For NAT, select Wired network on the network page.",
     "Для NAT выберите подключение через адаптер на главной.")
 MSG(WIFI_HINT, "For Wi-Fi, pass a USB adapter to the VM using xHCI.",
