@@ -16,8 +16,9 @@ cmp build/MiniLinux.iso "$package/MiniLinux.iso"
 cmp mini/NOTICE.txt "$package/NOTICE.txt"
 cmp mini/RELEASE.txt "$package/RELEASE.txt"
 
-# Check the actual BIOS loader and FAT partition, not a second kernel.
+# Check the actual BIOS loader, both kernel copies and the FAT partition.
 extract=(-extract /boot/grub "$tmp/grub" -extract /efi.img "$tmp/efi.img"
+	-extract /boot/BOOTX64.EFI "$tmp/boot-bios.efi"
 	-extract /System "$tmp/System" -extract /System.tsv "$tmp/System.tsv"
 	-extract /Pictures "$tmp/Pictures")
 docs=(README.txt NOTICE.txt RELEASE.txt LICENSES.txt BUILD.txt SOURCES.sha256 SECURE-BOOT.pem)
@@ -37,6 +38,7 @@ done
 for doc in "${docs[@]}"; do cmp "$package/$doc" "$tmp/$doc"; done
 mcopy -i "$tmp/efi.img" ::/EFI/BOOT/BOOTX64.EFI "$tmp/boot.efi"
 cmp build/BOOTX64.EFI "$tmp/boot.efi"
+cmp build/BOOTX64.EFI "$tmp/boot-bios.efi"
 sbverify --cert "$package/SECURE-BOOT.pem" "$tmp/boot.efi"
 
 # Compare to the direct kernel too. In PE32+ signing updates only the

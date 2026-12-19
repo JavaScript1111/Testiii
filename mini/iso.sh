@@ -165,6 +165,11 @@ esp=$cdroot/efi.img
 mformat -i "$esp" -C -T 32768 ::
 mmd -i "$esp" ::/EFI ::/EFI/BOOT
 mcopy -i "$esp" "$efi" ::/EFI/BOOT/BOOTX64.EFI
+# BIOS GRUB loads the very same bytes as an ordinary ISO9660 file. Strict
+# BIOS loaders serve plain sector reads (they read grub.cfg this way too)
+# but can stall on the FAT loopback path, so never depend on it.
+mkdir -p "$cdroot/boot"
+cp "$efi" "$cdroot/boot/BOOTX64.EFI"
 # --install-modules only copies loose ELF files. Put the entire BIOS path
 # in the El Torito core instead, so GRUB never has to fetch .mod files from
 # a virtual CD. mkrescue's early config also loads every partition map.
