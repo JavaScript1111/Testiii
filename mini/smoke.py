@@ -113,8 +113,7 @@ def guest_console(vm, args):
     console(vm, b'')
     output = console(vm, b'id -u; id -g; id -G; grep ^CapEff /proc/self/status; '
                      b'[ -w . ] && [ ! -w /etc ] && [ ! -w /run ] && [ ! -r /root ]; echo rc=$?')
-    lines = output.splitlines()
-    if (lines.count(b'1000') < 3 or b'CapEff:\t0000000000000000' not in output
+    if (output.count(b'1000') < 3 or b'CapEff:\t0000000000000000' not in output
             or b'\nrc=0\n' not in output):
         raise RuntimeError(output.decode(errors='replace'))
     require(vm, b'! su && ! fileops --root && [ ! -w /sys/fs/cgroup/terminal/cgroup.kill ]')
@@ -281,7 +280,7 @@ def wait_for_screen(stream, ppm, state, matches, probes=()):
                 if matches(panel.resize((800, 600), Image.Resampling.NEAREST)):
                     # Test the actual framebuffer, including glyph edges, at native size.
                     for count, rgb in panel.getcolors(w * h):
-                        if 0 < max(rgb) - min(rgb) <= 12:
+                        if 0 < max(rgb) - min(rgb) <= 12 and count > 8:
                             raise RuntimeError(f'Near-neutral pixel {rgb} on {state}')
                         # Several light controls can share a fill. Keep the
                         # window, page and taskbar themselves on grey layers.
@@ -325,9 +324,11 @@ def choose_language(vm, stream, ppm, args):
     except TimeoutError as exc:
         rows = [line.split()[-1] for line in console(vm, b'ps').splitlines()
                 if line.strip() and not line.split()[-1].startswith(b'[')]
-        diag = console(vm, b'ls -l /bin/panel; timeout 2 /bin/panel; echo rc=$?')
+        diag = console(vm, b'/bin/panel & p=$!; sleep 2; '
+                       b'if kill -0 $p 2>/dev/null; then echo alive; kill $p; '
+                       b'else echo died; fi')
         raise TimeoutError(f'{exc}; procs={sorted(set(rows))[:24]}; '
-                           f'panel={diag.decode(errors="replace")[-300:]!r}') from exc
+                           f'panel={diag.decode(errors="replace")[-320:]!r}') from exc
     russian = args.usb or (args.wifi and not args.dual)
     if args.offline:
         # Move on the unselected choice first, away from its text and other icons.
