@@ -17,5 +17,7 @@ void web_draw(struct rect area);
 bool web_read(void);
 int web_fd(void);
 void web_close(void);
+/* Frame-driven watchdog for a hung fetch; true when it fired. */
+bool web_tick(void);
 
 #endif

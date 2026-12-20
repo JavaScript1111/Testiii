@@ -17,6 +17,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define RAW_CAP (256 * 1024)
@@ -24,7 +25,7 @@
 #define LINE_W 96
 #define ADDR_CAP 160
 #define HREF_CAP 120
-#define LINE_H 16
+#define LINE_H 22
 #define PAD 10
 #define ADDR_H 46
 #define STATUS_H 26
@@ -47,6 +48,8 @@ static char address[ADDR_CAP + 1];
 static char current[ADDR_CAP + 16];
 static int fetch = -1;
 static pid_t child;
+static int child_status = -1;
+static struct timespec started;
 
 /* Parse cursor: one pending word and the current line. */
 static wchar_t word[LINE_W], cur[LINE_W], trial[2 * LINE_W];
@@ -527,7 +530,7 @@ static void parse(void)
 
 static void reap_child(void)
 {
-	if (child > 0 && waitpid(child, NULL, WNOHANG) == child)
+	if (child > 0 && waitpid(child, &child_status, WNOHANG) == child)
 		child = 0;
 }
 
@@ -538,9 +541,9 @@ static void stop_fetch(void)
 		fetch = -1;
 	}
 	if (child > 0) {
-		if (waitpid(child, NULL, WNOHANG) == 0) {
+		if (waitpid(child, &child_status, WNOHANG) == 0) {
 			kill(child, SIGKILL);
-			waitpid(child, NULL, 0);
+			waitpid(child, &child_status, 0);
 		}
 		child = 0;
 	}
@@ -548,14 +551,21 @@ static void stop_fetch(void)
 
 static void finish(bool capped)
 {
+	bool failed;
+
 	if (capped)
 		clipped = true;
 	reap_child();
+	/* A fetch that never produced text must say so only when wget itself
+	 * ended cleanly; a refused connection or a killed child is a load
+	 * failure, not an empty page. */
+	failed = child == 0 && child_status >= 0 &&
+		 !(WIFEXITED(child_status) && WEXITSTATUS(child_status) == 0);
 	parse();
 	loading = false;
 	if (!used) {
 		state = WEB_FAIL;
-		fail = WHY_EMPTY;
+		fail = failed ? WHY_LOAD : WHY_EMPTY;
 	} else {
 		state = WEB_OK;
 	}
@@ -602,6 +612,8 @@ static void start(const char *url)
 	used = 0;
 	top = 0;
 	clipped = false;
+	child_status = -1;
+	clock_gettime(CLOCK_MONOTONIC, &started);
 	loading = true;
 	state = WEB_LOAD;
 }
@@ -804,6 +816,26 @@ void web_close(void)
 {
 	stop_fetch();
 	loading = false;
+	/* The next visit opens on the hint screen, not the old page. */
+	state = WEB_IDLE;
+	fail = 0;
+}
+
+/* A frame-driven watchdog: web_read only runs when the pipe signals, so a
+ * child that hangs while keeping it open would never be reaped by read.
+ * The limit is well above wget's own 15s connect/read timers. */
+bool web_tick(void)
+{
+	struct timespec now;
+
+	if (!loading)
+		return false;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	if (now.tv_sec - started.tv_sec < 18)
+		return false;
+	stop_fetch();
+	finish(false);
+	return true;
 }
 
 void web_draw(struct rect area)
@@ -816,6 +848,11 @@ void web_draw(struct rect area)
 	int first, last;
 
 	clamp();
+	/* A partial redraw keeps the old frame; repaint the chrome so the
+	 * previous status and address never show through the new ones. */
+	box(RECT(area.x + 1, area.y + 1, area.w - 2, area.h - STATUS_H - 1), 0, CARD);
+	box(RECT(area.x + 12, area.y + area.h - STATUS_H, area.w - 24,
+		 STATUS_H - 3), 0, CARD);
 	fg = button_box(up, 9, NORMAL_BUTTON);
 	icon(UP, up.x + up.w / 2, up.y + up.h / 2, fg);
 	fg = button_box(down, 9, NORMAL_BUTTON);

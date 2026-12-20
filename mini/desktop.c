@@ -190,6 +190,8 @@ static void hide_window(bool close)
 			files_close();
 		else if (opened == IMPORTER)
 			importer_close();
+		else if (opened == BROWSER)
+			web_close();
 		client_close(opened);
 	}
 	opened = NONE;
@@ -731,6 +733,8 @@ double desktop_update(bool visible)
 	if (fb_ready(WATCH_FILES) && files_read() && opened == FILES)
 		content = true;
 	if (fb_ready(WATCH_PAGE) && web_read() && opened == BROWSER)
+		content = true;
+	if (web_tick() && opened == BROWSER)
 		content = true;
 	if (importer_update() && opened == IMPORTER)
 		content = true;
