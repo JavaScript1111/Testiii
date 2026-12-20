@@ -291,7 +291,7 @@ def wait_for_screen(stream, ppm, state, matches, probes=()):
         sleep(0.15)
     # Keep the diagnosis numeric: the annotation must never carry guest text.
     top = sorted(panel.getcolors(w * h), reverse=True)[:6]
-    seen = {name: fn(panel) for name, fn in probes}
+    seen = {name: panel.getpixel(point) for name, point in probes}
     raise TimeoutError(f'Panel did not show {state}; probes={seen}; '
                        f'top={[rgb for _, rgb in top]}')
 
