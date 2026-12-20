@@ -17,6 +17,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/wait.h>
+#include <wctype.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -30,7 +31,6 @@
 #define ADDR_H 46
 #define STATUS_H 26
 #define BTN_H 32
-#define PAGE_BG 0x16233f
 /* Content width in layout units: view minus left pad, gap and scrollbar. */
 #define TEXT_W (WEB_W - 2 * PAD - 22)
 #define VISIBLE ((WEB_H - ADDR_H - STATUS_H) / LINE_H)
@@ -56,6 +56,19 @@ static wchar_t word[LINE_W], cur[LINE_W], trial[2 * LINE_W];
 static int word_len, cur_len;
 static bool title_used, skip;
 
+/* Structure while parsing: heading level of the current line, list
+ * nesting with ordered counters, table cells, one pending meta refresh
+ * and a single http retry for addresses typed without a scheme. */
+static int cur_kind;
+static int list_depth, list_kind[4], ol_count[4];
+static int cells;
+static char refresh_url[HREF_CAP];
+static int refresh_hops;
+static bool retry_http;
+static char bare[ADDR_CAP + 1];
+
+static void start(const char *url);
+
 static struct rect view_of(struct rect a)
 {
 	return RECT(a.x + PAD, a.y + ADDR_H, a.w - 2 * PAD, a.h - ADDR_H - STATUS_H);
@@ -63,17 +76,17 @@ static struct rect view_of(struct rect a)
 
 static struct rect go_of(struct rect a)
 {
-	return RECT(a.x + a.w - 92, a.y + 7, 80, BTN_H);
+	return RECT(a.x + a.w - 148, a.y + 7, 136, BTN_H);
 }
 
 static struct rect up_of(struct rect a)
 {
-	return RECT(a.x + a.w - 184, a.y + 7, 42, BTN_H);
+	return RECT(a.x + a.w - 240, a.y + 7, 42, BTN_H);
 }
 
 static struct rect down_of(struct rect a)
 {
-	return RECT(a.x + a.w - 138, a.y + 7, 42, BTN_H);
+	return RECT(a.x + a.w - 194, a.y + 7, 42, BTN_H);
 }
 
 static int max_top(void)
@@ -157,6 +170,8 @@ static void join_word(void)
 
 static void put(wchar_t ch)
 {
+	if (cur_kind)
+		ch = towupper(ch);
 	if (ch == L' ' || ch == L'\t' || ch == L'\r') {
 		join_word();
 		return;
@@ -283,10 +298,22 @@ static void flush_block(void)
 
 static void bullet(void)
 {
+	int indent = list_depth > 1 ? (list_depth < 4 ? list_depth - 1 : 3) * 2 : 0;
+
 	flush_block();
-	cur[0] = L'•';
-	cur_len = 1;
-	cur[1] = 0;
+	cur_len = 0;
+	while (indent-- > 0 && cur_len < LINE_W - 4)
+		cur[cur_len++] = L' ';
+	if (list_kind[list_depth] == 2) {
+		wchar_t num[8];
+		int m = swprintf(num, 8, L"%d.", ++ol_count[list_depth]);
+
+		for (int i = 0; i < m && cur_len < LINE_W - 1; i++)
+			cur[cur_len++] = num[i];
+	} else if (cur_len < LINE_W - 2) {
+		cur[cur_len++] = L'•';
+	}
+	cur[cur_len] = 0;
 }
 
 /* Show the link target so the address bar can follow it. The bracketed
@@ -334,18 +361,21 @@ static bool block_tag(const char *t)
 	return false;
 }
 
-/* Read href= from one tag only, never past its closing '>'. */
-static void attr_href(const char *tag, size_t len, char *href, size_t cap)
+/* Read one attribute from a single tag, never past its closing '>'. */
+static void attr_value(const char *tag, size_t len, const char *key,
+		       char *out, size_t cap)
 {
-	href[0] = 0;
-	for (size_t i = 0; i + 4 <= len; i++) {
+	size_t key_len = strlen(key);
+
+	out[0] = 0;
+	for (size_t i = 0; i + key_len <= len; i++) {
 		size_t j;
 		char quote;
 
 		if ((i && (isalnum((unsigned char)tag[i - 1]) || tag[i - 1] == '-')) ||
-		    strncasecmp(tag + i, "href", 4))
+		    strncasecmp(tag + i, key, key_len))
 			continue;
-		j = i + 4;
+		j = i + key_len;
 		while (j < len && (tag[j] == ' ' || tag[j] == '\t' ||
 				   tag[j] == '\n' || tag[j] == '\r'))
 			j++;
@@ -359,21 +389,150 @@ static void attr_href(const char *tag, size_t len, char *href, size_t cap)
 			return;
 		if (tag[j] == '"' || tag[j] == '\'') {
 			quote = tag[j++];
-			while (j < len && tag[j] != quote && strlen(href) < cap - 1) {
+			while (j < len && tag[j] != quote && strlen(out) < cap - 1) {
 				char buf[2] = { tag[j++], 0 };
 
-				strcat(href, buf);
+				strcat(out, buf);
 			}
 		} else {
 			while (j < len && tag[j] != ' ' && tag[j] != '\t' &&
-			       strlen(href) < cap - 1) {
+			       strlen(out) < cap - 1) {
 				char buf[2] = { tag[j++], 0 };
 
-				strcat(href, buf);
+				strcat(out, buf);
 			}
 		}
 		return;
 	}
+}
+
+static void attr_href(const char *tag, size_t len, char *href, size_t cap)
+{
+	attr_value(tag, len, "href", href, cap);
+}
+
+/* A table cell continues the row with a visible column rule. */
+static void cell_sep(void)
+{
+	static const wchar_t sep[] = L" \u2502";
+
+	join_word();
+	if (cur_len + 2 < LINE_W) {
+		memcpy(cur + cur_len, sep, 2 * sizeof(wchar_t));
+		cur_len += 2;
+		cur[cur_len] = 0;
+	}
+}
+
+/* alt= text stands in for an image the text browser cannot draw. */
+static void img_text(const char *alt, size_t len)
+{
+	static const wchar_t head[] = L"[img: ";
+	size_t i = 0;
+
+	flush_block();
+	cur_len = 0;
+	while (head[cur_len] && cur_len < LINE_W - 2)
+		cur[cur_len++] = head[cur_len];
+	while (i < len && cur_len < LINE_W - 2) {
+		wchar_t ch = utf8(alt, &i, len);
+
+		if (ch >= 0x20 && ch != 0x7f)
+			cur[cur_len++] = ch;
+	}
+	if (cur_len < LINE_W - 1)
+		cur[cur_len++] = L']';
+	cur[cur_len] = 0;
+	emit_line();
+}
+
+/* Collapse /./, /../ and // in the path of an absolute URL. */
+static void normalize(char *u)
+{
+	char *slash = strstr(u, "://");
+
+	if (!slash)
+		return;
+	for (int k = 0; k < 8; k++) {
+		char *p;
+
+		if ((p = strstr(u, "/./"))) {
+			memmove(p, p + 2, strlen(p + 2) + 1);
+			continue;
+		}
+		if ((p = strstr(u, "/../"))) {
+			char *q = p - 1;
+
+			while (q > slash + 2 && *q != '/')
+				q--;
+			if (q > slash + 2)
+				memmove(q + 1, p + 4, strlen(p + 4) + 1);
+			else
+				memmove(p + 1, p + 4, strlen(p + 4) + 1);
+			continue;
+		}
+		if ((p = strstr(u + 8, "//"))) {
+			memmove(p, p + 1, strlen(p + 1) + 1);
+			continue;
+		}
+		break;
+	}
+}
+
+/* Absolute http(s) target for a link or refresh relative to the page. */
+static bool resolve(const char *base, const char *ref, char *out, size_t cap)
+{
+	const char *scheme, *auth, *slash, *last;
+	size_t auth_len;
+
+	if (!ref[0] || ref[0] == '#')
+		return false;
+	if (!strncasecmp(ref, "http://", 7) || !strncasecmp(ref, "https://", 8)) {
+		if (strlen(ref) >= cap)
+			return false;
+		snprintf(out, cap, "%s", ref);
+		normalize(out);
+		return true;
+	}
+	scheme = strstr(base, "://");
+	if (!scheme)
+		return false;
+	if (!strncmp(ref, "//", 2)) {
+		size_t n = (size_t)(scheme - base) + 3;
+
+		if (n >= cap || strlen(ref + 2) + n >= cap)
+			return false;
+		memcpy(out, base, n);
+		snprintf(out + n, cap - n, "%s", ref + 2);
+		normalize(out);
+		return true;
+	}
+	auth = scheme + 3;
+	slash = strchr(auth, '/');
+	auth_len = slash ? (size_t)(slash - base) : strlen(base);
+	if (ref[0] == '/') {
+		if (auth_len + strlen(ref) >= cap)
+			return false;
+		memcpy(out, base, auth_len);
+		snprintf(out + auth_len, cap - auth_len, "%s", ref);
+	} else {
+		last = slash ? strrchr(slash, '/') : NULL;
+		if (last) {
+			size_t dir = (size_t)(last - base) + 1;
+
+			if (dir + strlen(ref) >= cap)
+				return false;
+			memcpy(out, base, dir);
+			snprintf(out + dir, cap - dir, "%s", ref);
+		} else {
+			if (auth_len + 1 + strlen(ref) >= cap)
+				return false;
+			memcpy(out, base, auth_len);
+			snprintf(out + auth_len, cap - auth_len, "/%s", ref);
+		}
+	}
+	normalize(out);
+	return true;
 }
 
 static void parse(void)
@@ -389,6 +548,9 @@ static void parse(void)
 	title_used = false;
 	skip = false;
 	word_len = cur_len = 0;
+	cur_kind = 0;
+	list_depth = 0;
+	cells = 0;
 	while (i < n && used < LINE_CAP) {
 		if (raw[i] == '<') {
 			char t[24];
@@ -421,7 +583,7 @@ static void parse(void)
 			}
 			if (skip) {
 				if (closing && (!strcmp(t, "script") || !strcmp(t, "style") ||
-						!strcmp(t, "noscript") || !strcmp(t, "svg") ||
+						!strcmp(t, "svg") ||
 						!strcmp(t, "template")))
 					skip = false;
 				while (i < n && raw[i] != '>')
@@ -431,9 +593,79 @@ static void parse(void)
 				continue;
 			}
 			if (!closing && (!strcmp(t, "script") || !strcmp(t, "style") ||
-					 !strcmp(t, "noscript") || !strcmp(t, "svg") ||
+					 !strcmp(t, "svg") ||
 					 !strcmp(t, "template"))) {
 				skip = true;
+				while (i < n && raw[i] != '>')
+					i++;
+				if (i < n)
+					i++;
+				continue;
+			}
+			if (!closing && !strcmp(t, "img")) {
+				size_t tag_start = i;
+				char alt[80] = { 0 };
+
+				while (i < n && raw[i] != '>')
+					i++;
+				attr_value(raw + tag_start, i - tag_start, "alt",
+					   alt, sizeof(alt));
+				if (i < n)
+					i++;
+				if (alt[0])
+					img_text(alt, strlen(alt));
+				continue;
+			}
+			if (!closing && !strcmp(t, "meta")) {
+				size_t tag_start = i;
+				char equiv[16] = { 0 }, content[HREF_CAP] = { 0 };
+
+				while (i < n && raw[i] != '>')
+					i++;
+				attr_value(raw + tag_start, i - tag_start, "http-equiv",
+					   equiv, sizeof(equiv));
+				if (!strcasecmp(equiv, "refresh") && !refresh_url[0]) {
+					char *mark;
+
+					attr_value(raw + tag_start, i - tag_start, "content",
+						   content, sizeof(content));
+					mark = strcasestr(content, "url=");
+					if (mark) {
+						char *u = mark + 4;
+						size_t m;
+
+						while (*u == ' ' || *u == '"' || *u == '\'')
+							u++;
+						snprintf(refresh_url, sizeof(refresh_url),
+							 "%s", u);
+						m = strlen(refresh_url);
+						while (m && (refresh_url[m - 1] == '"' ||
+							     refresh_url[m - 1] == '\'' ||
+							     refresh_url[m - 1] == ' '))
+							refresh_url[--m] = 0;
+					}
+				}
+				if (i < n)
+					i++;
+				continue;
+			}
+			if (t[0] == 'h' && t[1] >= '1' && t[1] <= '6' && !t[2]) {
+				int level = t[1] - '0';
+
+				if (!closing) {
+					flush_block();
+					cur_kind = level;
+					if (level <= 2 && cur_len < LINE_W - 2) {
+						cur[0] = L'\u00bb';
+						cur_len = 1;
+						cur[1] = 0;
+					}
+				} else {
+					if (cur_len == 1 && cur[0] == L'\u00bb' && !word_len)
+						cur_len = 0;
+					flush_block();
+					cur_kind = 0;
+				}
 				while (i < n && raw[i] != '>')
 					i++;
 				if (i < n)
@@ -452,6 +684,10 @@ static void parse(void)
 				continue;
 			}
 			if (!strcmp(t, "a") && closing) {
+				char abs[HREF_CAP];
+
+				if (href[0] && resolve(current, href, abs, sizeof(abs)))
+					snprintf(href, sizeof(href), "%s", abs);
 				link_target(href);
 				href[0] = 0;
 				while (i < n && raw[i] != '>')
@@ -495,10 +731,24 @@ static void parse(void)
 				continue;
 			}
 			if (block_tag(t)) {
-				if (!strcmp(t, "li") && !closing)
-					bullet();
-				else
+				if (!strcmp(t, "ul") || !strcmp(t, "ol")) {
+					if (!closing && list_depth < 4) {
+						list_depth++;
+						list_kind[list_depth] = t[0] == 'o' ? 2 : 1;
+						ol_count[list_depth] = 0;
+					} else if (closing && list_depth)
+						list_depth--;
 					flush_block();
+				} else if (!strcmp(t, "li") && !closing)
+					bullet();
+				else if (!strcmp(t, "td") || !strcmp(t, "th")) {
+					if (!closing && cells++)
+						cell_sep();
+				} else {
+					if (!strcmp(t, "tr"))
+						cells = 0;
+					flush_block();
+				}
 			}
 			while (i < n && raw[i] != '>')
 				i++;
@@ -569,6 +819,36 @@ static void finish(bool capped)
 	} else {
 		state = WEB_OK;
 	}
+	/* Follow one meta refresh per hop, then retry a scheme-less
+	 * address over plain http when https failed. */
+	if (refresh_url[0] && refresh_hops < 3) {
+		char target[HREF_CAP];
+
+		if (resolve(current, refresh_url, target, sizeof(target))) {
+			refresh_hops++;
+			refresh_url[0] = 0;
+			if (strcmp(target, current)) {
+				size_t len = strlen(target);
+
+				snprintf(current, sizeof(current), "%s", target);
+				if (len <= ADDR_CAP)
+					snprintf(address, sizeof(address), "%s", target);
+				start(target);
+				return;
+			}
+		} else {
+			refresh_url[0] = 0;
+		}
+	}
+	if (state == WEB_FAIL && fail == WHY_LOAD && retry_http) {
+		char url[ADDR_CAP + 16];
+
+		retry_http = false;
+		snprintf(url, sizeof(url), "http://%s", bare);
+		snprintf(current, sizeof(current), "%s", url);
+		start(url);
+		return;
+	}
 }
 
 static void start(const char *url)
@@ -594,8 +874,9 @@ static void start(const char *url)
 		 * gets no more rights than a desktop client. */
 		if (setgroups(1, &id) || setgid(id) || setuid(id))
 			_exit(126);
-		execle("/bin/wget", "wget", "-q", "-T", "15", "-O", "-", url,
-		       (char *)NULL, env);
+		execle("/bin/wget", "wget", "-q", "-T", "15",
+		       "-U", "Mozilla/5.0 (X11; Linux x86_64) MiniLinux/1.0",
+		       "-O", "-", url, (char *)NULL, env);
 		_exit(127);
 	}
 	close(pipefd[1]);
@@ -612,6 +893,7 @@ static void start(const char *url)
 	used = 0;
 	top = 0;
 	clipped = false;
+	refresh_url[0] = 0;
 	child_status = -1;
 	clock_gettime(CLOCK_MONOTONIC, &started);
 	loading = true;
@@ -624,6 +906,7 @@ static void go(void)
 
 	if (!address[0])
 		return;
+	refresh_hops = 0;
 	if (strchr(address, ' ') || strchr(address, '\t') || strchr(address, '"')) {
 		state = WEB_FAIL;
 		fail = WHY_ADDRESS;
@@ -638,9 +921,12 @@ static void go(void)
 			loading = false;
 			return;
 		}
-		snprintf(url, sizeof(url), "http://%s", address);
+		snprintf(url, sizeof(url), "https://%s", address);
+		snprintf(bare, sizeof(bare), "%s", address);
+		retry_http = true;
 	} else {
 		snprintf(url, sizeof(url), "%s", address);
+		retry_http = false;
 	}
 	snprintf(current, sizeof(current), "%s", url);
 	start(url);
@@ -735,6 +1021,30 @@ void web_scroll(int steps)
 	clamp();
 }
 
+/* Follow the bracketed address on the clicked line, if any. */
+static bool follow_link(const wchar_t *line)
+{
+	char url[ADDR_CAP + 1];
+	int open = -1, close = -1, n = 0;
+
+	for (int i = 0; line[i]; i++) {
+		if (line[i] == L'[')
+			open = i;
+		else if (line[i] == L']' && open >= 0)
+			close = i;
+	}
+	if (open < 0 || close <= open)
+		return false;
+	for (int i = open + 1; i < close && n < ADDR_CAP; i++)
+		url[n++] = line[i] < 0x80 ? (char)line[i] : '?';
+	url[n] = 0;
+	if (strncasecmp(url, "http://", 7) && strncasecmp(url, "https://", 8))
+		return false;
+	snprintf(address, sizeof(address), "%s", url);
+	go();
+	return true;
+}
+
 void web_click(int x, int y)
 {
 	struct rect a = RECT(0, 0, WEB_W, WEB_H);
@@ -754,10 +1064,15 @@ void web_click(int x, int y)
 				top = (int)((long)(y - view.y - 4) * max_top() / range);
 				clamp();
 			}
-		} else if (y < view.y + view.h / 2) {
-			web_scroll(VISIBLE);
 		} else {
-			web_scroll(-VISIBLE);
+			int i = top + (y - view.y - 14 + LINE_H / 2) / LINE_H;
+
+			if (y >= view.y && i >= 0 && i < used && follow_link(page[i]))
+				return;
+			if (y < view.y + view.h / 2)
+				web_scroll(VISIBLE);
+			else
+				web_scroll(-VISIBLE);
 		}
 	}
 }
@@ -816,6 +1131,9 @@ void web_close(void)
 {
 	stop_fetch();
 	loading = false;
+	retry_http = false;
+	refresh_url[0] = 0;
+	refresh_hops = 0;
 	/* The next visit opens on the hint screen, not the old page. */
 	state = WEB_IDLE;
 	fail = 0;
@@ -850,9 +1168,10 @@ void web_draw(struct rect area)
 	clamp();
 	/* A partial redraw keeps the old frame; repaint the chrome so the
 	 * previous status and address never show through the new ones. */
-	box(RECT(area.x + 1, area.y + 1, area.w - 2, area.h - STATUS_H - 1), 0, CARD);
-	box(RECT(area.x + 12, area.y + area.h - STATUS_H, area.w - 24,
-		 STATUS_H - 3), 0, CARD);
+	paint_bg(RECT(area.x + 1, area.y + 1, area.w - 2, area.h - STATUS_H - 1),
+		 0, CARD, area.y - 52, area.h + 52);
+	paint_bg(RECT(area.x + 12, area.y + area.h - STATUS_H, area.w - 24,
+		      STATUS_H - 3), 0, CARD, area.y - 52, area.h + 52);
 	fg = button_box(up, 9, NORMAL_BUTTON);
 	icon(UP, up.x + up.w / 2, up.y + up.h / 2, fg);
 	fg = button_box(down, 9, NORMAL_BUTTON);
