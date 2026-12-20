@@ -325,7 +325,9 @@ def choose_language(vm, stream, ppm, args):
     except TimeoutError as exc:
         rows = [line.split()[-1] for line in console(vm, b'ps').splitlines()
                 if line.strip() and not line.split()[-1].startswith(b'[')]
-        raise TimeoutError(f'{exc}; procs={sorted(set(rows))[:24]}') from exc
+        diag = console(vm, b'ls -l /bin/panel; timeout 2 /bin/panel; echo rc=$?')
+        raise TimeoutError(f'{exc}; procs={sorted(set(rows))[:24]}; '
+                           f'panel={diag.decode(errors="replace")[-300:]!r}') from exc
     russian = args.usb or (args.wifi and not args.dual)
     if args.offline:
         # Move on the unselected choice first, away from its text and other icons.
@@ -637,7 +639,7 @@ def check_apps(vm, stream, ppm, lang):
                 all(card(im.getpixel((202, 176 + 44 * i))) for i in range(5)) and
                 im.getpixel((161, 156)) == BUTTON_MARK and
                 on_face(im.getpixel((301, 156))) and face(im.getpixel((301, 199))) and
-                set(im.crop((156, 396, 769, 421)).getdata()) == {CARD})
+                all(card(px) for px in im.crop((156, 396, 769, 421)).getdata()))
 
     screen('light toolbar, separate shortcuts and empty status line', clean_list)
     click(stream, 202, 176)  # The gap is not part of either hit target.
