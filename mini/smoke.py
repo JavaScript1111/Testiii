@@ -30,7 +30,7 @@ EDGE = (117, 117, 117)
 GRAY = (218, 218, 218)
 INK = (255, 255, 255)
 WHITE = (255, 255, 255)
-BUTTON = (130, 130, 130)
+BUTTON = (106, 106, 106)
 BUTTON_TEXT = (255, 255, 255)
 BUTTON_OFF = (168, 168, 168)
 BUTTON_RISK = (156, 58, 76)
@@ -43,7 +43,7 @@ BUTTON_MARK = (79, 195, 232)
 # pixel must land inside its band instead of matching one colour.
 def face(px):
     r, g, b = px
-    return r == g == b and 0x62 <= r <= 0x82
+    return r == g == b and 0x4c <= r <= 0x6a
 
 
 def off_face(px):
@@ -1834,6 +1834,14 @@ def smoke(tmp, args):
                     raise RuntimeError(f'Unexpected width: {width}')
                 if not args.offline:
                     online(vm, stream, ppm, folder, args)
+                if args.package:
+                    # Field report: a fetch that timed out oopsed the kernel.
+                    # The output carries kallsyms names when it does.
+                    out = console(vm, b'wget -T 4 -q http://192.0.2.1/; echo rc=$?')
+                    if b'Oops' in out or b'BUG: kernel' in out:
+                        raise RuntimeError(
+                            f'Kernel oops after wget timeout: '
+                            f'{out.decode(errors="replace")[-900:]}')
                 if args.package and not args.uefi and not args.usb:
                     # Test both runtimes and the privilege switch on the optical ISO.
                     check_win32(vm)
