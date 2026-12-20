@@ -612,7 +612,7 @@ static void paint_rows(uint32_t *img, int w, int h, int stride, struct rect r)
 		if (sy >= h || ox >= w)
 			break;
 		for (int x = 0; x < p.w && ox + x < w; x++)
-			row[x] = img[(size_t)sy * stride + ox + x];
+			row[x] = neutral(img[(size_t)sy * stride + ox + x]);
 	}
 }
 

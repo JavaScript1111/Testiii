@@ -102,8 +102,13 @@ def require(vm, command):
         raise RuntimeError(output.decode(errors='replace'))
 
 
+boot_log = b''
+
+
 def guest_console(vm, args):
+    global boot_log
     banner = read_until(vm, b'Please press Enter to activate this console.', 75)
+    boot_log = banner
     if args.secure_boot and b'Mini Linux | UEFI Secure Boot enabled' not in banner:
         raise RuntimeError('Kernel did not confirm Secure Boot')
     if args.virtio:
@@ -280,7 +285,7 @@ def wait_for_screen(stream, ppm, state, matches, probes=()):
                 if matches(panel.resize((800, 600), Image.Resampling.NEAREST)):
                     # Test the actual framebuffer, including glyph edges, at native size.
                     for count, rgb in panel.getcolors(w * h):
-                        if 0 < max(rgb) - min(rgb) <= 12 and count > 8:
+                        if 0 < max(rgb) - min(rgb) <= 12:
                             raise RuntimeError(f'Near-neutral pixel {rgb} on {state}')
                         # Several light controls can share a fill. Keep the
                         # window, page and taskbar themselves on grey layers.
@@ -328,7 +333,8 @@ def choose_language(vm, stream, ppm, args):
                        b'if kill -0 $p 2>/dev/null; then echo alive; kill $p; '
                        b'else echo died; fi')
         raise TimeoutError(f'{exc}; procs={sorted(set(rows))[:24]}; '
-                           f'panel={diag.decode(errors="replace")[-320:]!r}') from exc
+                           f'panel={diag.decode(errors="replace")[-320:]!r}; '
+                           f'boot={boot_log[-300:]!r}') from exc
     russian = args.usb or (args.wifi and not args.dual)
     if args.offline:
         # Move on the unselected choice first, away from its text and other icons.
