@@ -7,6 +7,7 @@
 #include "auth.h"
 #include "restart.h"
 #include "program.h"
+#include "web.h"
 #include <stdlib.h>
 #include <string.h>
 #include <sys/sysinfo.h>
@@ -28,6 +29,7 @@ static const struct {
 	[SNAKE] = { UI_SNAKE, ART_SNAKE },
 	[STUDIO] = { UI_STUDIO, ART_STUDIO },
 	[IMPORTER] = { UI_IMPORTER, ART_IMPORTER },
+	[BROWSER] = { UI_BROWSER, ART_BROWSER },
 	[RESTART] = { .label = UI_REBOOT },
 	[SHUTDOWN] = { .label = UI_SHUTDOWN },
 };
@@ -40,6 +42,7 @@ static struct rect positions[] = {
 	[SNAKE] = { 278, 62, GAME_W, TITLE_H + GAME_H },
 	[STUDIO] = { 146, 18, STUDIO_W, TITLE_H + STUDIO_H },
 	[IMPORTER] = { 153, 28, IMPORT_W, TITLE_H + IMPORT_H },
+	[BROWSER] = { 132, 40, WEB_W, TITLE_H + WEB_H },
 };
 
 static const enum message themes[] = { UI_OCEAN, UI_SUNSET, UI_GRAPHITE };
@@ -56,21 +59,22 @@ static size_t theme;
 static bool menu, redraw, content, dragging, turning, admin, sliding, icons_dirty;
 static int grab_x, grab_y;
 
+/* Nine icons fill a3x3 grid; the taskbar keeps room for the tray. */
+_Static_assert(APP_COUNT == PER_COLUMN * PER_COLUMN, "desktop icon grid");
+
 static struct rect shortcut(int i)
 {
-	if (i == STUDIO || i == IMPORTER)
-		return RECT(i == STUDIO ? 6 : 144, 369, 136, 108);
 	return RECT(6 + i / PER_COLUMN * 138, 15 + i % PER_COLUMN * 118, 136, 108);
 }
 
 static struct rect pin(int i)
 {
-	return RECT(151 + i * 48, 546, 46, 48);
+	return RECT(151 + i * 42, 546, 40, 48);
 }
 
 static struct rect entry(int i)
 {
-	return RECT(menu_box.x + 10, menu_box.y + 65 + 39 * i, menu_box.w - 20, 38);
+	return RECT(menu_box.x + 10, menu_box.y + 65 + 36 * i, menu_box.w - 20, 34);
 }
 
 static struct rect control(int i)
@@ -316,6 +320,8 @@ enum desktop_action desktop_key(int key, int mods)
 			terminal_key(key, mods);
 		} else if (opened == FILES) {
 			files_key(key, mods);
+		} else if (opened == BROWSER) {
+			web_key(key, mods);
 		} else if (opened == STYLE) {
 			change_theme(KEY, key);
 		} else if (opened == IMPORTER) {
@@ -328,10 +334,13 @@ enum desktop_action desktop_key(int key, int mods)
 		if (!menu && (key == GLFW_KEY_LEFT || key == GLFW_KEY_RIGHT)) {
 			if (focus < 0)
 				focus = COMPUTER;
-			else if (focus == STUDIO || focus == IMPORTER)
-				focus = focus == STUDIO ? IMPORTER : STUDIO;
-			else
-				focus = (focus + PER_COLUMN) % (2 * PER_COLUMN);
+			else {
+				int col = focus / PER_COLUMN, row = focus % PER_COLUMN;
+
+				col = (col + (key == GLFW_KEY_RIGHT ? 1 : PER_COLUMN - 1)) %
+				      PER_COLUMN;
+				focus = col * PER_COLUMN + row;
+			}
 		} else if (key == GLFW_KEY_UP || key == GLFW_KEY_LEFT)
 			focus = focus <= 0 ? count - 1 : focus - 1;
 		else if (key == GLFW_KEY_DOWN || key == GLFW_KEY_RIGHT || key == GLFW_KEY_TAB)
@@ -360,6 +369,8 @@ void desktop_char(wchar_t ch)
 		terminal_char(ch);
 	else if (opened == FILES)
 		files_char(ch);
+	else if (opened == BROWSER)
+		web_char(ch);
 	else if (opened == SNAKE)
 		snake_key(ch);
 	else if (opened == STUDIO)
@@ -375,6 +386,8 @@ void desktop_scroll(int steps)
 		terminal_scroll(steps);
 	else if (opened == FILES)
 		files_scroll(steps);
+	else if (opened == BROWSER)
+		web_scroll(steps);
 	else if (opened == STUDIO)
 		studio_key(steps > 0 ? '+' : '-');
 	else if (opened == IMPORTER)
@@ -439,6 +452,8 @@ static void click_window(int x, int y)
 			snake_click(x, y);
 		else if (opened == FILES)
 			files_click(x, y);
+		else if (opened == BROWSER)
+			web_click(x, y);
 		else if (opened == IMPORTER)
 			importer_click(x, y);
 		else if (opened == TERMINAL && contains(RECT(TERM_W - 100, 390, 82, 28), x, y))
@@ -571,6 +586,8 @@ static void draw_client(void)
 		terminal_draw(client(), russian[opened], false);
 	else if (opened == FILES)
 		files_draw(client(), russian[opened], false);
+	else if (opened == BROWSER)
+		web_draw(client());
 }
 
 static void draw_window(const struct utsname *system)
@@ -713,6 +730,8 @@ double desktop_update(bool visible)
 		switch_user(false);
 	if (fb_ready(WATCH_FILES) && files_read() && opened == FILES)
 		content = true;
+	if (fb_ready(WATCH_PAGE) && web_read() && opened == BROWSER)
+		content = true;
 	if (importer_update() && opened == IMPORTER)
 		content = true;
 	if (program_update() && opened == FILES)
@@ -720,6 +739,7 @@ double desktop_update(bool visible)
 	terminal_watch();
 	fb_watch(WATCH_FILES, files_fd());
 	fb_watch(WATCH_AUTH, auth_fd());
+	fb_watch(WATCH_PAGE, web_fd());
 	/* Parse every PTY packet, but during floods show only the newest
 	 * state per display interval. Input and the first echo stay immediate.
 	 * A hidden window gets a full repaint when restored.
@@ -764,6 +784,7 @@ void desktop_shutdown(void)
 	importer_close();
 	terminal_close();
 	files_close();
+	web_close();
 }
 
 void desktop_draw(const struct network *net, const struct utsname *system, bool full)

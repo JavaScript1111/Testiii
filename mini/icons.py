@@ -4,6 +4,7 @@
 Draw in a 128-unit square with room for each silhouette's shadow. The PNGs,
 not this designer tool, are the inputs to the regular build.
 """
+from math import cos, pi, sin
 from pathlib import Path
 
 from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageOps
@@ -195,9 +196,31 @@ def document():
         paint(rect(38, y, 38+w, y+7, 3.5), '366fec')
 
 
+def browser():
+    # A window frame with an address strip and a wireframe globe.
+    paint(rect(8, 16, 120, 116, 14), 'f6f9ff', 'a9bcda')
+    paint(rect(9, 17, 119, 46, 13), '5a74f6', '2f49c9')
+    paint(rect(16, 24, 74, 39, 7), 'ffffff', 'dfe8ff')
+    for x, colour in ((90, '7ce0a3'), (102, 'ffd76e'), (114, 'ff8f9e')):
+        paint(disc(x, 31, 4), colour)
+    paint(rect(15, 52, 113, 109, 9), '16233f', '27407e')
+    paint(disc(64, 80, 24), '5ad7ff', '1f7ae0')
+    paint(stroke([(40, 80), (88, 80)], 2.6), 'eaf7ff')
+    paint(stroke([(64, 56), (64, 104)], 2.6), 'eaf7ff')
+    pts = [(64 + 12 * sin(a / 50 * pi), 80 - 24 * cos(a / 50 * pi))
+           for a in range(101)]
+    paint(stroke(pts, 2.2), 'eaf7ff')
+    for dy in (-12, 12):
+        rx = (24 * 24 - dy * dy) ** 0.5
+        pts = [(64 + rx * sin(a / 50 * pi), 80 + dy - 7 * cos(a / 50 * pi))
+               for a in range(101)]
+        paint(stroke(pts, 2.0), 'd7efff')
+
+
 if __name__ == '__main__':
     OUT.mkdir(exist_ok=True)
-    for painter in (computer, files, network, appearance, terminal, snake, document, studio, importer):
+    for painter in (computer, files, network, appearance, terminal, snake,
+                    document, studio, importer, browser):
         canvas = Image.new('RGBA', SIZE)
         painter()
         image = Image.new('RGBA', SIZE)

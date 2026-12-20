@@ -14,7 +14,7 @@ VirGL · 3D alone means the host driver is unknown.
 Files > EXE opens /Apps. Select Terminal.exe and press
 Enter, then Ctrl+Enter. If wibo cannot start a desktop
 app, Mini Linux automatically tries a native version.
-Only the eight original files in /Apps qualify.
+Only the nine original files in /Apps qualify.
 
 To import a trusted .exe, start with ./run --import
 followed by a file or folder, or save it in Downloads.

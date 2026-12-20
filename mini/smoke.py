@@ -21,7 +21,8 @@ from traceback import extract_tb
 from PIL import Image
 
 
-APPS = ('computer', 'network', 'appearance', 'files', 'terminal', 'snake', 'studio', 'importer')
+APPS = ('computer', 'network', 'appearance', 'files', 'terminal', 'snake', 'studio',
+        'importer', 'browser')
 BLACK = (0, 0, 0)
 PAPER = (45, 45, 45)
 CARD = (65, 65, 65)
@@ -229,7 +230,7 @@ def desktop_client(vm, name, running=True, *, native=False):
 
 
 def taskbar(stream, app):
-    click(stream, 174 + 48 * APPS.index(app), 570)
+    click(stream, 171 + 42 * APPS.index(app), 570)
 
 
 def wait_for_screen(stream, ppm, state, matches):
@@ -390,7 +391,34 @@ def check_artwork(vm, stream, ppm):
         return sum(max(rgb) - min(rgb) > 50 for rgb in tile.getdata()) > 35
 
     wait_for_screen(stream, ppm, 'color application icons',
-                    lambda im: all(colorful(im, 174 + 48 * i) for i in range(len(APPS))))
+                    lambda im: all(colorful(im, 171 + 42 * i) for i in range(len(APPS))))
+
+
+def check_browser(vm, stream, ppm, *, native=False):
+    def screen(state, matches):
+        wait_for_screen(stream, ppm, state, matches)
+
+    desktop(stream, ppm)
+    # The ninth pin sits just before the tray and opens the address bar.
+    taskbar(stream, 'browser')
+    desktop_client(vm, 'Browser', native=native)
+    screen('browser with address bar',
+           lambda im: BUTTON in im.crop((684, 103, 756, 127)).getdata() and
+           GRAY in im.crop((146, 489, 560, 506)).getdata())
+    # .invalid never resolves; the fetch must fail into the status line.
+    type_keys(stream, 'nonexistent.invalid\n')
+    screen('browser load failure',
+           lambda im: RED in im.crop((146, 489, 640, 506)).getdata())
+    click(stream, 741, 66)  # Close the window and drop the client.
+    desktop(stream, ppm)
+    desktop_client(vm, 'Browser', False)
+    # The grid shortcut in the third column opens the same window.
+    click(stream, 350, 305)
+    desktop_client(vm, 'Browser', native=native)
+    key(stream, 'esc')
+    desktop(stream, ppm)
+    desktop_client(vm, 'Browser', False)
+    print('OK: Browser window, address entry, failed load, grid shortcut')
 
 
 def check_gpu_policy(tmp, folder):
@@ -1419,8 +1447,9 @@ def check_recovery(vm, stream, ppm):
     desktop_controls(vm, stream, ppm, native=True)
     check_studio(vm, stream, ppm, native=True)
     check_snake(vm, stream, ppm, native=True)
+    check_browser(vm, stream, ppm, native=True)
     no_ptys(vm)
-    print('OK: all eight desktop apps without wibo; mismatched PE refused')
+    print('OK: all nine desktop apps without wibo; mismatched PE refused')
 
 
 def check_snake(vm, stream, ppm, *, native=False):
@@ -1671,7 +1700,7 @@ def smoke(tmp, args):
         cmd += ['-nic', 'user,model=virtio-net-pci,ipv6=off']
     elif wifi:
         # Only this test kernel boots with nofsgsbase. The 800x600 run
-        # exercises all eight PE clients and Calc.exe, not the fallback.
+        # exercises all nine PE clients and Calc.exe, not the fallback.
         cmd += ['-append', 'vga=0x343', '-cpu', 'qemu64,+fsgsbase']
     if args.package:
         cmd = media_command(tmp, args.package, args.uefi, args.usb, args.secure_boot)
@@ -1720,6 +1749,7 @@ def smoke(tmp, args):
                         check_artwork(vm, stream, ppm)
                         desktop_controls(vm, stream, ppm)
                         check_studio(vm, stream, ppm)
+                        check_browser(vm, stream, ppm)
                         check_win32(vm)
                         check_import(vm, stream, ppm, host)
                         check_apps(vm, stream, ppm, lang)

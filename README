@@ -28,7 +28,7 @@ VirGL · GPU means the host reported a recognized GPU, VirGL · CPU means a
 software GL driver. VirGL · 3D alone means an unknown driver. CPU · 3D is
 the built-in software rasterizer.
 
-The eight desktop apps, including Terminal, have separate PE32 clients
+The nine desktop apps, including Terminal, have separate PE32 clients
 in /Apps. In Files click EXE, pick Terminal.exe and press Enter, then
 Ctrl+Enter. They use the Mini Linux window service, not the Windows GUI.
 If wibo cannot start a desktop client, Mini Linux automatically tries a
@@ -140,7 +140,7 @@ Wi-Fi — ./run --wifi (или VID:PID). Если доступны /dev/kvm и K
 системы доступно прямо на диске, без распаковки ядра и efi.img:
 
 * System/ — дерево файлов из встроенного initramfs. Например, в System/Apps
-  находятся восемь .exe рабочего стола, в System/home/guest/Apps — готовые
+  находятся девять .exe рабочего стола, в System/home/guest/Apps — готовые
   примеры, в System/bin — системные программы Linux, в System/etc — настройки.
   Памятка Welcome.txt создаётся при выборе языка из System/run/start/.
 * System.tsv — пути, исходные права, UID/GID, SHA-256 обычных файлов, цели
@@ -347,6 +347,13 @@ F8 меняет только раскладку для ввода. Имена к
 
     Computer.exe    Network.exe    Appearance.exe    Files.exe
     Terminal.exe    Snake.exe      Studio.exe        Import.exe
+    Browser.exe
+
+Browser.exe загружает страницы по http и https и показывает их простым
+текстом: адресная строка, Enter — перейти, F5 — обновить, стрелки, колесо
+и кнопки ▲▼ — прокрутка. Адреса ссылок выводятся в квадратных скобках и
+вводятся в адресной строке. Скрипты, стили и формы не выполняются, страницу
+загружает обычный wget, при отказе причина появляется в строке состояния.
 
 У каждого приложения — отдельный процесс. Обычно код PE32 исполняет wibo.
 Например, Terminal.exe запрашивает сеанс, обрабатывает управляющие клавиши
@@ -898,7 +905,7 @@ Python с Pillow). Полная проверка после подписанно
 серые окна, контраст кнопок и промежутки между папками. При --virtio также
 проверяется отказ от программной сцены при требовании аппаратного 3D.
 В конце автономного теста из ОЗУ тестовой ВМ убирается /bin/wibo.
-Проверяются все восемь приложений, права их процессов и отказ при подмене
+Проверяются все девять приложений, права их процессов и отказ при подмене
 одного системного PE другим.
 
 Через эмулируемую клавиатуру терминал записывает в файл UID/GID, имя
@@ -946,7 +953,7 @@ PTY и очистку задач при выходе.
 мостом с сетью QEMU. При первом запуске (800×600) проверяются поиск, выбор
 сети, неверный и верный пароли, WPA2, DHCP и отключение. Затем повторяются
 тесты рабочего стола и приложений. QEMU сообщает о поддержке FSGSBASE,
-но ядро тестовой ВМ загружается с nofsgsbase. Все восемь программ должны
+но ядро тестовой ВМ загружается с nofsgsbase. Все девять программ должны
 запуститься как PE32 под wibo без перехода в резервный режим.
 При втором запуске (1024×768) добавляется Ethernet: тест вводит имя
 с кириллицей и пароль через эмулируемую клавиатуру ПК, проверяет отсутствие

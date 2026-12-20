@@ -35,6 +35,7 @@ const char *client_path(enum item item)
 		[SNAKE] = APP_DIR "/Snake.exe",
 		[STUDIO] = APP_DIR "/Studio.exe",
 		[IMPORTER] = APP_DIR "/Import.exe",
+		[BROWSER] = APP_DIR "/Browser.exe",
 	};
 
 	return paths[item];
