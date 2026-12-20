@@ -284,8 +284,7 @@ def wait_for_screen(stream, ppm, state, matches, probes=()):
                 panel = image.crop((x, y, x + w, y + h))
                 if matches(panel.resize((800, 600), Image.Resampling.NEAREST)):
                     # Test the actual framebuffer, including glyph edges, at native size.
-                    image_state = any(k in state for k in
-                                      ('preview', 'wallpaper', 'staged'))
+                    image_state = 'PNG' in state or 'wallpaper' in state
                     for count, rgb in panel.getcolors(w * h):
                         if 0 < max(rgb) - min(rgb) <= 12 and not image_state:
                             xy = next((i % w, i // w) for i, p in
@@ -336,9 +335,8 @@ def choose_language(vm, stream, ppm, args):
     except TimeoutError as exc:
         rows = [line.split()[-1] for line in console(vm, b'ps').splitlines()
                 if line.strip() and not line.split()[-1].startswith(b'[')]
-        diag = console(vm, b'/bin/panel & p=$!; sleep 2; '
-                       b'if kill -0 $p 2>/dev/null; then echo alive; kill $p; '
-                       b'else echo died; fi')
+        diag = console(vm, b'ls -l /etc/panel /etc/inittab 2>&1; '
+                       b'cat /etc/inittab 2>&1 | tr "\n" "@"; echo')
         raise TimeoutError(f'{exc}; procs={sorted(set(rows))[:24]}; '
                            f'panel={diag.decode(errors="replace")[-320:]!r}; '
                            f'boot_head={boot_log[:200]!r}; '
