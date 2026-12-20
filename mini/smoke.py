@@ -116,7 +116,7 @@ def guest_console(vm, args):
         raise RuntimeError('Kernel did not confirm Secure Boot')
     if args.virtio:
         renderer = b'Mini Linux | renderer: VirtIO / KMS 2D'
-        read_until(vm, renderer, 20, banner)
+        boot_log += read_until(vm, renderer, 20, banner)
         print('OK: VirtIO / KMS 2D scanout')
     console(vm, b'')
     output = console(vm, b'id -u; id -g; id -G; grep ^CapEff /proc/self/status; '
