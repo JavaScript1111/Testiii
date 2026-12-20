@@ -333,12 +333,15 @@ def choose_language(vm, stream, ppm, args):
             probes=[('card', (160, 276)), ('mark', (183, 271)),
                     ('face', (195, 362))])
     except TimeoutError as exc:
-        rows = [line.split()[-1] for line in console(vm, b'ps').splitlines()
+        raw = console(vm, b'ps')
+        # Everything the panel printed as it died sits in this backlog.
+        drain = raw.splitlines()[:-1]
+        rows = [line.split()[-1] for line in raw.splitlines()
                 if line.strip() and not line.split()[-1].startswith(b'[')]
         diag = console(vm, b'/etc/panel; echo done=$?')
         after = (boot_log[boot_log.find(b"panel: start") + 12:]
                  if b"panel: start" in boot_log else b"")[:260]
-        raise TimeoutError(f'{exc}; after={after!r}; '
+        raise TimeoutError(f'{exc}; drain={drain[:8]!r}; after={after!r}; '
                            f'trace={[l for l in boot_log.splitlines() if b"starting pid" in l or b"panel" in l]!r}; '
                            f'procs={sorted(set(rows))[:24]}; '
                            f'panel={diag.decode(errors="replace")[-200:]!r}') from exc
