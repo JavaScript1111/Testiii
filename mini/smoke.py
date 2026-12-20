@@ -338,8 +338,8 @@ def choose_language(vm, stream, ppm, args):
         diag = console(vm, b'/etc/panel; echo done=$?')
         raise TimeoutError(f'{exc}; procs={sorted(set(rows))[:24]}; '
                            f'panel={diag.decode(errors="replace")[-320:]!r}; '
-                           f'boot_head={boot_log[:600]!r}; '
-                           f'boot_tail={boot_log[-200:]!r}') from exc
+                           f'trace={[l for l in boot_log.splitlines() if b"starting pid" in l or b"panel" in l]!r}; '
+                           f'after={(boot_log[boot_log.find(b"/etc/panel"):] if b"/etc/panel" in boot_log else b"")[:400]!r}') from exc
     russian = args.usb or (args.wifi and not args.dual)
     if args.offline:
         # Move on the unselected choice first, away from its text and other icons.
