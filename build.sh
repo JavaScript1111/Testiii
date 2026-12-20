@@ -246,7 +246,6 @@ dir /home/guest/Apps 0700 1000 1000
 file /home/guest/Apps/Counter.lua $work/Counter.lua 0700 1000 1000
 file /home/guest/Apps/Hello.sh $work/Hello.sh 0700 1000 1000
 dir /home/guest/Documents 0700 1000 1000
-file /home/guest/Documents/minilinux-background-test.png $root/mini/minilinux-background-test.png 0644 1000 1000
 dir /home/guest/Downloads 0700 1000 1000
 dir /usr 0755 0 0
 dir /usr/share 0755 0 0

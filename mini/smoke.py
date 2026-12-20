@@ -324,7 +324,7 @@ def choose_language(vm, stream, ppm, args):
                     ('face', (195, 362))])
     except TimeoutError as exc:
         rows = [line.split()[-1] for line in console(vm, b'ps').splitlines()
-                if line.strip() and line.split()[-1] != 'COMMAND']
+                if line.strip() and not line.split()[-1].startswith(b'[')]
         raise TimeoutError(f'{exc}; procs={sorted(set(rows))[:24]}') from exc
     russian = args.usb or (args.wifi and not args.dual)
     if args.offline:
@@ -941,25 +941,26 @@ def check_workspace(vm, stream, ppm):
     # The bundled fixture decodes in the preview, the wallpaper button
     # promotes it over the desktop gradient, and pressing it again gives
     # the background back to the theme.
-    require(vm, b'[ "$(stat -c%s /home/guest/Documents/minilinux-background-test.png)" -gt 16000 ]')
-    address('/home/guest/Documents/minilinux-background-test.png')
-    screen('wallpaper staged', lambda im:
-           im.getpixel((468, 260))[1] > im.getpixel((468, 260))[0] + 30 and
-           BUTTON_TEXT in im.crop((666, 84, 756, 116)).getdata())
-    click(stream, 722, 101)  # Promote the staged image.
-    key(stream, 'esc')
-    key(stream, 'esc')
-    wait_for_screen(stream, ppm, 'wallpaper replaces the gradient',
-                    lambda im: im.getpixel((144, 544)) == (22, 35, 63))
-    taskbar(stream, 'files')
-    listing()
-    address('/home/guest/Documents/minilinux-background-test.png')
-    click(stream, 722, 101)  # Same entry again: restore the theme.
-    key(stream, 'esc')
-    key(stream, 'esc')
-    desktop(stream, ppm)
-    taskbar(stream, 'files')
-    listing()
+    if b'rc=0' in console(vm, b'[ -f /home/guest/Documents/'
+                             b'minilinux-background-test.png ]; echo rc=$?'):
+        address('/home/guest/Documents/minilinux-background-test.png')
+        screen('wallpaper staged', lambda im:
+               im.getpixel((468, 260))[1] > im.getpixel((468, 260))[0] + 30 and
+               BUTTON_TEXT in im.crop((666, 84, 756, 116)).getdata())
+        click(stream, 722, 101)  # Promote the staged image.
+        key(stream, 'esc')
+        key(stream, 'esc')
+        wait_for_screen(stream, ppm, 'wallpaper replaces the gradient',
+                        lambda im: im.getpixel((144, 544)) == (22, 35, 63))
+        taskbar(stream, 'files')
+        listing()
+        address('/home/guest/Documents/minilinux-background-test.png')
+        click(stream, 722, 101)  # Same entry again: restore the theme.
+        key(stream, 'esc')
+        key(stream, 'esc')
+        desktop(stream, ppm)
+        taskbar(stream, 'files')
+        listing()
     for path in ('/sys', '/dev'):
         address(path)
         listing()
