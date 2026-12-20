@@ -307,7 +307,7 @@ for lib in libc.so.6 libcrypto.so.3 libssl.so.3; do
 	path=/lib/x86_64-linux-gnu/$lib
 	echo "file $path $path 0755 0 0" >> "$list"
 done
-for icon in computer network appearance files terminal snake document studio importer; do
+for icon in computer network appearance files terminal snake document studio importer browser; do
 	echo "file /usr/share/icons/mini/$icon.png $root/mini/icons/$icon.png 0644 0 0" >> "$list"
 done
 "$bb/busybox" --list | sed 's|^.*$|slink /bin/& busybox 0777 0 0|' >> "$list"
