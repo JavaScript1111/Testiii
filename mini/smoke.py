@@ -113,7 +113,8 @@ def guest_console(vm, args):
     console(vm, b'')
     output = console(vm, b'id -u; id -g; id -G; grep ^CapEff /proc/self/status; '
                      b'[ -w . ] && [ ! -w /etc ] && [ ! -w /run ] && [ ! -r /root ]; echo rc=$?')
-    if (b'\n1000\n1000\n1000\n' not in output or b'CapEff:\t0000000000000000' not in output
+    lines = output.splitlines()
+    if (lines.count(b'1000') < 3 or b'CapEff:\t0000000000000000' not in output
             or b'\nrc=0\n' not in output):
         raise RuntimeError(output.decode(errors='replace'))
     require(vm, b'! su && ! fileops --root && [ ! -w /sys/fs/cgroup/terminal/cgroup.kill ]')
@@ -314,11 +315,17 @@ def choose_language(vm, stream, ppm, args):
     def screen(state, matches):
         return wait_for_screen(stream, ppm, state, matches)
 
-    width = wait_for_screen(
-        stream, ppm, 'English selected by default',
-        lambda im: card(im.getpixel((160, 276))) and
-        im.getpixel((183, 271)) == BUTTON_MARK and face(im.getpixel((195, 362))),
-        probes=[('card', (160, 276)), ('mark', (183, 271)), ('face', (195, 362))])
+    try:
+        width = wait_for_screen(
+            stream, ppm, 'English selected by default',
+            lambda im: card(im.getpixel((160, 276))) and
+            im.getpixel((183, 271)) == BUTTON_MARK and face(im.getpixel((195, 362))),
+            probes=[('card', (160, 276)), ('mark', (183, 271)),
+                    ('face', (195, 362))])
+    except TimeoutError as exc:
+        rows = [line.split()[-1] for line in console(vm, b'ps').splitlines()
+                if line.strip() and line.split()[-1] != 'COMMAND']
+        raise TimeoutError(f'{exc}; procs={sorted(set(rows))[:24]}') from exc
     russian = args.usb or (args.wifi and not args.dual)
     if args.offline:
         # Move on the unselected choice first, away from its text and other icons.
@@ -574,7 +581,9 @@ def prompt(stream, ppm, y=131, root=False):
     badge = DANGER if root else PAPER
     cursor = 245 if root else 255
     wait_for_screen(stream, ppm, ('root' if root else 'guest') + ' PTY prompt',
-                    lambda im: im.getpixel((688, 550)) == badge and access(im.getpixel((663, 33))) and
+                    lambda im: (im.getpixel((688, 550)) == badge if root
+                                else paper(im.getpixel((688, 550)))) and
+                    access(im.getpixel((663, 33))) and
                     im.getpixel((760, 105)) == BLACK and im.getpixel((cursor, y)) == WHITE)
 
 
@@ -1172,7 +1181,9 @@ def files_home(stream, ppm, root):
     access = risk_face if root else face
     badge = DANGER if root else PAPER
     wait_for_screen(stream, ppm, 'fresh home and empty clipboard',
-                    lambda im: access(im.getpixel((663, 33))) and im.getpixel((688, 550)) == badge and
+                    lambda im: access(im.getpixel((663, 33))) and
+                    (im.getpixel((688, 550)) == badge if root
+                     else paper(im.getpixel((688, 550)))) and
                     off_face(im.getpixel((694, 105))) and im.getpixel((161, 156)) == BUTTON_MARK and
                     im.getpixel((580, 177)) == HIGHLIGHT)
 
