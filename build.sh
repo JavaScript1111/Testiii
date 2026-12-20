@@ -359,6 +359,17 @@ fi
 install -C -m 0644 "$kernel/arch/x86/boot/bzImage" "$out/bzImage"
 install -C -m 0755 mini/run "$out/run"
 
+# A field oops arrived as bare addresses; name them against this build.
+if [[ -n ${GITHUB_ACTIONS:-} && -f $kernel/vmlinux ]]; then
+	for addr in 0xffffffff81175dd0 0xffffffff81096343 0xffffffff810963be \
+		0xffffffff81095c80 0xffffffff8105aa2f 0xffffffff8105b444 \
+		0xffffffff8105b2a0 0xffffffff81060e7e 0xffffffff81060dc0 \
+		0xffffffff8102287d 0xffffffff81002861; do
+		sym=$(addr2line -e "$kernel/vmlinux" -f -C "$addr" | tr '\n' ' ')
+		echo "::warning file=build.sh,line=360::field $addr = $sym"
+	done
+fi
+
 du -h "$out/bzImage"
 if [[ $mode == --release ]]; then
 	echo 'Sources: open-ath9k-htc-firmware'
