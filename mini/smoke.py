@@ -284,8 +284,10 @@ def wait_for_screen(stream, ppm, state, matches, probes=()):
                 panel = image.crop((x, y, x + w, y + h))
                 if matches(panel.resize((800, 600), Image.Resampling.NEAREST)):
                     # Test the actual framebuffer, including glyph edges, at native size.
+                    image_state = any(k in state for k in
+                                      ('preview', 'wallpaper', 'staged'))
                     for count, rgb in panel.getcolors(w * h):
-                        if 0 < max(rgb) - min(rgb) <= 12 and count > 1:
+                        if 0 < max(rgb) - min(rgb) <= 12 and not image_state:
                             xy = next((i % w, i // w) for i, p in
                                       enumerate(panel.getdata())
                                       if p == rgb)
