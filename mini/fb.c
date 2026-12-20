@@ -150,11 +150,20 @@ bool fb_changed(enum watch source, const char *directory)
 
 	if (!fb_ready(source) && now < expires[source])
 		return false;
+	/* Drain the burst on the descriptor we already hold. Closing and
+	 * rebuilding it would destroy and recreate the kernel watch on every
+	 * pass, racing the asynchronous mark reaper; re-adding the watch
+	 * refreshes it in place and leaves the mark alone. */
 	if (fd >= 0) {
-		fb_watch(source, -1);
-		close(fd);
+		union {
+			struct inotify_event ev;
+			char buf[4096];
+		} slot;
+		while (read(fd, slot.buf, sizeof slot.buf) > 0)
+			;
+	} else {
+		fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
 	}
-	fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
 	if (fd >= 0 && inotify_add_watch(fd, directory, mask) < 0) {
 		close(fd);
 		fd = -1;

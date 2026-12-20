@@ -1876,6 +1876,19 @@ def smoke(tmp, args):
                         raise RuntimeError(
                             f'Fetch did not time out: '
                             f'{out.decode(errors="replace")[-400:]}')
+                    # The panel re-arms its inotify watches in place while
+                    # the desktop reacts to directory bursts; hammer the
+                    # watched icon directory so the fsnotify connector
+                    # teardown path runs hot, as in the field session.
+                    out = console(vm, b'i=0; while [ $i -lt 40 ]; do '
+                                 b'echo x > /usr/share/icons/mini/zz$i; '
+                                 b'rm -f /usr/share/icons/mini/zz$i; '
+                                 b'i=$((i+1)); done; echo churned')
+                    out += console(vm, b'sleep 3; echo settled')
+                    if b'Oops' in out or b'BUG: kernel' in out:
+                        raise RuntimeError(
+                            f'Kernel oops during icon directory churn: '
+                            f'{out.decode(errors="replace")[-900:]}')
                 if args.package and not args.uefi and not args.usb:
                     # Test both runtimes and the privilege switch on the optical ISO.
                     check_win32(vm)

@@ -368,6 +368,9 @@ if [[ -n ${GITHUB_ACTIONS:-} && -f $kernel/vmlinux ]]; then
 		sym=$(addr2line -e "$kernel/vmlinux" -f -C "$addr" | tr '\n' ' ')
 		echo "::warning file=build.sh,line=360::field $addr = $sym"
 	done
+	near=$(nm -n "$kernel/vmlinux" | grep -B2 -A2 -i '81175dd0' |
+		tr '\n' ';' | tr -s ' ')
+	echo "::warning file=build.sh,line=368::nm near 81175dd0: $near"
 fi
 
 du -h "$out/bzImage"
