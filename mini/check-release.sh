@@ -6,9 +6,19 @@ unset MINI_EFI_KEY MINI_EFI_CERT
 cd "$(dirname "$(realpath "$0")")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# The job log zip is not always fetchable afterwards; surface the exact
+# failing command as a check annotation.
+set -E
+trap 'echo "::error::check-release: ${BASH_COMMAND} (line ${LINENO})"' ERR
 package=$tmp/package
 kit=$tmp/MiniLinux-Sources
-./mini/verify.sh "$package"
+if ! ./mini/verify.sh "$package" > "$tmp/verify.log" 2>&1; then
+	cat "$tmp/verify.log"
+	echo "::error::verify.sh failed"
+	sed 's/^/::error::/' "$tmp/verify.log"
+	exit 1
+fi
+cat "$tmp/verify.log"
 supplicant=(.cache/mini/hostap-*/wpa_supplicant/wpa_supplicant)
 "${supplicant[0]}" -v | grep -F 'libnl-tiny: Copyright'
 
