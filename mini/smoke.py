@@ -91,9 +91,12 @@ def read_until(vm, marker, timeout, output=b''):
 
 
 def console(vm, command):
+    global boot_log
     vm.stdin.write(command + b'\n')
     vm.stdin.flush()
-    return read_until(vm, b'guest$ ', 30)
+    out = read_until(vm, b'guest$ ', 30)
+    boot_log += out
+    return out
 
 
 def require(vm, command):
