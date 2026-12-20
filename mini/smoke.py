@@ -335,8 +335,7 @@ def choose_language(vm, stream, ppm, args):
     except TimeoutError as exc:
         rows = [line.split()[-1] for line in console(vm, b'ps').splitlines()
                 if line.strip() and not line.split()[-1].startswith(b'[')]
-        diag = console(vm, b'ls -l /etc/panel /etc/inittab 2>&1; '
-                       b'cat /etc/inittab 2>&1 | tr "\n" "@"; echo')
+        diag = console(vm, b'cat /etc/inittab; echo ===; /etc/panel; echo done=$?')
         raise TimeoutError(f'{exc}; procs={sorted(set(rows))[:24]}; '
                            f'panel={diag.decode(errors="replace")[-320:]!r}; '
                            f'boot_head={boot_log[:200]!r}; '
