@@ -286,7 +286,12 @@ def wait_for_screen(stream, ppm, state, matches, probes=()):
                     # Test the actual framebuffer, including glyph edges, at native size.
                     for count, rgb in panel.getcolors(w * h):
                         if 0 < max(rgb) - min(rgb) <= 12:
-                            raise RuntimeError(f'Near-neutral pixel {rgb} on {state}')
+                            xy = next((i % w, i // w) for i, p in
+                                      enumerate(panel.getdata())
+                                      if p == rgb)
+                            raise RuntimeError(
+                                f'Near-neutral pixel {rgb} x{count} at {xy} '
+                                f'on {state}')
                         # Several light controls can share a fill. Keep the
                         # window, page and taskbar themselves on grey layers.
                         limit = 4 if rgb in (BUTTON, BUTTON_ON) else 12
@@ -334,7 +339,8 @@ def choose_language(vm, stream, ppm, args):
                        b'else echo died; fi')
         raise TimeoutError(f'{exc}; procs={sorted(set(rows))[:24]}; '
                            f'panel={diag.decode(errors="replace")[-320:]!r}; '
-                           f'boot={boot_log[-300:]!r}') from exc
+                           f'boot_head={boot_log[:200]!r}; '
+                           f'boot_tail={boot_log[-200:]!r}') from exc
     russian = args.usb or (args.wifi and not args.dual)
     if args.offline:
         # Move on the unselected choice first, away from its text and other icons.
