@@ -267,7 +267,7 @@ def taskbar(stream, app):
     click(stream, 171 + 42 * APPS.index(app), 570)
 
 
-def wait_for_screen(stream, ppm, state, matches):
+def wait_for_screen(stream, ppm, state, matches, probes=()):
     end = monotonic() + 22
     while monotonic() < end:
         qmp(stream, 'screendump', filename=ppm)
@@ -291,7 +291,9 @@ def wait_for_screen(stream, ppm, state, matches):
         sleep(0.15)
     # Keep the diagnosis numeric: the annotation must never carry guest text.
     top = sorted(panel.getcolors(w * h), reverse=True)[:6]
-    raise TimeoutError(f'Panel did not show {state}; top={[rgb for _, rgb in top]}')
+    seen = {name: fn(panel) for name, fn in probes}
+    raise TimeoutError(f'Panel did not show {state}; probes={seen}; '
+                       f'top={[rgb for _, rgb in top]}')
 
 
 def pixels(ppm, rect):
@@ -312,9 +314,11 @@ def choose_language(vm, stream, ppm, args):
     def screen(state, matches):
         return wait_for_screen(stream, ppm, state, matches)
 
-    width = screen('English selected by default',
-                   lambda im: card(im.getpixel((160, 276))) and
-                   im.getpixel((183, 271)) == BUTTON_MARK and face(im.getpixel((195, 362))))
+    width = wait_for_screen(
+        stream, ppm, 'English selected by default',
+        lambda im: card(im.getpixel((160, 276))) and
+        im.getpixel((183, 271)) == BUTTON_MARK and face(im.getpixel((195, 362))),
+        probes=[('card', (160, 276)), ('mark', (183, 271)), ('face', (195, 362))])
     russian = args.usb or (args.wifi and not args.dual)
     if args.offline:
         # Move on the unselected choice first, away from its text and other icons.
@@ -344,18 +348,23 @@ def choose_language(vm, stream, ppm, args):
 
 def connected(stream, ppm, wired):
     edge = 31 if wired else 287
-    return wait_for_screen(stream, ppm, 'active adapter and DHCP lease',
-                           lambda im: im.getpixel((edge, 118)) == BUTTON_MARK and
-                           face(im.getpixel((61, 338))) and face(im.getpixel((528, 528))))
+    return wait_for_screen(
+        stream, ppm, 'active adapter and DHCP lease',
+        lambda im: im.getpixel((edge, 118)) == BUTTON_MARK and
+        face(im.getpixel((61, 338))) and face(im.getpixel((528, 528))),
+        probes=[('mark', (edge, 118)), ('a', (61, 338)), ('b', (528, 528))])
 
 
 def desktop(stream, ppm):
-    return wait_for_screen(stream, ppm, 'desktop, Ocean gradient and taskbar',
-                           lambda im: im.getpixel((144, 544)) == PAPER and
+    return wait_for_screen(
+        stream, ppm, 'desktop, Ocean gradient and taskbar',
+        lambda im: im.getpixel((144, 544)) == PAPER and
                            im.getpixel((710, 40)) == (38, 121, 150) and
                            110 < im.getpixel((300, 505))[2] < 120 and
                            140 < im.getpixel((510, 245))[2] < 150 and
-                           im.getpixel((294, 400))[2] > im.getpixel((294, 400))[0])
+                           im.getpixel((294, 400))[2] > im.getpixel((294, 400))[0],
+        probes=[('bar', (144, 544)), ('tr', (710, 40)), ('low', (300, 505)),
+                ('mid', (510, 245)), ('hint', (294, 400))])
 
 
 def desktop_controls(vm, stream, ppm, *, native=False):
@@ -1869,7 +1878,7 @@ if __name__ == '__main__':
                 tb = extract_tb(exc.__traceback__)
                 frames = [f for f in tb if f.filename == tb[0].filename]
                 trace = ' -> '.join(f'{f.name}:{f.lineno}' for f in frames)
-                detail = ' '.join(str(exc).split())[:300]
+                detail = str(exc).replace('\n', '|')[:400]
                 print(f'::error file={__file__},line={frames[-1].lineno}::'
                       f'QEMU ({case}): {type(exc).__name__} in {trace} | {detail}')
             raise
