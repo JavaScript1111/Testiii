@@ -14,8 +14,10 @@ package=$tmp/package
 kit=$tmp/MiniLinux-Sources
 if ! ./mini/verify.sh "$package" > "$tmp/verify.log" 2>&1; then
 	cat "$tmp/verify.log"
-	echo "::error::verify.sh failed"
-	sed 's/^/::error::/' "$tmp/verify.log"
+	# One annotation: GitHub keeps only a handful per check-run.
+	tail -n 40 "$tmp/verify.log" | python3 -c 'import sys
+lines = [l.rstrip("\n").replace("%", "%25") for l in sys.stdin]
+print("::error::verify.sh failed: " + "%0A".join(lines))'
 	exit 1
 fi
 cat "$tmp/verify.log"
