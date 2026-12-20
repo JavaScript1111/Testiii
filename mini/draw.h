@@ -42,11 +42,19 @@ void draw_hot(int x, int y);
 
 /* Drawing uses layout units, with text and icons centered vertically. */
 void box(struct rect r, int radius, uint32_t color);
+/* Repaint a background strip so it matches a surface drawn elsewhere. */
+void paint_bg(struct rect r, int radius, uint32_t color, int base_y, int base_h);
 void border(struct rect r, int radius, int inset, uint32_t edge, uint32_t inside);
 void gradient(struct rect r, int theme);
 void icon(enum icon id, int cx, int cy, uint32_t color);
 bool reload_artwork(void);
 int match_png(const char *data, size_t bytes);
+/* Imported desktop background: decode, stage, promote and paint. */
+bool wall_stage(const void *data, size_t bytes, int *width, int *height);
+void wall_apply(void);
+void wall_clear(void);
+void wall_paint(struct rect r);
+bool wall_desktop(struct rect r);
 int icon_file(const char *name);
 void artwork(enum artwork id, int cx, int cy, enum art_size size);
 /* The native 1024-wide font needs one extra unit above the baseline for Й. */

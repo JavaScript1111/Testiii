@@ -131,23 +131,41 @@ static void fill(struct rect r, int radius, uint32_t color)
 	}
 }
 
-void box(struct rect r, int radius, uint32_t color)
+/* The four large background families and their deeper stops; box() and
+ * border() turn them into vertical gradients automatically. */
+static bool bg_stops(uint32_t color, uint32_t *top, uint32_t *deep)
 {
-	fill(pixels(r), px(radius), neutral(color));
+	switch (color) {
+	case CARD:     *top = CARD;     *deep = CARD_DEEP;     return true;
+	case PAPER:    *top = PAPER;    *deep = PAPER_DEEP;    return true;
+	case GRAY:     *top = GRAY;     *deep = GRAY_DEEP;     return true;
+	case PAGE_BG:  *top = PAGE_BG;  *deep = PAGE_BG_DEEP;  return true;
+	default:       return false;
+	}
 }
 
-/* A monochrome vertical ramp gives every button the same light from
- * above; the stops stay exact at the top row for flat-colour checks. */
-static void shade(struct rect r, int radius, uint32_t top, uint32_t bottom)
+/* Vertical ramp across [base_y, base_h] in layout units, clipped to r:
+ * a partial repaint of a strip keeps the phase of the whole surface. */
+static void shade_at(struct rect r, int radius, uint32_t top, uint32_t bottom,
+		     int base_y, int base_h)
 {
+	int first = px(base_y), span = px(base_h) - 1;
+
 	r = pixels(r);
+	if (span < 1)
+		span = 1;
 	for (int i = 0; i < r.h; i++) {
 		uint32_t *row = &frame[r.y + i][r.x];
-		uint32_t color = i + 1 >= r.h ? bottom :
-			blend(top, bottom, (unsigned int)i * 255 / (r.h - 1));
-		int edge = i < r.h / 2 ? i : r.h - 1 - i;
-		int start = 0;
+		int t = (r.y + i - first) * 255 / span;
+		uint32_t color;
+		int edge, start = 0;
 
+		if (t < 0)
+			t = 0;
+		if (t > 255)
+			t = 255;
+		color = blend(top, bottom, (unsigned int)t);
+		edge = i < r.h / 2 ? i : r.h - 1 - i;
 		if (edge < radius) {
 			unsigned int a;
 			int l = corner(radius, edge, &a), right = r.w - 1 - l;
@@ -161,6 +179,27 @@ static void shade(struct rect r, int radius, uint32_t top, uint32_t bottom)
 	}
 }
 
+/* A background repaint that must match an already drawn surface. */
+void paint_bg(struct rect r, int radius, uint32_t color, int base_y, int base_h)
+{
+	uint32_t top, deep;
+
+	if (bg_stops(color, &top, &deep))
+		shade_at(r, radius, top, deep, base_y, base_h);
+	else
+		fill(pixels(r), px(radius), neutral(color));
+}
+
+void box(struct rect r, int radius, uint32_t color)
+{
+	uint32_t top, deep;
+
+	if (bg_stops(color, &top, &deep))
+		shade_at(r, radius, top, deep, r.y, r.h);
+	else
+		fill(pixels(r), px(radius), neutral(color));
+}
+
 uint32_t button_box(struct rect r, int radius, enum button_style style)
 {
 	struct rect face = r;
@@ -170,15 +209,16 @@ uint32_t button_box(struct rect r, int radius, enum button_style style)
 	if (style != DISABLED_BUTTON && contains(r, hot_x, hot_y))
 		r = RECT(r.x - 2, r.y - 2, r.w + 4, r.h + 4);
 	if (style == DISABLED_BUTTON) {
-		shade(r, radius, BUTTON_OFF, BUTTON_OFF_DEEP);
+		shade_at(r, radius, BUTTON_OFF, BUTTON_OFF_DEEP, r.y, r.h);
 		return BUTTON_DIM;
 	}
 	if (style == DANGER_BUTTON) {
-		shade(r, radius, BUTTON_RISK, BUTTON_RISK_DEEP);
-		return BUTTON_RED;
+		shade_at(r, radius, BUTTON_RISK, BUTTON_RISK_DEEP, r.y, r.h);
+		return WHITE;
 	}
-	shade(r, radius, style == CHOSEN_BUTTON ? BUTTON_ON : BUTTON_BG,
-	      style == CHOSEN_BUTTON ? BUTTON_ON_DEEP : BUTTON_BG_DEEP);
+	shade_at(r, radius, style == CHOSEN_BUTTON ? BUTTON_ON : BUTTON_BG,
+		  style == CHOSEN_BUTTON ? BUTTON_ON_DEEP : BUTTON_BG_DEEP,
+		  r.y, r.h);
 	if (style == CHOSEN_BUTTON)
 		box(RECT(face.x + 5, face.y + 8, 4, face.h - 16), 2, BUTTON_MARK);
 	return BUTTON_TEXT;
@@ -198,10 +238,17 @@ void button_label(struct rect r, int radius, enum button_style style, enum face 
 void border(struct rect r, int radius, int inset, uint32_t edge, uint32_t inside)
 {
 	int n = px(inset);
+	int base_y = r.y, base_h = r.h;
+	uint32_t top, deep;
+	struct rect fill_rect;
 
 	r = pixels(r);
 	fill(r, px(radius), neutral(edge));
-	fill(RECT(r.x + n, r.y + n, r.w - 2 * n, r.h - 2 * n), px(radius) - n, neutral(inside));
+	fill_rect = RECT(r.x + n, r.y + n, r.w - 2 * n, r.h - 2 * n);
+	if (bg_stops(inside, &top, &deep))
+		shade_at(fill_rect, px(radius) - n, top, deep, base_y, base_h);
+	else
+		fill(fill_rect, px(radius) - n, neutral(inside));
 }
 
 /* One diagonal colour ramp supplies every scan line, including previews. */
@@ -496,6 +543,107 @@ bool draw_mesh(struct rect r, const struct mesh *mesh, bool partial, int clip_le
 		commit(RECT(r.x + dirty.left, r.y + dirty.top, dirty.right - dirty.left,
 			    dirty.bottom - dirty.top));
 	return false;
+}
+
+/* --- imported background ------------------------------------------------ */
+
+uint32_t *png_load(const void *data, size_t bytes, int *out_w, int *out_h);
+
+static uint32_t *wall_px;	/* promoted background */
+static int wall_w, wall_h, wall_stride;
+static bool wall_have;
+static uint32_t *wall_stg;	/* decoded by the previewer, not yet applied */
+static int stg_w, stg_h, stg_stride;
+
+static int padded(int w)
+{
+	return (w + 3) & ~3;
+}
+
+/* Decode a preview reply into the staging buffer. */
+bool wall_stage(const void *data, size_t bytes, int *width, int *height)
+{
+	uint32_t *px = png_load(data, bytes, &stg_w, &stg_h);
+
+	free(wall_stg);
+	wall_stg = px;
+	if (!px) {
+		stg_w = stg_h = stg_stride = 0;
+		return false;
+	}
+	stg_stride = padded(stg_w);
+	if (width)
+		*width = stg_w;
+	if (height)
+		*height = stg_h;
+	return true;
+}
+
+/* Promote the staged image to the active background. */
+void wall_apply(void)
+{
+	if (!wall_stg)
+		return;
+	free(wall_px);
+	wall_px = wall_stg;
+	wall_w = stg_w;
+	wall_h = stg_h;
+	wall_stride = stg_stride;
+	wall_stg = NULL;
+	wall_have = true;
+}
+
+static void paint_rows(uint32_t *img, int w, int h, int stride, struct rect r)
+{
+	struct rect p = pixels(r);
+	int ox = (w - p.w) / 2, oy = (h - p.h) / 2;
+
+	if (ox < 0)
+		ox = 0;
+	if (oy < 0)
+		oy = 0;
+	fill(p, 0, PAGE_BG);
+	if (!img)
+		return;
+	for (int y = 0; y < p.h; y++) {
+		uint32_t *row = &frame[p.y + y][p.x];
+		int sy = oy + y;
+
+		if (sy >= h || ox >= w)
+			break;
+		for (int x = 0; x < p.w && ox + x < w; x++)
+			row[x] = img[(size_t)sy * stride + ox + x];
+	}
+}
+
+/* Give the desktop back to the theme gradient. */
+void wall_clear(void)
+{
+	free(wall_px);
+	wall_px = NULL;
+	wall_w = wall_h = wall_stride = 0;
+	wall_have = false;
+}
+
+/* Preview cells show the staged image while the promo button is offered. */
+void wall_paint(struct rect r)
+{
+	if (wall_stg)
+		paint_rows(wall_stg, stg_w, stg_h, stg_stride, r);
+	else if (wall_have)
+		paint_rows(wall_px, wall_w, wall_h, wall_stride, r);
+	else
+		fill(pixels(r), 0, PAGE_BG);
+}
+
+/* The desktop paints the promoted image, or reports that the theme
+ * gradient should be used instead. */
+bool wall_desktop(struct rect r)
+{
+	if (!wall_have)
+		return false;
+	paint_rows(wall_px, wall_w, wall_h, wall_stride, r);
+	return true;
 }
 
 void cache_wallpaper(void (*draw)(void))

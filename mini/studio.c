@@ -190,7 +190,7 @@ void studio_draw(struct rect area, bool partial, int clip_left)
 		struct rect button = at(area, choice(i));
 
 		button_box(button, 9, active ? CHOSEN_BUTTON : NORMAL_BUTTON);
-		text(DETAIL, x + 474, button.y + 20, BUTTON_DIM, L"%d", i + 1);
+		text(DETAIL, x + 474, button.y + 20, GRAY, L"%d", i + 1);
 		text(SMALL, x + 495, button.y + 20, BUTTON_TEXT, tr(names[i]));
 	}
 	text(DETAIL, x + 461, y + 217, GRAY, tr(UI_ZOOM));

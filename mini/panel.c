@@ -492,7 +492,8 @@ static void button(struct rect r, enum icon image, const wchar_t *label, const w
 		int width = text_width(SMALL, key) + 16;
 		uint32_t shade = style == DISABLED_BUTTON ? BUTTON_OFF : KEYCAP;
 
-		badge(RECT(r.x + r.w - width - 10, cy - 14, width, 28), key, fg, shade);
+		badge(RECT(r.x + r.w - width - 10, cy - 14, width, 28), key,
+		      style == DISABLED_BUTTON ? fg : BUTTON_INK, shade);
 		r.w -= width + 12;
 	}
 	center(r.h < 46 ? SMALL : BODY, r, fg, label);
@@ -578,9 +579,9 @@ static void choice(struct rect r, enum icon image, const wchar_t *title, const w
 {
 	button_box(r, 16, active ? CHOSEN_BUTTON : NORMAL_BUTTON);
 	icon(image, r.x + 34, r.y + 31, active ? BUTTON_MARK : BUTTON_TEXT);
-	badge(RECT(r.x + r.w - 56, r.y + 15, 40, 28), key, BUTTON_TEXT, KEYCAP);
+	badge(RECT(r.x + r.w - 56, r.y + 15, 40, 28), key, BUTTON_INK, KEYCAP);
 	text(BOLD, r.x + 18, r.y + 66, BUTTON_TEXT, L"%ls", title);
-	text(SMALL, r.x + 18, r.y + 94, BUTTON_DIM, L"%ls", detail);
+	text(SMALL, r.x + 18, r.y + 94, GRAY, L"%ls", detail);
 }
 
 static void service_error(int x, int y, uint32_t color, const char *path, int err, int status)
@@ -981,7 +982,7 @@ static void draw_language(void)
 		int cy = r.y + r.h / 2;
 
 		button_box(r, 15, active ? CHOSEN_BUTTON : NORMAL_BUTTON);
-		badge(RECT(r.x + 18, cy - 18, 36, 36), i ? L"2" : L"1", BUTTON_TEXT, KEYCAP);
+		badge(RECT(r.x + 18, cy - 18, 36, 36), i ? L"2" : L"1", BUTTON_INK, KEYCAP);
 		text(BOLD, r.x + 74, cy, BUTTON_TEXT, L"%ls", names[i]);
 		icon(FORWARD, r.x + r.w - 35, cy, BUTTON_TEXT);
 	}

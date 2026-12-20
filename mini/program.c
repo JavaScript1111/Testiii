@@ -205,7 +205,7 @@ static void draw_canvas(int x, int y)
 			/* Lua can override the default light button with a custom RGB. */
 			uint32_t luma = 299 * (w->color >> 16) + 587 * (w->color >> 8 & 255) +
 					114 * (w->color & 255);
-			uint32_t fg = luma >= 140000 ? BUTTON_TEXT : WHITE;
+			uint32_t fg = luma >= 140000 ? BUTTON_INK : WHITE;
 
 			box(r, 8, w->color);
 			if (mbstowcs(label, w->text, ARRAY_SIZE(label)) < ARRAY_SIZE(label) &&

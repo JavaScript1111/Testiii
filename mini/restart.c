@@ -83,7 +83,7 @@ static void option(struct rect r, bool selected, enum message title, enum messag
 	if (selected)
 		box(RECT(r.x + 23, y + 22, 12, 12), 6, accent);
 	text(BOLD, x, y + 28, BUTTON_TEXT, tr(title));
-	text(SMALL, x, y + 58, BUTTON_DIM, tr(line));
+	text(SMALL, x, y + 58, GRAY, tr(line));
 }
 
 void restart_draw(void)
