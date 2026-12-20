@@ -289,7 +289,9 @@ def wait_for_screen(stream, ppm, state, matches):
                             raise RuntimeError(f'Large light surface {rgb} on {state}')
                     return w
         sleep(0.15)
-    raise TimeoutError(f'Panel did not show {state}')
+    # Keep the diagnosis numeric: the annotation must never carry guest text.
+    top = sorted(panel.getcolors(w * h), reverse=True)[:6]
+    raise TimeoutError(f'Panel did not show {state}; top={[rgb for _, rgb in top]}')
 
 
 def pixels(ppm, rect):
@@ -1867,8 +1869,9 @@ if __name__ == '__main__':
                 tb = extract_tb(exc.__traceback__)
                 frames = [f for f in tb if f.filename == tb[0].filename]
                 trace = ' -> '.join(f'{f.name}:{f.lineno}' for f in frames)
+                detail = ' '.join(str(exc).split())[:300]
                 print(f'::error file={__file__},line={frames[-1].lineno}::'
-                      f'QEMU ({case}): {type(exc).__name__} in {trace}')
+                      f'QEMU ({case}): {type(exc).__name__} in {trace} | {detail}')
             raise
     if args.offline:
         mode = 'No NIC, Start menu, window controls, themes'
