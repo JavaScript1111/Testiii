@@ -338,7 +338,7 @@ def choose_language(vm, stream, ppm, args):
         diag = console(vm, b'/etc/panel; echo done=$?')
         raise TimeoutError(f'{exc}; procs={sorted(set(rows))[:24]}; '
                            f'panel={diag.decode(errors="replace")[-320:]!r}; '
-                           f'boot_head={boot_log[:200]!r}; '
+                           f'boot_head={boot_log[:600]!r}; '
                            f'boot_tail={boot_log[-200:]!r}') from exc
     russian = args.usb or (args.wifi and not args.dual)
     if args.offline:
