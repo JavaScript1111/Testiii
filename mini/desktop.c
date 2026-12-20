@@ -111,7 +111,8 @@ void desktop_init(void)
 
 void desktop_background(void)
 {
-	gradient(RECT(0, 0, WIDTH, HEIGHT), theme);
+	if (!wall_desktop(RECT(0, 0, WIDTH, HEIGHT)))
+		gradient(RECT(0, 0, WIDTH, HEIGHT), theme);
 }
 
 bool desktop_root(void)
@@ -525,7 +526,8 @@ static void draw_shortcut(int i, bool active)
 
 static void draw_shortcuts(void)
 {
-	gradient(RECT(0, 0, WIDTH, BAR_Y), theme);
+	if (!wall_desktop(RECT(0, 0, WIDTH, BAR_Y)))
+		gradient(RECT(0, 0, WIDTH, BAR_Y), theme);
 	for (int i = 0; i < APP_COUNT; i++)
 		draw_shortcut(i, false);
 }

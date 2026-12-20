@@ -70,7 +70,8 @@ static const wchar_t *error;
 static wchar_t detail[96];
 static unsigned int removed;
 static wchar_t lines[256][60];
-static int count, offset, picture;
+static int count, offset, picture, picture_w, picture_h;
+static char wallpaper_file[64];
 static bool clipped, can_edit, binary;
 static enum pe_type pe;
 static struct document document;
@@ -103,6 +104,13 @@ static const wchar_t *message(int err)
 static struct entry *current(void)
 {
 	return folder.count ? &folder.entries[selected] : NULL;
+}
+
+/* True while this entry is the promoted desktop background. */
+static bool applied(void)
+{
+	return wallpaper_file[0] && current() &&
+	       !strcmp(wallpaper_file, current()->name);
 }
 
 static void select_item(int index)
@@ -350,11 +358,10 @@ static void preview(struct file_reply *reply)
 	document.version = reply->version;
 	can_edit = binary = false;
 	if (reply->png) {
-		picture = match_png(reply->content, reply->bytes);
-		if (picture < 0) {
+		if (wall_stage(reply->content, reply->bytes, &picture_w, &picture_h))
+			picture = -2;
+		else
 			error = tr(UI_BAD_PNG);
-			return;
-		}
 	} else {
 		reply->content[reply->bytes] = 0;
 		binary = reply->binary || !decode(reply);
@@ -807,7 +814,16 @@ void files_click(int x, int y)
 		}
 	} else if (view == PREVIEW) {
 		if (contains(edit, x, y)) {
-			if (pe == PE_CONSOLE)
+			if (picture == -2 && current()) {
+				if (applied()) {
+					wall_clear();
+					wallpaper_file[0] = 0;
+				} else {
+					wall_apply();
+					snprintf(wallpaper_file, sizeof(wallpaper_file),
+						 "%s", current()->name);
+				}
+			} else if (pe == PE_CONSOLE)
 				files_key(GLFW_KEY_ENTER, GLFW_MOD_CONTROL);
 			else if (can_edit)
 				start_editor();
@@ -981,6 +997,15 @@ static void draw_preview(struct rect area)
 	if (picture >= 0) {
 		artwork(picture, x + 328, y + 190, ORIGINAL_ICON);
 		center(BODY, at(area, RECT(14, 298, 628, 35)), INK, L"PNG · 192 × 192 · RGBA");
+	} else if (picture == -2) {
+		wchar_t caption[64];
+
+		wall_paint(at(area, RECT(14, 62, 628, 300)));
+		swprintf(caption, ARRAY_SIZE(caption), L"PNG · %d × %d",
+			 picture_w, picture_h);
+		center(DETAIL, at(area, RECT(14, 298, 628, 35)), INK, caption);
+		button_label(at(area, edit), 9, NORMAL_BUTTON, SMALL,
+			     tr(applied() ? UI_RESET_BG : UI_SET_BG));
 	} else {
 		int top = 81, rows = preview_lines();
 
@@ -1058,8 +1083,10 @@ void files_draw(struct rect area, bool russian, bool partial)
 
 	if (partial && editor_refresh(area, russian, error))
 		return;
-	box(RECT(x + 1, y + 1, FILES_W - 2, FILES_H - 14), 0, CARD);
-	box(RECT(x + 14, y + FILES_H - 14, FILES_W - 28, 13), 0, CARD);
+	paint_bg(RECT(x + 1, y + 1, FILES_W - 2, FILES_H - 14), 0, CARD,
+		 y - 52, FILES_H + 52);
+	paint_bg(RECT(x + 14, y + FILES_H - 14, FILES_W - 28, 13), 0, CARD,
+		 y - 52, FILES_H + 52);
 	button_box(at(area, up), 9, NORMAL_BUTTON);
 	icon(BACK, x + 36, y + 31, BUTTON_TEXT);
 	if (editor_active()) {

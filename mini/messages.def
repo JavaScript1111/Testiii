@@ -332,3 +332,5 @@ MSG(PASSWORD_RULES, "Use 8–64 characters, not just spaces.", "Нужно 8–6
 MSG(UNLOCK_HINT, "US keyboard · Esc to cancel", "Раскладка EN · Esc для отмены")
 MSG(ENABLE, "Enable root", "Включить root")
 MSG(NEXT, "Next", "Далее")
+MSG(SET_BG, "Wallpaper", "Обои")
+MSG(RESET_BG, "Reset", "Сбросить")

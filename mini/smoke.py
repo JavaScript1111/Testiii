@@ -30,35 +30,47 @@ EDGE = (117, 117, 117)
 GRAY = (218, 218, 218)
 INK = (255, 255, 255)
 WHITE = (255, 255, 255)
-BUTTON = (180, 180, 180)
-BUTTON_TEXT = (34, 34, 34)
-BUTTON_OFF = (144, 144, 144)
-BUTTON_RISK = (236, 205, 210)
+BUTTON = (130, 130, 130)
+BUTTON_TEXT = (255, 255, 255)
+BUTTON_OFF = (168, 168, 168)
+BUTTON_RISK = (156, 58, 76)
 BUTTON_RED = (148, 21, 42)
-BUTTON_ON = (184, 215, 242)
-BUTTON_MARK = (18, 100, 133)
+BUTTON_ON = (63, 116, 162)
+BUTTON_MARK = (79, 195, 232)
 
 
 # Every face is a vertical ramp between two exact stops, so a button
 # pixel must land inside its band instead of matching one colour.
 def face(px):
     r, g, b = px
-    return r == g == b and 0x9c <= r <= 0xb4
+    return r == g == b and 0x62 <= r <= 0x82
 
 
 def off_face(px):
     r, g, b = px
-    return r == g == b and 0x82 <= r <= 0x90
+    return r == g == b and 0x90 <= r <= 0xa8
 
 
 def risk_face(px):
     r, g, b = px
-    return 0xdc <= r <= 0xec and 0xb4 <= g <= 0xcd and 0xbc <= b <= 0xd2
+    return 0x78 <= r <= 0x9c and 0x29 <= g <= 0x3a and 0x3a <= b <= 0x4c
 
 
 def on_face(px):
     r, g, b = px
-    return 0xa6 <= r <= 0xb8 and 0xc4 <= g <= 0xd7 and 0xe2 <= b <= 0xf2
+    return 0x2f <= r <= 0x3f and 0x5a <= g <= 0x74 and 0x80 <= b <= 0xa2
+
+
+# Window, menu and dialog surfaces are vertical ramps now: a pixel must
+# land inside the family band instead of matching one exact stop.
+def paper(px):
+    r, g, b = px
+    return r == g == b and 0x1e <= r <= 0x2d
+
+
+def card(px):
+    r, g, b = px
+    return r == g == b and 0x33 <= r <= 0x41
 BLUE = (158, 210, 255)
 RED = (255, 164, 173)
 SUCCESS = (131, 234, 186)
@@ -299,7 +311,7 @@ def choose_language(vm, stream, ppm, args):
         return wait_for_screen(stream, ppm, state, matches)
 
     width = screen('English selected by default',
-                   lambda im: im.getpixel((160, 276)) == CARD and
+                   lambda im: card(im.getpixel((160, 276))) and
                    im.getpixel((183, 271)) == BUTTON_MARK and face(im.getpixel((195, 362))))
     russian = args.usb or (args.wifi and not args.dual)
     if args.offline:
@@ -351,16 +363,17 @@ def desktop_controls(vm, stream, ppm, *, native=False):
         key(stream, code)
         desktop(stream, ppm)
     click(stream, 56, 570)
-    wait_for_screen(stream, ppm, 'Start menu', lambda im: im.getpixel((20, 268)) == CARD)
+    wait_for_screen(stream, ppm, 'Start menu', lambda im: card(im.getpixel((20, 268))))
     qmp(stream, 'input-send-event', events=pointer(212, 343))
     wait_for_screen(stream, ppm, 'no highlight on mouseover',
                     lambda im: BLACK in im.crop((208, 340, 238, 374)).getdata() and
-                    im.getpixel((270, 348)) == im.getpixel((270, 154)) == CARD)
+                    card(im.getpixel((270, 348))) and
+                    card(im.getpixel((270, 154))))
     click(stream, 114, 153)
 
     def window():
         wait_for_screen(stream, ppm, 'system window',
-                        lambda im: im.getpixel((196, 250)) == CARD and
+                        lambda im: card(im.getpixel((196, 250))) and
                         im.getpixel((193, 156)) == EDGE)
 
     window()
@@ -377,7 +390,7 @@ def desktop_controls(vm, stream, ppm, *, native=False):
     # Observe the cached move while grabbed, not just the redraw on release.
     qmp(stream, 'input-send-event', events=pointer(403, 172))
     wait_for_screen(stream, ppm, 'window moved by dragging its title',
-                    lambda im: im.getpixel((246, 285)) == CARD and
+                    lambda im: card(im.getpixel((246, 285))) and
                     im.getpixel((196, 250)) == (33, 66, 116))
     button['data']['down'] = False
     qmp(stream, 'input-send-event', events=[button])
@@ -468,7 +481,7 @@ def check_gpu_policy(tmp, folder):
                 desktop(stream, ppm)
                 taskbar(stream, 'studio')
                 wait_for_screen(stream, ppm, 'GPU required, no software scene',
-                                lambda im: im.getpixel((172, 99)) == CARD and
+                                lambda im: card(im.getpixel((172, 99))) and
                                 RED in im.crop((185, 201, 742, 244)).getdata())
                 key(stream, 'esc')
                 desktop(stream, ppm)
@@ -517,7 +530,7 @@ def check_studio(vm, stream, ppm, *, native=False):
     exposed = (305, 110, 575, 400)
     right = pixels(ppm, exposed)
     key(stream, 'meta_l')
-    screen('menu over paused scene', lambda im: im.getpixel((270, 348)) == CARD and
+    screen('menu over paused scene', lambda im: card(im.getpixel((270, 348))) and
            im.crop(exposed).tobytes() == right)
     key(stream, 'esc')
     screen('restored scene', lambda im: im.crop(view).tobytes() == robot)
@@ -601,7 +614,7 @@ def check_apps(vm, stream, ppm, lang):
         buttons = (176, 545, 604, 656, 760)
         return (all(any(face(px) for px in im.crop((x - 15, 90, x + 15, 112)).getdata()) and
                     BUTTON_TEXT in im.crop((x - 15, 90, x + 15, 112)).getdata() for x in buttons) and
-                all(im.getpixel((202, 176 + 44 * i)) == CARD for i in range(5)) and
+                all(card(im.getpixel((202, 176 + 44 * i))) for i in range(5)) and
                 im.getpixel((161, 156)) == BUTTON_MARK and
                 on_face(im.getpixel((301, 156))) and face(im.getpixel((301, 199))) and
                 set(im.crop((156, 396, 769, 421)).getdata()) == {CARD})
@@ -612,7 +625,7 @@ def check_apps(vm, stream, ppm, lang):
     screen('gap ignored', clean_list)
     key(stream, 'end')
     key(stream, 'ret')
-    screen('text preview', lambda im: im.getpixel((368, 316)) == PAPER and
+    screen('text preview', lambda im: paper(im.getpixel((368, 316))) and
            INK in im.crop((164, 142, 250, 158)).getdata() and
            INK in im.crop((156, 440, 285, 464)).getdata())
     click(stream, 176, 100)
@@ -640,14 +653,14 @@ def check_apps(vm, stream, ppm, lang):
     check_file(b'Downloads/w')  # No deletion before confirmation.
     key(stream, 'ret')
     screen('empty folder', lambda im: im.getpixel((161, 242)) == BUTTON_MARK and
-           im.getpixel((580, 177)) == CARD)
+           card(im.getpixel((580, 177))))
     require(vm, b'[ ! -e Documents/u ] && [ ! -e Downloads/v ] && [ ! -e Downloads/w ]')
     key(stream, 'ctrl', 'n')
     type_keys(stream, 'd\n')
     row()
     key(stream, 'ret')
     screen('new folder', lambda im: face(im.getpixel((301, 242))) and
-           im.getpixel((580, 177)) == CARD)
+           card(im.getpixel((580, 177))))
     key(stream, 'insert')
     type_keys(stream, 'a\n')
     row()
@@ -681,7 +694,7 @@ def check_apps(vm, stream, ppm, lang):
     screen('recursive delete', lambda im: risk_face(im.getpixel((498, 343))))
     click(stream, 572, 356)
     screen('tree removed', lambda im: im.getpixel((161, 242)) == BUTTON_MARK and
-           im.getpixel((580, 177)) == CARD)
+           card(im.getpixel((580, 177))))
     require(vm, b'[ ! -e Downloads/d ] && [ -f Documents/keep ] && [ -f Documents/moved/new ]')
     place(328)  # The file worker must not be able to create files in /etc.
     key(stream, 'insert')
@@ -720,7 +733,7 @@ def check_apps(vm, stream, ppm, lang):
     key(stream, 'esc')
     require(vm, b'echo text > Downloads/image')
     key(stream, 'ret')
-    screen('new preview', lambda im: im.getpixel((468, 260)) == PAPER and
+    screen('new preview', lambda im: paper(im.getpixel((468, 260))) and
            INK in im.crop((164, 142, 212, 158)).getdata())
     key(stream, 'esc')
     key(stream, 'esc')
@@ -901,9 +914,32 @@ def check_workspace(vm, stream, ppm):
     taskbar(stream, 'files')
     listing()
     address('/proc/version')
-    screen('live /proc/version', lambda im: im.getpixel((562, 307)) == PAPER and
-           INK in im.crop((163, 142, 408, 161)).getdata() and program_button(im, lambda px: px == PAPER))
+    screen('live /proc/version', lambda im: paper(im.getpixel((562, 307))) and
+           INK in im.crop((163, 142, 408, 161)).getdata() and
+           program_button(im, paper))
     key(stream, 'esc')
+    # The bundled fixture decodes in the preview, the wallpaper button
+    # promotes it over the desktop gradient, and pressing it again gives
+    # the background back to the theme.
+    require(vm, b'[ "$(stat -c%s /home/guest/Documents/minilinux-background-test.png)" -gt 16000 ]')
+    address('/home/guest/Documents/minilinux-background-test.png')
+    screen('wallpaper staged', lambda im:
+           im.getpixel((468, 260))[1] > im.getpixel((468, 260))[0] + 30 and
+           BUTTON_TEXT in im.crop((666, 84, 756, 116)).getdata())
+    click(stream, 722, 101)  # Promote the staged image.
+    key(stream, 'esc')
+    key(stream, 'esc')
+    wait_for_screen(stream, ppm, 'wallpaper replaces the gradient',
+                    lambda im: im.getpixel((144, 544)) == (22, 35, 63))
+    taskbar(stream, 'files')
+    listing()
+    address('/home/guest/Documents/minilinux-background-test.png')
+    click(stream, 722, 101)  # Same entry again: restore the theme.
+    key(stream, 'esc')
+    key(stream, 'esc')
+    desktop(stream, ppm)
+    taskbar(stream, 'files')
+    listing()
     for path in ('/sys', '/dev'):
         address(path)
         listing()
@@ -1155,7 +1191,7 @@ def check_root_app(vm, stream, ppm):
     screen('home of root', lambda im: im.getpixel((161, 156)) == BUTTON_MARK)
     key(stream, 'ret')  # /root/Apps
     screen('empty Apps', lambda im: face(im.getpixel((301, 156))) and
-           im.getpixel((580, 177)) == CARD)
+           card(im.getpixel((580, 177))))
     key(stream, 'ctrl', 'p')
     type_keys(stream, 'proof.sh\n')
     source()
@@ -1532,7 +1568,7 @@ def manual_form(stream, ppm, available):
     match = face if available else off_face
     wait_for_screen(stream, ppm, 'physical keyboard form',
                     lambda im: im.getpixel((105, 226)) == BLUE and
-                    match(im.getpixel((457, 459))) and im.getpixel((150, 555)) == PAPER)
+                    match(im.getpixel((457, 459))) and paper(im.getpixel((150, 555))))
 
 
 def type_ssid(stream):
