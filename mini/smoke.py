@@ -358,7 +358,7 @@ def connected(stream, ppm, wired):
 def desktop(stream, ppm):
     return wait_for_screen(
         stream, ppm, 'desktop, Ocean gradient and taskbar',
-        lambda im: im.getpixel((144, 544)) == PAPER and
+        lambda im: paper(im.getpixel((144, 544))) and
                            im.getpixel((710, 40)) == (38, 121, 150) and
                            110 < im.getpixel((300, 505))[2] < 120 and
                            140 < im.getpixel((510, 245))[2] < 150 and
