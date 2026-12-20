@@ -136,6 +136,31 @@ void box(struct rect r, int radius, uint32_t color)
 	fill(pixels(r), px(radius), neutral(color));
 }
 
+/* A monochrome vertical ramp gives every button the same light from
+ * above; the stops stay exact at the top row for flat-colour checks. */
+static void shade(struct rect r, int radius, uint32_t top, uint32_t bottom)
+{
+	r = pixels(r);
+	for (int i = 0; i < r.h; i++) {
+		uint32_t *row = &frame[r.y + i][r.x];
+		uint32_t color = i + 1 >= r.h ? bottom :
+			blend(top, bottom, (unsigned int)i * 255 / (r.h - 1));
+		int edge = i < r.h / 2 ? i : r.h - 1 - i;
+		int start = 0;
+
+		if (edge < radius) {
+			unsigned int a;
+			int l = corner(radius, edge, &a), right = r.w - 1 - l;
+
+			row[l] = blend(row[l], color, a);
+			row[right] = blend(row[right], color, a);
+			start = l + 1;
+		}
+		for (int j = start; j < r.w - start; j++)
+			row[j] = color;
+	}
+}
+
 uint32_t button_box(struct rect r, int radius, enum button_style style)
 {
 	struct rect face = r;
@@ -145,14 +170,15 @@ uint32_t button_box(struct rect r, int radius, enum button_style style)
 	if (style != DISABLED_BUTTON && contains(r, hot_x, hot_y))
 		r = RECT(r.x - 2, r.y - 2, r.w + 4, r.h + 4);
 	if (style == DISABLED_BUTTON) {
-		box(r, radius, BUTTON_OFF);
+		shade(r, radius, BUTTON_OFF, BUTTON_OFF_DEEP);
 		return BUTTON_DIM;
 	}
 	if (style == DANGER_BUTTON) {
-		box(r, radius, BUTTON_RISK);
+		shade(r, radius, BUTTON_RISK, BUTTON_RISK_DEEP);
 		return BUTTON_RED;
 	}
-	box(r, radius, style == CHOSEN_BUTTON ? BUTTON_ON : BUTTON_BG);
+	shade(r, radius, style == CHOSEN_BUTTON ? BUTTON_ON : BUTTON_BG,
+	      style == CHOSEN_BUTTON ? BUTTON_ON_DEEP : BUTTON_BG_DEEP);
 	if (style == CHOSEN_BUTTON)
 		box(RECT(face.x + 5, face.y + 8, 4, face.h - 16), 2, BUTTON_MARK);
 	return BUTTON_TEXT;

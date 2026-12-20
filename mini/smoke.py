@@ -28,15 +28,37 @@ PAPER = (45, 45, 45)
 CARD = (65, 65, 65)
 EDGE = (117, 117, 117)
 GRAY = (218, 218, 218)
-INK = (246, 246, 246)
+INK = (255, 255, 255)
 WHITE = (255, 255, 255)
-BUTTON = (192, 192, 192)
+BUTTON = (180, 180, 180)
 BUTTON_TEXT = (34, 34, 34)
-BUTTON_OFF = (154, 154, 154)
+BUTTON_OFF = (144, 144, 144)
 BUTTON_RISK = (236, 205, 210)
 BUTTON_RED = (148, 21, 42)
 BUTTON_ON = (184, 215, 242)
 BUTTON_MARK = (18, 100, 133)
+
+
+# Every face is a vertical ramp between two exact stops, so a button
+# pixel must land inside its band instead of matching one colour.
+def face(px):
+    r, g, b = px
+    return r == g == b and 0x9c <= r <= 0xb4
+
+
+def off_face(px):
+    r, g, b = px
+    return r == g == b and 0x82 <= r <= 0x90
+
+
+def risk_face(px):
+    r, g, b = px
+    return 0xdc <= r <= 0xec and 0xb4 <= g <= 0xcd and 0xbc <= b <= 0xd2
+
+
+def on_face(px):
+    r, g, b = px
+    return 0xa6 <= r <= 0xb8 and 0xc4 <= g <= 0xd7 and 0xe2 <= b <= 0xf2
 BLUE = (158, 210, 255)
 RED = (255, 164, 173)
 SUCCESS = (131, 234, 186)
@@ -269,7 +291,7 @@ def home(stream, ppm):
     return wait_for_screen(stream, ppm, 'connection choices',
                            lambda im: im.getpixel((40, 258)) == (38, 63, 91) and
                            im.getpixel((58, 212)) == (38, 63, 91) and
-                           im.getpixel((608, 87)) in (BUTTON, BUTTON_ON))
+                           face(im.getpixel((608, 87))) or on_face(im.getpixel((608, 87))))
 
 
 def choose_language(vm, stream, ppm, args):
@@ -278,7 +300,7 @@ def choose_language(vm, stream, ppm, args):
 
     width = screen('English selected by default',
                    lambda im: im.getpixel((160, 276)) == CARD and
-                   im.getpixel((183, 271)) == BUTTON_MARK and im.getpixel((195, 362)) == BUTTON)
+                   im.getpixel((183, 271)) == BUTTON_MARK and face(im.getpixel((195, 362))))
     russian = args.usb or (args.wifi and not args.dual)
     if args.offline:
         # Move on the unselected choice first, away from its text and other icons.
@@ -310,7 +332,7 @@ def connected(stream, ppm, wired):
     edge = 31 if wired else 287
     return wait_for_screen(stream, ppm, 'active adapter and DHCP lease',
                            lambda im: im.getpixel((edge, 118)) == BUTTON_MARK and
-                           im.getpixel((61, 338)) == BUTTON and im.getpixel((528, 528)) == BUTTON)
+                           face(im.getpixel((61, 338))) and face(im.getpixel((528, 528))))
 
 
 def desktop(stream, ppm):
@@ -403,7 +425,7 @@ def check_browser(vm, stream, ppm, *, native=False):
     taskbar(stream, 'browser')
     desktop_client(vm, 'Browser', native=native)
     screen('browser with address bar',
-           lambda im: BUTTON in im.crop((684, 103, 756, 127)).getdata() and
+           lambda im: any(face(px) for px in im.crop((684, 103, 756, 127)).getdata()) and
            GRAY in im.crop((146, 489, 560, 506)).getdata())
     # .invalid never resolves; the fetch must fail into the status line.
     type_keys(stream, 'nonexistent.invalid\n')
@@ -476,7 +498,7 @@ def check_studio(vm, stream, ppm, *, native=False):
     play = (615, 370, 760, 406)
     running = pixels(ppm, play)
     key(stream, 'spc')
-    screen('pause rotation', lambda im: im.getpixel((610, 390)) == BUTTON and
+    screen('pause rotation', lambda im: face(im.getpixel((610, 390))) and
            im.crop(play).tobytes() != running)
     still = pixels(ppm, view)
     sleep(.2)
@@ -524,11 +546,11 @@ def check_studio(vm, stream, ppm, *, native=False):
 
 
 def prompt(stream, ppm, y=131, root=False):
-    access = BUTTON_RISK if root else BUTTON
+    access = risk_face if root else face
     badge = DANGER if root else PAPER
     cursor = 245 if root else 255
     wait_for_screen(stream, ppm, ('root' if root else 'guest') + ' PTY prompt',
-                    lambda im: im.getpixel((688, 550)) == badge and im.getpixel((663, 33)) == access and
+                    lambda im: im.getpixel((688, 550)) == badge and access(im.getpixel((663, 33))) and
                     im.getpixel((760, 105)) == BLACK and im.getpixel((cursor, y)) == WHITE)
 
 
@@ -577,11 +599,11 @@ def check_apps(vm, stream, ppm, lang):
 
     def clean_list(im):
         buttons = (176, 545, 604, 656, 760)
-        return (all(BUTTON in im.crop((x - 15, 90, x + 15, 112)).getdata() and
+        return (all(any(face(px) for px in im.crop((x - 15, 90, x + 15, 112)).getdata()) and
                     BUTTON_TEXT in im.crop((x - 15, 90, x + 15, 112)).getdata() for x in buttons) and
                 all(im.getpixel((202, 176 + 44 * i)) == CARD for i in range(5)) and
                 im.getpixel((161, 156)) == BUTTON_MARK and
-                im.getpixel((301, 156)) == BUTTON_ON and im.getpixel((301, 199)) == BUTTON and
+                on_face(im.getpixel((301, 156))) and face(im.getpixel((301, 199))) and
                 set(im.crop((156, 396, 769, 421)).getdata()) == {CARD})
 
     screen('light toolbar, separate shortcuts and empty status line', clean_list)
@@ -614,7 +636,7 @@ def check_apps(vm, stream, ppm, lang):
     type_keys(stream, 'w\n')
     row()
     key(stream, 'delete')
-    screen('confirm deletion', lambda im: im.getpixel((498, 343)) == BUTTON_RISK)
+    screen('confirm deletion', lambda im: risk_face(im.getpixel((498, 343))))
     check_file(b'Downloads/w')  # No deletion before confirmation.
     key(stream, 'ret')
     screen('empty folder', lambda im: im.getpixel((161, 242)) == BUTTON_MARK and
@@ -624,7 +646,7 @@ def check_apps(vm, stream, ppm, lang):
     type_keys(stream, 'd\n')
     row()
     key(stream, 'ret')
-    screen('new folder', lambda im: im.getpixel((301, 242)) == BUTTON and
+    screen('new folder', lambda im: face(im.getpixel((301, 242))) and
            im.getpixel((580, 177)) == CARD)
     key(stream, 'insert')
     type_keys(stream, 'a\n')
@@ -636,7 +658,7 @@ def check_apps(vm, stream, ppm, lang):
     key(stream, 'backspace')
     screen('return to parent', lambda im: im.getpixel((161, 242)) == BUTTON_MARK)
     key(stream, 'delete')
-    screen('folder warning', lambda im: im.getpixel((498, 343)) == BUTTON_RISK and
+    screen('folder warning', lambda im: risk_face(im.getpixel((498, 343))) and
            RED in im.crop(feedback).getdata())
     warning = pixels(ppm, feedback)
     click(stream, 350, 356)  # Cancel must leave the entire tree alone.
@@ -644,7 +666,7 @@ def check_apps(vm, stream, ppm, lang):
     require(vm, b'[ -f Downloads/d/a ] && [ -f Downloads/d/.hidden ] && '
             b'[ -f Downloads/d/sub/210 ] && [ -f Downloads/d/sub/link/keep ]')
     key(stream, 'delete')
-    screen('folder confirmation', lambda im: im.getpixel((498, 343)) == BUTTON_RISK)
+    screen('folder confirmation', lambda im: risk_face(im.getpixel((498, 343))))
     # Replace the selected directory while the modal is up, then confirm.
     require(vm, b'mv Downloads/d Downloads/old && mkdir Downloads/d && touch Downloads/d/new')
     key(stream, 'ret')
@@ -656,7 +678,7 @@ def check_apps(vm, stream, ppm, lang):
     key(stream, 'f5')
     row()
     key(stream, 'delete')
-    screen('recursive delete', lambda im: im.getpixel((498, 343)) == BUTTON_RISK)
+    screen('recursive delete', lambda im: risk_face(im.getpixel((498, 343))))
     click(stream, 572, 356)
     screen('tree removed', lambda im: im.getpixel((161, 242)) == BUTTON_MARK and
            im.getpixel((580, 177)) == CARD)
@@ -675,7 +697,7 @@ def check_apps(vm, stream, ppm, lang):
            GRAY in im.crop((242, 396, 371, 420)).getdata())
     # The guest cannot remove home just because its contents are writable.
     key(stream, 'backspace')
-    screen('home parent', lambda im: im.getpixel((301, 156)) == BUTTON)
+    screen('home parent', lambda im: face(im.getpixel((301, 156))))
     key(stream, 'delete')
     key(stream, 'ret')
     rejected(warning)
@@ -751,7 +773,7 @@ def check_import(vm, stream, ppm, host):
         wait_for_screen(stream, ppm, state, matches)
 
     def ready(im):
-        return im.getpixel((591, 440)) == BUTTON
+        return face(im.getpixel((591, 440)))
 
     def installed():
         screen('copied but not started', lambda im: ready(im) and
@@ -760,14 +782,14 @@ def check_import(vm, stream, ppm, host):
         require(vm, b'grep -q "populated 0" /sys/fs/cgroup/apps/cgroup.events')
 
     def preview():
-        screen('PE preview', lambda im: im.getpixel((674, 101)) == BUTTON and
+        screen('PE preview', lambda im: face(im.getpixel((674, 101))) and
                BLUE in im.crop((345, 140, 710, 170)).getdata())
 
     # Exercise the real Programs shortcut and the Windows-to-window route.
     taskbar(stream, 'files')
     files_home(stream, ppm, False)
     click(stream, 543, 100)
-    screen('system clients', lambda im: im.getpixel((301, 156)) == BUTTON and
+    screen('system clients', lambda im: face(im.getpixel((301, 156))) and
            im.getpixel((580, 177)) == HIGHLIGHT)
     key(stream, 'end')
     key(stream, 'ret')  # /Apps/Terminal.exe
@@ -801,7 +823,7 @@ def check_import(vm, stream, ppm, host):
     desktop_client(vm, 'Import')
     if host:
         key(stream, 'end')
-        screen('truncated EXE', lambda im: im.getpixel((591, 440)) == BUTTON_OFF and
+        screen('truncated EXE', lambda im: off_face(im.getpixel((591, 440))) and
                RED in im.crop((168, 415, 559, 465)).getdata())
         key(stream, 'ret')
         require(vm, b'[ ! -e Apps/broken.exe ]')
@@ -861,17 +883,17 @@ def check_workspace(vm, stream, ppm):
 
     def listing():
         screen('directory rows', lambda im: HIGHLIGHT in im.crop((578, 160, 590, 387)).getdata()
-               and BUTTON in im.crop((710, 432, 767, 438)).getdata())
+               and any(face(px) for px in im.crop((710, 432, 767, 438)).getdata()))
 
     def source():
         screen('editable document', lambda im: im.getpixel((158, 391)) == (27, 42, 66))
 
-    def program_button(im, color):
-        return im.getpixel((675, 104)) == color
+    def program_button(im, match):
+        return match(im.getpixel((675, 104)))
 
     def result(error=False):
         screen('program exit status', lambda im: im.getpixel((706, 353)) == BLACK and
-               program_button(im, BUTTON) and
+               program_button(im, face) and
                (RED in im.crop((155, 438, 670, 465)).getdata()) == error)
 
     # The addresses are resolved by the session worker. These mounts used
@@ -880,12 +902,12 @@ def check_workspace(vm, stream, ppm):
     listing()
     address('/proc/version')
     screen('live /proc/version', lambda im: im.getpixel((562, 307)) == PAPER and
-           INK in im.crop((163, 142, 408, 161)).getdata() and program_button(im, PAPER))
+           INK in im.crop((163, 142, 408, 161)).getdata() and program_button(im, lambda px: px == PAPER))
     key(stream, 'esc')
     for path in ('/sys', '/dev'):
         address(path)
         listing()
-        screen(path + ' read-only', lambda im: im.getpixel((335, 440)) == BUTTON_OFF)
+        screen(path + ' read-only', lambda im: off_face(im.getpixel((335, 440))))
     address('/bin/busybox')
     screen('binary hex preview', lambda im: BLUE in im.crop((264, 439, 315, 464)).getdata()
            and INK in im.crop((163, 142, 408, 161)).getdata())
@@ -896,7 +918,7 @@ def check_workspace(vm, stream, ppm):
     key(stream, 'end')
     screen('last file on a later page', lambda im: im.getpixel((581, 372)) == HIGHLIGHT)
     key(stream, 'ret')
-    screen('text edit available', lambda im: program_button(im, BUTTON))
+    screen('text edit available', lambda im: program_button(im, face))
     key(stream, 'ctrl', 'e')
     source()
     key(stream, 'ctrl', 'a')
@@ -910,7 +932,7 @@ def check_workspace(vm, stream, ppm):
     key(stream, 'ctrl', 's')
     screen('refuse stale save', lambda im: RED in im.crop((156, 436, 720, 466)).getdata())
     key(stream, 'esc')
-    screen('discard confirmation', lambda im: im.getpixel((500, 355)) == BUTTON_RISK)
+    screen('discard confirmation', lambda im: risk_face(im.getpixel((500, 355))))
     key(stream, 'ret')
     listing()
     require(vm, b'[ "$(cat many/z)" = external ]')
@@ -926,8 +948,8 @@ def check_workspace(vm, stream, ppm):
             b'[ ! -w /sys/fs/cgroup/apps/cgroup.kill ]')
     key(stream, 'ctrl', 'ret')
     label = (390, 195, 535, 235)
-    screen('Lua canvas', lambda im: im.getpixel((315, 281)) == BUTTON and
-           program_button(im, BUTTON_RISK) and INK in im.crop(label).getdata())
+    screen('Lua canvas', lambda im: face(im.getpixel((315, 281))) and
+           program_button(im, risk_face) and INK in im.crop(label).getdata())
     initial = pixels(ppm, label)
     click(stream, 372, 298)
     screen('Lua counter click', lambda im: im.crop(label).tobytes() != initial)
@@ -965,7 +987,7 @@ def check_workspace(vm, stream, ppm):
     type_keys(stream, 'read x\necho $x>answer\nexit 7\n')
     key(stream, 'ctrl', 'ret')
     screen('interactive shell app', lambda im: im.getpixel((706, 353)) == BLACK
-           and program_button(im, BUTTON_RISK))
+           and program_button(im, risk_face))
     type_keys(stream, 'hello\n')
     result(error=True)
     require(vm, b'[ "$(cat Apps/answer)" = hello ]')
@@ -975,7 +997,7 @@ def check_workspace(vm, stream, ppm):
     listing()
 
     def win32_prompt(y):
-        screen('Win32 console input', lambda im: program_button(im, BUTTON_RISK) and
+        screen('Win32 console input', lambda im: program_button(im, risk_face) and
                im.getpixel((190, y)) == WHITE and im.getpixel((706, 353)) == BLACK)
         jobs = [row.split() for row in console(vm, b'ps').splitlines()]
         members = console(vm, b'cat /sys/fs/cgroup/apps/cgroup.procs').splitlines()[1:-1]
@@ -1025,7 +1047,7 @@ def check_workspace(vm, stream, ppm):
 
     def preview_exe():
         address('/home/guest/Apps/l.EXE')
-        screen('Win32 preview', lambda im: program_button(im, BUTTON) and
+        screen('Win32 preview', lambda im: program_button(im, face) and
                BLUE in im.crop((345, 140, 710, 170)).getdata())
 
     preview_exe()
@@ -1053,7 +1075,7 @@ def check_workspace(vm, stream, ppm):
 def password_dialog(stream, ppm, error=False):
     wait_for_screen(stream, ppm, 'root password' + (' rejected' if error else ''),
                     lambda im: im.getpixel((151, 342)) == (RED if error else BLUE) and
-                    im.getpixel((170, 337)) == BLUE and im.getpixel((518, 430)) == BUTTON)
+                    im.getpixel((170, 337)) == BLUE and face(im.getpixel((518, 430))))
 
 
 def ptys(vm):
@@ -1100,11 +1122,11 @@ def processes(vm, root, background=False, terminal=True, app=False, *, native=Fa
 
 
 def files_home(stream, ppm, root):
-    access = BUTTON_RISK if root else BUTTON
+    access = risk_face if root else face
     badge = DANGER if root else PAPER
     wait_for_screen(stream, ppm, 'fresh home and empty clipboard',
-                    lambda im: im.getpixel((663, 33)) == access and im.getpixel((688, 550)) == badge and
-                    im.getpixel((694, 105)) == BUTTON_OFF and im.getpixel((161, 156)) == BUTTON_MARK and
+                    lambda im: access(im.getpixel((663, 33))) and im.getpixel((688, 550)) == badge and
+                    off_face(im.getpixel((694, 105))) and im.getpixel((161, 156)) == BUTTON_MARK and
                     im.getpixel((580, 177)) == HIGHLIGHT)
 
 
@@ -1119,20 +1141,20 @@ def check_root_app(vm, stream, ppm):
 
     def confirm():
         key(stream, 'ctrl', 'ret')
-        screen('confirm running as root', lambda im: im.getpixel((500, 355)) == BUTTON_RISK and
+        screen('confirm running as root', lambda im: risk_face(im.getpixel((500, 355))) and
                im.getpixel((688, 550)) == DANGER)
 
     key(stream, 'ctrl', 'l')
     type_keys(stream, '/home/guest/Apps/Calc.exe\n')
     screen('EXE preview as root', lambda im: RED in im.crop((345, 140, 710, 170)).getdata()
-           and im.getpixel((675, 104)) != BUTTON)
+           and not face(im.getpixel((675, 104))))
     key(stream, 'ctrl', 'ret')
     processes(vm, True)
     key(stream, 'esc')
     click(stream, 194, 156)
     screen('home of root', lambda im: im.getpixel((161, 156)) == BUTTON_MARK)
     key(stream, 'ret')  # /root/Apps
-    screen('empty Apps', lambda im: im.getpixel((301, 156)) == BUTTON and
+    screen('empty Apps', lambda im: face(im.getpixel((301, 156))) and
            im.getpixel((580, 177)) == CARD)
     key(stream, 'ctrl', 'p')
     type_keys(stream, 'proof.sh\n')
@@ -1147,7 +1169,7 @@ def check_root_app(vm, stream, ppm):
     confirm()
     key(stream, 'ret')
     screen('root app PTY', lambda im: im.getpixel((706, 353)) == BLACK and
-           im.getpixel((675, 104)) == BUTTON_RISK)
+           risk_face(im.getpixel((675, 104))))
     processes(vm, True, app=True)
     require(vm, b'grep -q "uid=0(root) gid=0(root)" /etc/app')
     # Leave both the script and a background job running until logout.
@@ -1163,7 +1185,7 @@ def check_access(vm, stream, ppm):
         files_home(stream, ppm, root)
         processes(vm, root)
         key(stream, 'ctrl', 'x')
-        screen('file clipboard', lambda im: im.getpixel((694, 105)) == BUTTON)
+        screen('file clipboard', lambda im: face(im.getpixel((694, 105))))
 
     # The operator selects a new, disposable password at runtime, never via
     # argv, a preinstalled account or a privileged test backdoor.
@@ -1255,7 +1277,7 @@ def check_restarts(vm, stream, ppm, args, password):
         click(stream, 136, 456)
         wait_for_screen(stream, ppm, 'Quick restart selected',
                         lambda im: im.getpixel((159, 205)) == BUTTON_MARK and
-                        im.getpixel((408, 470)) == BUTTON)
+                        face(im.getpixel((408, 470))))
 
     def restart(full, root):
         require(vm, b'touch marker')
@@ -1265,7 +1287,7 @@ def check_restarts(vm, stream, ppm, args, password):
                 key(stream, code)
             wait_for_screen(stream, ppm, 'Full reboot selected',
                             lambda im: im.getpixel((159, 303)) == BUTTON_RED and
-                            im.getpixel((408, 470)) == BUTTON_RISK)
+                            risk_face(im.getpixel((408, 470))))
             key(stream, 'ret')
         else:
             menu()
@@ -1415,7 +1437,7 @@ def check_recovery(vm, stream, ppm):
     key(stream, 'f7')
     wait_for_screen(stream, ppm, 'back from offline mode',
                     lambda im: im.getpixel((760, 105)) == BLACK and
-                    im.getpixel((663, 33)) == BUTTON_RISK)
+                    risk_face(im.getpixel((663, 33))))
     desktop_client(vm, 'Network', False)
     # The PE exists and is valid but belongs to a different application.
     taskbar(stream, 'computer')
@@ -1469,11 +1491,11 @@ def check_snake(vm, stream, ppm, *, native=False):
     click(stream, 707, 404)
     key(stream, 'spc')
     wait_for_screen(stream, ppm, 'paused game',
-                    lambda im: im.getpixel((639, 400)) == BUTTON and
+                    lambda im: face(im.getpixel((639, 400))) and
                     BUTTON_TEXT in im.crop((656, 396, 672, 415)).getdata())
     key(stream, 'ret')  # Continue straight, collect the apple and hit the wall.
     wait_for_screen(stream, ppm, 'Snake game over',
-                    lambda im: im.getpixel((610, 285)) == head and im.getpixel((639, 400)) == BUTTON_RISK)
+                    lambda im: im.getpixel((610, 285)) == head and risk_face(im.getpixel((639, 400))))
     if score() == zero:
         raise RuntimeError('Apple did not change the score')
     key(stream, 'ret')
@@ -1507,10 +1529,10 @@ def masked(stream, ppm, length):
 
 def manual_form(stream, ppm, available):
     click(stream, 372, 114)
-    color = BUTTON if available else BUTTON_OFF
+    match = face if available else off_face
     wait_for_screen(stream, ppm, 'physical keyboard form',
                     lambda im: im.getpixel((105, 226)) == BLUE and
-                    im.getpixel((457, 459)) == color and im.getpixel((150, 555)) == PAPER)
+                    match(im.getpixel((457, 459))) and im.getpixel((150, 555)) == PAPER)
 
 
 def type_ssid(stream):
