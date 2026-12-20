@@ -1,0 +1,5 @@
+#!/bin/sh
+# Run the panel with its diagnostics on the serial console: the VGA
+# console is cleared by /etc/console, which used to erase the reason
+# the panel died on a package boot.
+exec /bin/panel >/dev/ttyS0 2>&1

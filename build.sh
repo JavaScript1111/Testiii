@@ -287,6 +287,7 @@ file /etc/group $root/mini/group 0644 0 0
 file /etc/inittab $root/mini/inittab 0644 0 0
 file /etc/boot $root/mini/boot 0755 0 0
 file /etc/console $root/mini/console 0755 0 0
+file /etc/panel $root/mini/panel 0755 0 0
 file /bin/su $root/mini/su 0755 0 0
 file /usr/lib/ssl/cert.pem $work/cert.pem 0644 0 0
 file /bin/openssl /usr/bin/openssl 0755 0 0
