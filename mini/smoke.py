@@ -11,7 +11,7 @@ from pathlib import Path
 from secrets import token_hex
 from select import select
 from shutil import copyfile
-from socket import AF_UNIX, socket
+from socket import AF_INET, AF_UNIX, SO_REUSEADDR, SOL_SOCKET, SOCK_STREAM, socket
 from subprocess import DEVNULL, PIPE, STDOUT, Popen, run
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -1814,6 +1814,34 @@ def smoke(tmp, args):
             cmd.append('--virtio')
     monitor = f'{tmp}/qmp'
     ppm = f'{tmp}/screen.ppm'
+    stall = None
+    if args.package:
+        # A silent host listener: slirp forwards 10.0.2.2 to the host
+        # loopback, so the guest's fetch connects and then stalls until
+        # wget's own timer fires, as in the field report.
+        stall = socket(AF_INET, SOCK_STREAM)
+        stall.setsockopt(SOL_SOCKET, SO_REUSEADDR, 1)
+        stall.bind(('127.0.0.1', 0))
+        stall.listen(4)
+        stall_port = stall.getsockname()[1]
+
+        def hold_accept():
+            while True:
+                try:
+                    conn, _ = stall.accept()
+                except OSError:
+                    return
+
+                def hold(c=conn):
+                    try:
+                        c.recv(4096)  # read the request, never answer
+                        c.recv(4096)
+                    except OSError:
+                        pass
+
+                Thread(target=hold, daemon=True).start()
+
+        Thread(target=hold_accept, daemon=True).start()
     start = monotonic()
     vm = Popen([*cmd, '-display', 'none', '-qmp', f'unix:{monitor},server=on,wait=off'],
                stdin=PIPE, stdout=PIPE, stderr=STDOUT,
@@ -1837,11 +1865,17 @@ def smoke(tmp, args):
                 if args.package:
                     # Field report: a fetch that timed out oopsed the kernel.
                     # The output carries kallsyms names when it does.
-                    out = console(vm, b'wget -T 4 -q http://192.0.2.1/; echo rc=$?')
+                    out = console(vm, b'wget -T 4 -q http://10.0.2.2:%d/; echo rc=$?'
+                                 % stall_port)
+                    out += console(vm, b'echo post-timeout')
                     if b'Oops' in out or b'BUG: kernel' in out:
                         raise RuntimeError(
                             f'Kernel oops after wget timeout: '
                             f'{out.decode(errors="replace")[-900:]}')
+                    if b'timed out' not in out:
+                        raise RuntimeError(
+                            f'Fetch did not time out: '
+                            f'{out.decode(errors="replace")[-400:]}')
                 if args.package and not args.uefi and not args.usb:
                     # Test both runtimes and the privilege switch on the optical ISO.
                     check_win32(vm)
@@ -1882,6 +1916,8 @@ def smoke(tmp, args):
                 if vm.wait(timeout=15):
                     raise RuntimeError('Guest did not power off cleanly')
     finally:
+        if stall is not None:
+            stall.close()
         if vm.poll() is None:
             vm.terminate()  # Also release an optional import snapshot.
             vm.wait(timeout=15)
