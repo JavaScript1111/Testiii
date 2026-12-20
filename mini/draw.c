@@ -240,13 +240,17 @@ void border(struct rect r, int radius, int inset, uint32_t edge, uint32_t inside
 	int n = px(inset);
 	int base_y = r.y, base_h = r.h;
 	uint32_t top, deep;
+	/* shade_at scales layout units itself; the inner rectangle must
+	 * stay in layout units or a 1024-wide scanout scales it twice. */
+	struct rect inner = RECT(r.x + inset, r.y + inset,
+				 r.w - 2 * inset, r.h - 2 * inset);
 	struct rect fill_rect;
 
 	r = pixels(r);
 	fill(r, px(radius), neutral(edge));
 	fill_rect = RECT(r.x + n, r.y + n, r.w - 2 * n, r.h - 2 * n);
 	if (bg_stops(inside, &top, &deep))
-		shade_at(fill_rect, px(radius) - n, top, deep, base_y, base_h);
+		shade_at(inner, px(radius) - n, top, deep, base_y, base_h);
 	else
 		fill(fill_rect, px(radius) - n, neutral(inside));
 }
