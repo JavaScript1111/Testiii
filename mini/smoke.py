@@ -132,10 +132,12 @@ def guest_console(vm, args):
             raise RuntimeError('Guest can access the private supplicant directory')
     # The boot integrity check must pass on a pristine image; a failure
     # names the exact files in the annotation instead of a red screen.
+    # The patterns come only from the log itself, never from the echoed
+    # command line above the prompt.
     output = console(vm, b'if [ -s /run/system-broken.log ]; then '
-                         b'echo INTEGRITY-FAILED; cat /run/system-broken.log; '
-                         b'fi; echo CHECKED')
-    if b'INTEGRITY-FAILED' in output:
+                         b'cat /run/system-broken.log; fi; echo CHECKED')
+    if any(s in output for s in (b': FAILED', b'missing: ', b'did NOT match',
+                                 b'unrecognized option')):
         raise RuntimeError('Boot integrity: ' +
                            output.decode(errors='replace')[:520])
 

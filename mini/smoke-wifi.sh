@@ -67,6 +67,13 @@ file /etc/ap.conf $lab/ap.conf 0600 0 0
 file /bin/hostapd $hostap/hostapd/hostapd 0755 0 0
 file /bin/wpa_cli $hostap/wpa_supplicant/wpa_cli 0755 0 0
 EOF_LIST
+# The lab ships its own inittab; refresh the boot integrity manifest so
+# the swapped file is not read as damage on the first boot.
+grep -v '  /etc/inittab$' "$work/system.sha256" > "$lab/system.sha256"
+printf '%s  %s\n' "$(sha256sum "$lab/inittab" | cut -d ' ' -f1)" \
+	/etc/inittab >> "$lab/system.sha256"
+sed -i "s|^file /etc/system.sha256 .*|file /etc/system.sha256 $lab/system.sha256 0644 0 0|" \
+	"$lab/files"
 # Reuse this disposable kernel for the Win32 compatibility test: userspace
 # must not rely on FSGSBASE even if the virtual CPU advertises it in CPUID.
 sed -e "s|^CONFIG_INITRAMFS_SOURCE=.*|CONFIG_INITRAMFS_SOURCE=\"$lab/files\"|" \
