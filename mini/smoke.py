@@ -545,10 +545,10 @@ def check_broken(vm, stream, ppm, password):
     # titlebar elevate button reopens the root shell it used (the verifier
     # lives with the panel process, which has not restarted yet).
     def diagnosed(text):
-        extra = console(vm, b'cat /tmp/ir 2>/dev/null; '
-                            b'ls /run/system-broken* 2>/dev/null; '
-                            b'cat /run/system-broken.log 2>/dev/null; '
-                            b'pidof panel; echo DUMPED')
+        extra = console(vm, b'cat /tmp/idg /tmp/ir 2>/dev/null; '
+                            b'ls -d /run/system-broken* 2>/dev/null; '
+                            b'touch /tmp/probe; echo T=$?; '
+                            b'ps | grep -c panel; echo DUMPED')
         with Image.open(ppm) as image:
             w, h = (1024, 768) if image.width >= 1024 and image.height >= 768 \
                 else (800, 600)
@@ -566,6 +566,11 @@ def check_broken(vm, stream, ppm, password):
     password_dialog(stream, ppm)
     type_keys(stream, password + '\n')
     prompt(stream, ppm, root=True)
+    # Prove the shell really is root before trusting the damage to land.
+    type_keys(stream, 'id -u > /tmp/idg\n')
+    sleep(1)
+    if b'\n0\n' not in console(vm, b'cat /tmp/idg'):
+        raise RuntimeError('The elevated shell is not root')
     console(vm, b'cp /bin/fileops /tmp/fileops.good')
     # Short segments with pauses: type_keys fires the keys back to back,
     # and long or back-to-back lines lose characters under TCG load (the
@@ -584,6 +589,8 @@ def check_broken(vm, stream, ppm, password):
     type_keys(stream, 'echo ok > /tmp/ir\n')
     corners = ((15, 15), (785, 15), (15, 585), (785, 585))
     deadline = time() + 60  # sha256 over the whole manifest is slow on TCG.
+    flag_seen = False
+    ticks = 0
     while True:
         qmp(stream, 'screendump', filename=ppm)
         with Image.open(ppm) as image:
@@ -595,7 +602,14 @@ def check_broken(vm, stream, ppm, password):
             if all(panel.getpixel(xy) == BUTTON_RED for xy in corners):
                 break
         if time() > deadline:
-            raise diagnosed('no red screen within 60s')
+            raise diagnosed('no red screen within 60s; flag on serial=' +
+                            str(flag_seen))
+        ticks += 1
+        if ticks % 7 == 0:
+            # Ask the serial side whether the flag really exists right now:
+            # that separates a blind panel from a flag that never appeared.
+            flag_seen = flag_seen or b'/run/system-broken' in console(
+                vm, b'ls -d /run/system-broken 2>/dev/null; echo FQ')
         sleep(0.3)
     # Wait for the repair to clear the flag, then leave the terminal the
     # way the following checks expect to find the desktop.
