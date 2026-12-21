@@ -1779,7 +1779,7 @@ def check_no_acpi(iso):
                '-m', '2048M', '-cpu', 'qemu64', '-device', 'VGA', '-display',
                'none', '-nic', f'user,model={model},ipv6=off', '-serial',
                'stdio', '-cdrom', iso, '-boot', 'order=d', '-no-reboot']
-        with Popen(cmd, stdin=DEVNULL, stdout=PIPE, stderr=STDOUT) as vm:
+        with Popen(cmd, stdin=PIPE, stdout=PIPE, stderr=STDOUT) as vm:
             try:
                 read_until(vm, b'Please press Enter to activate this console.', 75)
                 console(vm, b'')
