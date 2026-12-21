@@ -175,7 +175,7 @@ if [[ ! -x $bb/busybox || $script -nt $bb/busybox || $bb/networking/wget.c -nt $
 		-e FEATURE_LS_FILETYPES -e FEATURE_LS_USERNAME \
 		-e RM -e MV -e CP -e LN -e TOUCH -e MKDIR -e RMDIR -e CHMOD -e READLINK \
 		-e HEAD -e TAIL -e WC -e SEQ -e SORT -e ENV \
-		-e TTY -e CLEAR -e WHOAMI -e FALSE -e DATE -e SHA256SUM -e ASH_HELP \
+		-e TTY -e CLEAR -e WHOAMI -e FALSE -e DATE -e SHA256SUM -e FEATURE_MD5_SHA1_SUM_CHECK -e ASH_HELP \
 		-e PS -e UNAME -e DMESG -e FREE -e SLEEP \
 		-e IP -e FEATURE_IP_ADDRESS -e FEATURE_IP_LINK -e FEATURE_IP_ROUTE \
 		-e FEATURE_PIDFILE --set-str PID_FILE_PATH /run \
@@ -191,6 +191,8 @@ fi
 # Reject a stale configuration that would silently fall back to unverified TLS.
 grep -Fxq 'CONFIG_FEATURE_WGET_OPENSSL=y' "$bb/.config"
 grep -Fxq '# CONFIG_FEATURE_WGET_HTTPS is not set' "$bb/.config"
+# The boot integrity check runs sha256sum -c against the manifest.
+grep -Fxq 'CONFIG_FEATURE_MD5_SHA1_SUM_CHECK=y' "$bb/.config"
 
 echo '2/4  Wi-Fi (wpa_supplicant)'
 # LGPL 2.1 §6: show the library's copyright alongside the program's own.
