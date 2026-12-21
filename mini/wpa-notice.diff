@@ -1,0 +1,16 @@
+SPDX-License-Identifier: BSD-3-Clause
+
+Mini Linux: identify the statically linked library where wpa_supplicant
+prints its copyright notice (LGPL 2.1, section 6). Keep VERSION_STR intact.
+
+--- a/wpa_supplicant.c
++++ b/wpa_supplicant.c
+@@ -76,5 +76,7 @@
+ const char *const wpa_supplicant_version =
+ "wpa_supplicant v" VERSION_STR "\n"
+-"Copyright (c) 2003-2026, Jouni Malinen <j@w1.fi> and contributors";
++"Copyright (c) 2003-2026, Jouni Malinen <j@w1.fi> and contributors\n"
++"libnl-tiny: Copyright (c) 2003-2008 Thomas Graf <tgraf@suug.ch>\n"
++"GNU LGPL 2.1: see /etc/LGPL-2.1";
+
+ const char *const wpa_supplicant_license =

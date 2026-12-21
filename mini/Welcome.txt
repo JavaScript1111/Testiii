@@ -1,0 +1,70 @@
+Welcome to Mini Linux!
+
+Click an icon or select it with arrows and press Enter.
+Super opens Start. F8 changes the keyboard layout.
+F10 powers off. Files live in RAM, not on disk.
+
+3D Studio: drag the scene, turn it with the arrows or
+zoom with the wheel. 1–3 pick a model. Space pauses;
+R resets the camera. Computer shows the GL driver.
+./run --gpu requires hardware 3D via VirGL. A GPU
+badge means a recognized host GPU. CPU means software.
+VirGL · 3D alone means the host driver is unknown.
+
+Files > EXE opens /Apps. Select Terminal.exe and press
+Enter, then Ctrl+Enter. If wibo cannot start a desktop
+app, Mini Linux automatically tries a native version.
+Only the nine original files in /Apps qualify.
+
+To import a trusted .exe, start with ./run --import
+followed by a file or folder, or save it in Downloads.
+Open Import EXE. Tab changes source, F5 refreshes.
+Enter copies to Apps (8 MiB max), without running it.
+Show in Files opens the preview; Ctrl+Enter runs it.
+
+Windows console apps: as guest, open Apps/Calc.exe in
+Files. Press Ctrl+Enter, type 6 * 7, then Enter. Try
+Apps/Lua.exe too. Esc stops the app. Only some 32-bit
+x86 programs work, not GUI, x64 or .NET. Trust the code
+before running it. It can modify your files.
+To build an EXE, press Ctrl+P and enter my.exe. Edit
+my.c, then press Ctrl+Enter to build and run my.exe.
+
+Make a Lua app in Files:
+  1. Open Apps and click + App (Ctrl+P).
+  2. Type demo.lua and press Enter. Ctrl+Enter runs it.
+     Click +1 in the window. Esc goes back to the code.
+  3. Press Ctrl+A, then type print(6*7). Ctrl+S saves it.
+     Press Ctrl+Enter again. The result should be 42.
+For a shell script use a .sh name. See Apps/Counter.lua
+and Apps/Hello.sh. Only run code you trust. It runs with
+your permissions.
+
+Try this in Terminal:
+  pwd
+  ls -la
+  echo hello > hello.txt
+
+In Files, click Home. Press F5, select hello.txt and Enter.
+Ctrl+E edits text. Ctrl+L opens paths like /proc/version.
+Filesystem / opens the root. End jumps to the last item.
+/dev, /proc and /sys are read-only in Files.
+Ctrl+C / Ctrl+X / Ctrl+V: copy, cut and paste.
+Delete removes a folder and all its contents.
+Enter confirms, Esc cancels. There is no trash folder.
+The left arrow goes back. Space pauses Snake.
+
+For root, click the lock in Files or Terminal, press F6
+or type su in Terminal. Enter a password twice on first
+use (8–64 characters on the US keyboard). Keep it private.
+Save before switching users. F6 returns to guest.
+Open Computer to check which display backend is active.
+
+Be careful with root: changing system files can stop
+programs from starting. A quick restart keeps the damage.
+A full reboot restores the files from the boot image.
+
+Start > Restart: Quick keeps your files and root access.
+Full reloads the kernel and discards files. Check the
+lock message before confirming: it tells you whether
+root will stay active. Powering off clears everything.

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
 ::sysinit:/etc/boot
 ::once:/bin/panel
-ttyS0::respawn:-/bin/sh
+ttyS0::askfirst:/bin/setuidgid 1000:1000 /etc/console
+::restart:/bin/init live

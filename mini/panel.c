@@ -1,720 +1,1090 @@
 // SPDX-License-Identifier: GPL-2.0-only
-#include "fb.h"
-#include "wifi.h"
+#include "draw.h"
+#include "desktop.h"
+#include <limits.h>
 #include <locale.h>
-#include <math.h>
-#include <netdb.h>
 #include <signal.h>
-#include <stdarg.h>
-#include <stdbool.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <sys/sysinfo.h>
-#include <sys/utsname.h>
-#include <sys/wait.h>
 #include <unistd.h>
-#include <wchar.h>
-
-struct glyph {
-	int width, height, dx, dy, advance;
-	const char *alpha;
-};
-
-#include "assets.h"
-
-#define PAPER 0xf3f6fb
-#define INK   0x17243c
-#define GRAY  0x53647c
-#define BLUE  0x285de3
-#define WHITE 0xffffff
-
-static uint32_t frame[HEIGHT][WIDTH];
-static struct utsname system_name;
-static int mouse_x = -1, mouse_y = -1;
-
-static uint32_t blend(uint32_t bg, uint32_t fg, unsigned int alpha)
-{
-	uint32_t result = 0;
-
-	for (int s = 0; s <= 16; s += 8) {
-		unsigned int a = (bg >> s) & 255, b = (fg >> s) & 255;
-
-		result |= ((a * (255 - alpha) + b * alpha) / 255) << s;
-	}
-	return result;
-}
-
-static void box(int x, int y, int w, int h, int radius, uint32_t color)
-{
-	for (int i = 0; i < h; i++) {
-		uint32_t *row = &frame[y + i][x];
-		double dy = radius - (i < h / 2 ? i : h - 1 - i) - 0.5;
-		double cut = dy > 0 ? radius - sqrt(radius * radius - dy * dy) : 0;
-		int left = (int)cut, right = w - 1 - left;
-		unsigned int alpha = (unsigned int)((1 + left - cut) * 255);
-
-		row[left] = blend(row[left], color, alpha);
-		row[right] = blend(row[right], color, alpha);
-		for (int j = left + 1; j < right; j++)
-			row[j] = color;
-	}
-}
-
-static void paint(const struct glyph *g, int x, int y, uint32_t color)
-{
-	const unsigned char *src = (const unsigned char *)g->alpha;
-
-	x += g->dx;
-	y += g->dy;
-	for (int i = 0; i < g->height; i++) {
-		for (int j = 0; j < g->width; j++, src++) {
-			uint32_t *p;
-
-			if (!*src || (unsigned int)(x + j) >= WIDTH ||
-			    (unsigned int)(y + i) >= HEIGHT)
-				continue;
-			p = &frame[y + i][x + j];
-			*p = blend(*p, color, *src);
-		}
-	}
-}
-
-static int text(const struct glyph *font, int x, int y, uint32_t color, const wchar_t *fmt, ...)
-{
-	wchar_t buf[100];
-	va_list args;
-	int len;
-
-	va_start(args, fmt);
-	len = vswprintf(buf, ARRAY_SIZE(buf), fmt, args);
-	va_end(args);
-	for (int i = 0; i < len; i++) {
-		unsigned int ch = (unsigned int)buf[i];
-		const struct glyph *g = &font[ch < ARRAY_SIZE(small) && font[ch].alpha ? ch : '?'];
-
-		paint(g, x, y, color);
-		x += g->advance;
-	}
-	return x;
-}
-
-enum status { IDLE, CHECKING, REACHABLE, DNS_FAILED, TCP_FAILED, RENEWING, RENEWED, DHCP_FAILED };
-static const wchar_t *const notes[] = {
-	[IDLE] = L"Доступ в интернет не проверен",
-	[CHECKING] = L"Проверяем доступ к github.com:443...",
-	[REACHABLE] = L"Интернет доступен: github.com:443",
-	[DNS_FAILED] = L"DNS не смог найти github.com",
-	[TCP_FAILED] = L"Нет ответа от github.com:443",
-	[RENEWING] = L"Запрашиваем адрес у DHCP...",
-	[RENEWED] = L"Настройки DHCP обновлены",
-	[DHCP_FAILED] = L"Нет ответа DHCP. Повторите запрос по F6.",
-};
-static enum status status;
-static pid_t probe;
-static double deadline;
-static bool carrier, wifi_mode;
-static ino_t lease;
-static char address[3][16];
-
-static unsigned long long number(const char *path)
-{
-	FILE *f = fopen(path, "r");
-	unsigned long long value = 0;
-
-	if (f) {
-		fscanf(f, "%llu", &value);
-		fclose(f);
-	}
-	return value;
-}
-
-/*
- * A DHCP lease alone is not evidence of Internet access. Test DNS and TCP
- * only on request. Run both in a bounded child so input stays responsive.
- */
-static int check_access(void)
-{
-	struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_STREAM };
-	struct addrinfo *list, *ai;
-	bool connected = false;
-
-	alarm(6);
-	if (getaddrinfo("github.com", "443", &hints, &list))
-		return DNS_FAILED;
-	for (ai = list; ai && !connected; ai = ai->ai_next) {
-		int fd = socket(AF_INET, SOCK_STREAM, 0);
-
-		if (fd < 0)
-			continue;
-		connected = connect(fd, ai->ai_addr, ai->ai_addrlen) == 0;
-		close(fd);
-	}
-	freeaddrinfo(list);
-	return connected ? REACHABLE : TCP_FAILED;
-}
-
-static void update_network(void)
-{
-	FILE *f = fopen("/run/lease", "r");
-	struct stat st;
-	ino_t current = 0;
-	bool had_link = carrier;
-	double now = glfwGetTime();
-	int result;
-
-	carrier = wifi_mode ? wifi.state == ASSOCIATED : number("/sys/class/net/eth0/carrier");
-	if (f) {
-		if (carrier && !fstat(fileno(f), &st) &&
-		    fscanf(f, "%15s%15s%15s", address[0], address[1], address[2]) == 3)
-			current = st.st_ino;
-		fclose(f);
-	}
-	/* The DHCP hook atomically replaces this file on every successful ACK. */
-	if (current != lease) {
-		status = current && status == RENEWING ? RENEWED : IDLE;
-		lease = current;
-	}
-	if (!carrier)
-		status = IDLE;
-	else if (!lease && !had_link)
-		deadline = now + 15;
-	else if ((status == RENEWING || (!lease && status == IDLE)) && now >= deadline)
-		status = DHCP_FAILED;
-	if (probe > 0 && waitpid(probe, &result, WNOHANG) == probe) {
-		probe = 0;
-		if (status == CHECKING)
-			status = WIFEXITED(result) ? WEXITSTATUS(result) : TCP_FAILED;
-	}
-}
 
 #define ROWS 5
-#define ROW_Y 176
-#define ROW_H 56
+#define ROW_Y 134
+#define ROW_H 68
 
-enum page { HOME, NETWORKS, LOGIN };
-static enum page page;
-static struct access_point chosen;
+/* Shared geometry for painting and hit testing, in 800x600 layout units. */
+static const struct rect adapter = { 24, 74, 240, 118 }, manual_wifi = { 280, 74, 240, 118 };
+static const struct rect offline = { 536, 74, 240, 118 }, proceed = { 510, 516, 266, 60 };
+static const struct rect power = { 584, 12, 192, 50 }, clock_box = { 400, 12, 170, 50 };
+static const struct rect check = { 46, 328, 166, 44 }, scan = { 222, 328, 162, 44 };
+static const struct rect renew = { 394, 328, 181, 44 }, leave = { 585, 328, 169, 44 };
+static const struct rect back = { 24, 14, 143, 52 }, more = { 550, 14, 226, 52 };
+static const struct rect add = { 24, 513, 370, 60 };
+static const struct rect prev = { 548, 513, 64, 60 }, next = { 712, 513, 64, 60 };
+static const struct rect method = { 478, 98, 218, 52 }, cancel = { 104, 446, 192, 54 };
+static const struct rect name_box = { 104, 181, 380, 84 }, security = { 496, 181, 200, 84 };
+static const struct rect layout = { 390, 189, 82, 28 };
+static const struct rect pass_box = { 104, 280, 592, 84 }, reveal = { 630, 281, 64, 82 };
+static const struct rect feedback = { 104, 372, 592, 60 }, join = { 437, 446, 259, 54 };
+
+static const struct rect language_power = { 539, 446, 94, 46 };
+static const struct rect choices[] = {
+	[ENGLISH] = { 176, 256, 448, 78 },
+	[RUSSIAN] = { 176, 350, 448, 78 },
+};
+static enum language selection;
+
+enum page { LANGUAGE, HOME, NETWORKS, LOGIN, DESKTOP };
+enum damage {
+	PAGE = 1, LINK = 2, COUNTERS = 4, SELECTION = 8,
+	NAME = 16, PASSWORD = 32, MESSAGE = 64, INPUT = 128, SEARCH = 256
+};
+
+static unsigned int dirty = PAGE;
+static enum page page, return_page;
+static enum desktop_action finish = DESK_POWER;
+static struct utsname system_name;
+static unsigned long uptime;
+static int mouse_x = -1, mouse_y = -1;
+static int channel;
+static struct network net;
+static unsigned int submitting, scanning, offlining;
 static int selected;
-static bool manual, edit_name, submitting;
+static bool manual, edit_name, show, russian, desktop_started;
+static struct access_point chosen;
 static char password[64];
+static size_t excess;
 static const wchar_t *error;
 
-struct button {
-	enum page page;
-	int x, y, w, h, key;
-	const wchar_t *label, *shortcut;
-	const struct glyph *icon;
-};
-
-static const struct button buttons[] = {
-	{ HOME, 398, 18, 148, 44, GLFW_KEY_F2, L"Wi-Fi", L"F2", &wifi_icon },
-	{ HOME, 64, 230, 226, 44, GLFW_KEY_F5, L"Проверить связь", L"F5", NULL },
-	{ HOME, 556, 321, 212, 44, GLFW_KEY_F6, L"Обновить IP", L"F6", &refresh },
-	{ HOME, 355, 321, 186, 44, GLFW_KEY_F4, L"Отключить", L"F4", NULL },
-	{ HOME, 556, 509, 212, 48, GLFW_KEY_F10, L"Выключить", L"F10", &power },
-	{ NETWORKS, 556, 86, 212, 44, GLFW_KEY_F5, L"Обновить", L"F5", &refresh },
-	{ NETWORKS, 32, 509, 154, 48, GLFW_KEY_ESCAPE, L"Назад", L"Esc", NULL },
-	{ NETWORKS, 202, 509, 205, 48, GLFW_KEY_F3, L"Другая сеть", L"F3", NULL },
-	{ NETWORKS, 425, 509, 48, 48, GLFW_KEY_LEFT, L"<", NULL, NULL },
-	{ NETWORKS, 481, 509, 48, 48, GLFW_KEY_RIGHT, L">", NULL, NULL },
-	{ LOGIN, 32, 509, 172, 48, GLFW_KEY_ESCAPE, L"Назад", L"Esc", NULL },
-	{ LOGIN, 520, 509, 248, 48, GLFW_KEY_ENTER, L"Подключиться", L"Enter", NULL },
-};
-
-static bool visible(const struct button *b)
+static bool hit(struct rect r)
 {
-	if (b->key == GLFW_KEY_F10)
-		return page != LOGIN;
-	if (b->page != page)
-		return false;
-	if (b->key == GLFW_KEY_F4)
-		return wifi_mode && carrier;
-	if (page == NETWORKS && wifi.state == NO_ADAPTER)
-		return b->key == GLFW_KEY_ESCAPE;
-	if (b->key == GLFW_KEY_LEFT || b->key == GLFW_KEY_RIGHT)
-		return wifi.count > ROWS;
-	return true;
+	int x = mouse_x * WIDTH / fb_width, y = mouse_y * HEIGHT / fb_height;
+
+	return contains(r, x, y);
 }
 
-static bool hovered(const struct button *b)
+static bool radio_ready(void)
 {
-	return mouse_x >= b->x && mouse_x < b->x + b->w &&
-	       mouse_y >= b->y && mouse_y < b->y + b->h;
+	return net.radio.state != NO_ADAPTER && net.radio.state != STARTING;
+}
+
+/* Why the radio is not ready, for a rejected attempt. */
+static const wchar_t *not_ready(void)
+{
+	if (net.radio.state == STARTING)
+		return tr(UI_WIFI_START);
+	return tr(net.radio.driverless ? UI_USB_NO_DRIVER : UI_NO_WIFI);
+}
+
+static unsigned int command(enum net_action action)
+{
+	return network_send(channel, action, NULL, NULL, false);
+}
+
+static void forget_password(void)
+{
+	explicit_bzero(password, sizeof(password));
+	excess = 0;
+	show = false;
+	dirty |= PASSWORD;
 }
 
 static void change_page(enum page to)
 {
-	explicit_bzero(password, sizeof(password));
+	forget_password();
+	submitting = 0;
 	error = NULL;
-	submitting = false;
+	russian = false;
+	if (to == DESKTOP) {
+		desktop_started = true;
+		client_close(NETWORK);
+	}
 	page = to;
+	dirty = PAGE;
 }
 
-static void update_wifi(void)
+static void choose(enum language lang)
 {
-	wifi_poll(glfwGetTime());
-	if (selected >= wifi.count)
-		selected = 0;
-	if (page == LOGIN && wifi.state == NO_ADAPTER) {
-		change_page(NETWORKS);
-	} else if (submitting && wifi.state != JOINING) {
-		submitting = false;
-		if (wifi.state == ASSOCIATED)
-			change_page(HOME);
-		else if (wifi.state == WRONG_KEY)
-			error = L"Неверный пароль. Попробуйте ещё раз.";
-		else
-			error = L"Не удалось подключиться. Проверьте сеть и пароль.";
-	}
+	set_language(lang);
+	client_send(NETWORK, (struct app_event){ .kind = OPEN_WINDOW });
+	change_page(HOME);
 }
 
-static void network_key(int key)
+static void refresh(void)
 {
-	if (key == GLFW_KEY_ESCAPE) {
-		change_page(HOME);
-		return;
-	}
-	if (wifi.state == NO_ADAPTER)
-		return;
-	if (key == GLFW_KEY_F5) {
-		wifi_scan(glfwGetTime());
-	} else if (key == GLFW_KEY_UP && selected > 0) {
-		selected--;
-	} else if (key == GLFW_KEY_DOWN && selected + 1 < wifi.count) {
-		selected++;
-	} else if (key == GLFW_KEY_LEFT && selected >= ROWS) {
-		selected -= ROWS;
-	} else if (key == GLFW_KEY_RIGHT && (selected / ROWS + 1) * ROWS < wifi.count) {
-		selected = (selected / ROWS + 1) * ROWS;
-	} else if (key == GLFW_KEY_F3 || (key == GLFW_KEY_ENTER && wifi.count)) {
-		manual = key == GLFW_KEY_F3;
-		chosen = manual ? (struct access_point){ .secured = true } : wifi.list[selected];
-		edit_name = manual;
-		change_page(LOGIN);
+	if (radio_ready() && !scanning && !net.radio.scanning) {
+		scanning = command(SCAN_WIFI);
+		dirty |= SEARCH;
 	}
 }
 
-static void login_key(int key)
+static void login(bool by_name)
 {
-	if (key == GLFW_KEY_ESCAPE) {
-		if (submitting)
-			wifi_disconnect();
-		change_page(NETWORKS);
-		return;
-	}
-	if (submitting)
-		return;
-	if (key == GLFW_KEY_BACKSPACE) {
-		char *input = edit_name ? chosen.ssid : password;
+	if (page != LOGIN)
+		return_page = page;
+	manual = edit_name = by_name;
+	chosen = manual ? (struct access_point){ .secured = true } : net.radio.list[selected];
+	change_page(LOGIN);
+}
 
-		if (*input)
-			input[strlen(input) - 1] = 0;
-		error = NULL;
-	} else if (key == GLFW_KEY_TAB && manual) {
-		edit_name = !edit_name;
-	} else if (key == GLFW_KEY_ENTER) {
-		if (!chosen.ssid[0]) {
-			edit_name = true;
-			error = L"Введите имя сети.";
-		} else if (edit_name) {
-			edit_name = false;
-			error = NULL;
-		} else if (chosen.secured && strlen(password) < 8) {
-			error = L"Для WPA2 нужно от 8 до 63 символов.";
-		} else {
-			submitting = true;
-			error = NULL;
-			wifi_join(&chosen, password, manual, glfwGetTime());
-			explicit_bzero(password, sizeof(password));
+static void update_network(void)
+{
+	struct network current;
+
+	while (network_read(channel, &current)) {
+		bool ready = radio_ready();
+		bool looking = scanning || net.radio.scanning;
+		bool radio_changed = net.radio.state != current.radio.state ||
+			net.radio.start_error != current.radio.start_error ||
+			net.radio.exit_status != current.radio.exit_status ||
+			net.radio.driverless != current.radio.driverless;
+
+		if (page == HOME) {
+			if (net.rx != current.rx || net.tx != current.tx)
+				dirty |= COUNTERS;
+			if (net.status != current.status || net.carrier != current.carrier ||
+			    net.leased != current.leased || net.ethernet != current.ethernet ||
+			    net.mode != current.mode || radio_changed ||
+			    net.dhcp_error != current.dhcp_error ||
+			    net.dhcp_status != current.dhcp_status ||
+			    memcmp(net.address, current.address, sizeof(net.address)))
+				dirty |= LINK;
 		}
+		if (page == NETWORKS && (radio_changed || net.radio.count != current.radio.count ||
+		    memcmp(net.radio.list, current.radio.list, sizeof(net.radio.list))))
+			dirty |= LINK;
+		net = current;
+		if (net.receipt == scanning)
+			scanning = 0;
+		if (offlining && net.receipt == offlining) {
+			offlining = 0;
+			if (net.mode == NET_OFFLINE)
+				change_page(DESKTOP);
+		}
+		if (selected >= net.radio.count)
+			selected = 0;
+		if (page == NETWORKS) {
+			if (looking != (scanning || net.radio.scanning))
+				dirty |= SEARCH;
+			if (!ready && radio_ready())
+				refresh();
+		}
+		if (page != LOGIN)
+			continue;
+		if (radio_changed) {
+			dirty |= MESSAGE;
+			if (ready && !radio_ready())
+				forget_password();
+		}
+		/* Ignore snapshots queued before the join command was processed. */
+		if (!submitting || submitting != net.receipt || net.radio.state == JOINING)
+			continue;
+		submitting = 0;
+		dirty |= NAME | MESSAGE | PASSWORD;
+		if (net.radio.state == ASSOCIATED)
+			change_page(HOME);
+		else if (net.radio.state == WRONG_KEY)
+			error = tr(UI_WRONG_PASSWORD);
+		else if (radio_ready())
+			error = tr(UI_CHECK_DETAILS);
+		else
+			error = not_ready();
+	}
+}
+
+static void select_row(int row)
+{
+	if (row < 0 || row >= net.radio.count || row == selected)
+		return;
+	dirty |= row / ROWS == selected / ROWS ? SELECTION : LINK;
+	selected = row;
+}
+
+static void focus_name(bool name)
+{
+	if (!manual || !chosen.secured || edit_name == name)
+		return;
+	edit_name = name;
+	error = NULL;
+	dirty |= NAME | PASSWORD | MESSAGE;
+}
+
+static void submit(void)
+{
+	if (!radio_ready()) {
+		/* A grey button must still answer the click: say why nothing
+		 * happened instead of swallowing the attempt silently.
+		 */
+		error = not_ready();
+		dirty |= MESSAGE;
+		return;
+	}
+	dirty |= MESSAGE;
+	if (!chosen.ssid[0]) {
+		focus_name(true);
+		error = tr(UI_ENTER_SSID);
+	} else if (chosen.secured && (excess || strlen(password) < 8)) {
+		focus_name(false);
+		forget_password();
+		error = tr(UI_WRONG_PASSWORD);
+	} else {
+		submitting = network_send(channel, JOIN_WIFI, &chosen, password, manual);
+		forget_password();
+		error = submitting ? NULL : tr(UI_SEND_FAILED);
+		dirty |= NAME;
+	}
+}
+
+static void edit_key(int key)
+{
+	if (key == GLFW_KEY_BACKSPACE && (edit_name || chosen.secured)) {
+		char *input = edit_name ? chosen.ssid : password;
+		size_t len = strlen(input);
+
+		if (!edit_name && excess) {
+			excess--;
+			return;
+		}
+		/* Names are UTF-8. Remove a whole character, not the last byte. */
+		while (len && (input[--len] & 0xc0) == 0x80)
+			;
+		input[len] = 0;
+		dirty |= INPUT;
+		if (error) {
+			error = NULL;
+			dirty |= MESSAGE;
+		}
+	} else if (key == GLFW_KEY_TAB) {
+		focus_name(!edit_name);
+	} else if (key == GLFW_KEY_F8 && manual) {
+		focus_name(true);
+		russian = !russian;
+		dirty |= NAME;
+	} else if (key == GLFW_KEY_F9 && manual) {
+		forget_password();
+		chosen.secured = !chosen.secured;
+		edit_name = true;
+		error = NULL;
+		dirty |= PAGE;
+	} else if (key == GLFW_KEY_ENTER) {
+		if (edit_name && chosen.ssid[0] && chosen.secured)
+			focus_name(false);
+		else
+			submit();
+	}
+}
+
+static void type_char(unsigned int code)
+{
+	char *input = edit_name ? chosen.ssid : password;
+	size_t len = strlen(input);
+	char bytes[MB_LEN_MAX];
+	mbstate_t state = { 0 };
+	size_t n;
+
+	if ((!edit_name && !chosen.secured) || code < 32 || (!edit_name && code > 126))
+		return;
+	/* Don't silently submit the first 63 characters of a longer key. */
+	if (!edit_name && len == sizeof(password) - 1) {
+		excess++;
+		return;
+	}
+	n = wcrtomb(bytes, (wchar_t)code, &state);
+	if (n == (size_t)-1 || (edit_name && len + n >= sizeof(chosen.ssid))) {
+		error = tr(UI_SSID_LIMIT);
+		dirty |= MESSAGE;
+		return;
+	}
+	memcpy(input + len, bytes, n);
+	input[len + n] = 0;
+	dirty |= INPUT;
+	if (error) {
+		error = NULL;
+		dirty |= MESSAGE;
 	}
 }
 
 static void on_char(GLFWwindow *window, unsigned int code)
 {
-	char *input = edit_name ? chosen.ssid : password;
-	size_t len;
+	/* evdev supplies US key positions. Translate text entry in the desktop
+	 * and the SSID, but never change a Wi-Fi password or a control chord.
+	 */
+	static const wchar_t us[] =
+		L"`qwertyuiop[]asdfghjkl;'zxcvbnm,./~QWERTYUIOP{}ASDFGHJKL:\"ZXCVBNM<>?";
+	static const wchar_t ru[] =
+		L"ёйцукенгшщзхъфывапролджэячсмитьбю.ЁЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮ,";
 
-	if (page != LOGIN || submitting || !chosen.secured || code < 32 || code > 126)
-		return;
-	len = strlen(input);
-	if (len >= (edit_name ? sizeof(chosen.ssid) : sizeof(password)) - 1) {
-		error = edit_name ? L"Имя сети: до 32 символов." : L"Пароль: до 63 символов.";
+	_Static_assert(ARRAY_SIZE(us) == ARRAY_SIZE(ru), "layout mismatch");
+	if (page == LANGUAGE) {
+		if (code == '1' || code == '2')
+			choose(code == '1' ? ENGLISH : RUSSIAN);
 		return;
 	}
-	input[len] = (char)code;
-	input[len + 1] = 0;
-	error = NULL;
+	if (page != DESKTOP && (page != LOGIN || submitting))
+		return;
+	if (page == DESKTOP ? desktop_russian() : edit_name && russian) {
+		const wchar_t *key = wcschr(us, code);
+
+		if (key)
+			code = ru[key - us];
+	}
+	if (page == DESKTOP)
+		desktop_char(code);
+	else
+		type_char(code);
+}
+
+static void desktop_action(GLFWwindow *window, enum desktop_action action)
+{
+	if (action == DESK_NETWORK)
+		change_page(HOME);
+	else if (action == DESK_POWER || action == DESK_RESTART || action == DESK_REBOOT) {
+		finish = action;
+		glfwSetWindowShouldClose(window, GLFW_TRUE);
+	}
+}
+
+static void network_key(int key)
+{
+	const struct app_reply *r = client_send(NETWORK, (struct app_event){
+		.kind = KEY, .key = key,
+		.net = { page == NETWORKS, net.mode == NET_WIFI, selected, ROWS, net.radio.count,
+			 net.leased || desktop_started }
+	});
+
+	/* Preserve an offline way out even if a live system file was removed. */
+	if (!r) {
+		if (key == GLFW_KEY_F7)
+			offlining = command(GO_OFFLINE);
+		dirty |= PAGE;
+		return;
+	}
+	switch (r->action) {
+	case WIRED:
+		change_page(HOME);
+		command(USE_ADAPTER);
+		break;
+	case SCAN:
+		change_page(NETWORKS);
+		refresh();
+		break;
+	case MANUAL:
+		login(true);
+		break;
+	case REFRESH_LIST:
+		refresh();
+		break;
+	case SELECT_ROW:
+		select_row(r->value);
+		break;
+	case CONNECT:
+		if (page == NETWORKS && net.radio.count)
+			login(false);
+		break;
+	case PROCEED:
+		if (net.leased || desktop_started)
+			change_page(DESKTOP);
+		break;
+	case OFFLINE:
+		offlining = command(GO_OFFLINE);
+		dirty |= LINK;
+		break;
+	case DISCONNECT:
+		command(GO_OFFLINE);
+		break;
+	case RENEW:
+		command(RENEW_IP);
+		break;
+	case PROBE:
+		command(PROBE_INTERNET);
+		break;
+	}
 }
 
 static void activate(GLFWwindow *window, int key)
 {
 	if (key == GLFW_KEY_F10) {
 		glfwSetWindowShouldClose(window, GLFW_TRUE);
-	} else if (page == NETWORKS) {
-		network_key(key);
-	} else if (page == LOGIN) {
-		login_key(key);
-	} else if (key == GLFW_KEY_F2 || (key == GLFW_KEY_F4 && wifi_mode && carrier)) {
-		if (key == GLFW_KEY_F4)
-			wifi_disconnect();
-		change_page(NETWORKS);
-		wifi_scan(glfwGetTime());
-	} else if (!carrier || probe > 0 || status == RENEWING) {
+	} else if (page == LANGUAGE) {
+		if (key == GLFW_KEY_ENTER)
+			choose(selection);
+		else if (key == GLFW_KEY_UP || key == GLFW_KEY_DOWN ||
+			 key == GLFW_KEY_LEFT || key == GLFW_KEY_RIGHT || key == GLFW_KEY_TAB) {
+			selection = selection == ENGLISH ? RUSSIAN : ENGLISH;
+			dirty = PAGE;
+		}
+	} else if (offlining) {
 		return;
-	} else if (key == GLFW_KEY_F6) {
-		pid_t client = (pid_t)number("/run/udhcpc.pid");
-
-		status = client > 1 && !kill(client, SIGUSR1) ? RENEWING : DHCP_FAILED;
-		deadline = glfwGetTime() + 6;
-	} else if (lease && (key == GLFW_KEY_F5 || key == GLFW_KEY_ENTER)) {
-		probe = fork();
-		if (!probe)
-			_exit(check_access());
-		status = probe > 0 ? CHECKING : TCP_FAILED;
+	} else if (key == GLFW_KEY_ESCAPE) {
+		if (submitting)
+			command(GO_OFFLINE);
+		if (page == LOGIN)
+			change_page(return_page);
+		else if (page == HOME && desktop_started)
+			change_page(DESKTOP);
+		else
+			change_page(HOME);
+	} else if (submitting) {
+		return;
+	} else if (page == LOGIN && key != GLFW_KEY_F1 && key != GLFW_KEY_F2 &&
+		   key != GLFW_KEY_F3) {
+		edit_key(key);
+	} else {
+		network_key(key);
 	}
 }
 
 static void on_key(GLFWwindow *window, int key, int scancode, int action, int mods)
 {
-	if (action == GLFW_PRESS || (action == GLFW_REPEAT && key == GLFW_KEY_BACKSPACE))
+	bool repeat = key == GLFW_KEY_BACKSPACE || key == GLFW_KEY_UP || key == GLFW_KEY_DOWN ||
+		      key == GLFW_KEY_LEFT || key == GLFW_KEY_RIGHT || key == GLFW_KEY_DELETE;
+
+	if (action != GLFW_PRESS && !(repeat && action == GLFW_REPEAT))
+		return;
+	if (page == DESKTOP && key != GLFW_KEY_F10)
+		desktop_action(window, desktop_key(key, mods));
+	else
 		activate(window, key);
+}
+
+static void on_scroll(GLFWwindow *window, double x, double y)
+{
+	if (page == DESKTOP && y)
+		desktop_scroll(y > 0 ? 3 : -3);
 }
 
 static int row_under_pointer(void)
 {
-	if (mouse_x < 32 || mouse_x >= 768 || mouse_y < ROW_Y || mouse_y >= ROW_Y + ROWS * ROW_H)
+	if (!hit(RECT(24, ROW_Y, 752, ROW_H * ROWS)))
 		return -1;
-	return selected / ROWS * ROWS + (mouse_y - ROW_Y) / ROW_H;
+	return selected / ROWS * ROWS + (mouse_y * HEIGHT / fb_height - ROW_Y) / ROW_H;
 }
 
 static void on_move(GLFWwindow *window, double x, double y)
 {
-	int row;
-
 	mouse_x = (int)x;
 	mouse_y = (int)y;
-	row = row_under_pointer();
-	if (page == NETWORKS && row >= 0 && row < wifi.count)
-		selected = row;
+	if (fb_width)
+		draw_hot(mouse_x * WIDTH / fb_width, mouse_y * HEIGHT / fb_height);
+	if (page == DESKTOP)
+		desktop_move(mouse_x * WIDTH / fb_width, mouse_y * HEIGHT / fb_height);
 }
 
-static void on_click(GLFWwindow *window, int button, int action, int mods)
+static void badge(struct rect r, const wchar_t *key, uint32_t fg, uint32_t bg)
 {
-	if (button != GLFW_MOUSE_BUTTON_LEFT || action != GLFW_PRESS)
-		return;
-	for (size_t i = 0; i < ARRAY_SIZE(buttons); i++) {
-		if (visible(&buttons[i]) && hovered(&buttons[i])) {
-			activate(window, buttons[i].key);
-			return;
-		}
+	box(r, 7, bg);
+	center(SMALL, r, fg, key);
+}
+
+static void button(struct rect r, enum icon image, const wchar_t *label, const wchar_t *key,
+		   enum button_style style)
+{
+	int cy = r.y + r.h / 2;
+	uint32_t fg = button_box(r, 13, style);
+
+	if (image != NO_ICON) {
+		icon(image, r.x + 28, cy, fg);
+		r.x += 43;
+		r.w -= 43;
 	}
-	if (page == NETWORKS) {
+	if (key) {
+		int width = text_width(SMALL, key) + 16;
+		uint32_t shade = style == DISABLED_BUTTON ? BUTTON_OFF : KEYCAP;
+
+		badge(RECT(r.x + r.w - width - 10, cy - 14, width, 28), key,
+		      style == DISABLED_BUTTON ? fg : BUTTON_INK, shade);
+		r.w -= width + 12;
+	}
+	center(r.h < 46 ? SMALL : BODY, r, fg, label);
+}
+
+static void on_click(GLFWwindow *window, int code, int action, int mods)
+{
+	if (code != GLFW_MOUSE_BUTTON_LEFT)
+		return;
+	if (page == DESKTOP) {
+		int x = mouse_x * WIDTH / fb_width, y = mouse_y * HEIGHT / fb_height;
+
+		desktop_action(window, desktop_click(x, y, action == GLFW_PRESS));
+		return;
+	}
+	if (action != GLFW_PRESS)
+		return;
+	if (page == LANGUAGE) {
+		if (hit(choices[ENGLISH]))
+			choose(ENGLISH);
+		else if (hit(choices[RUSSIAN]))
+			choose(RUSSIAN);
+		else if (hit(language_power))
+			activate(window, GLFW_KEY_F10);
+	} else if (page == HOME) {
+		if (hit(adapter))
+			activate(window, GLFW_KEY_F1);
+		else if (hit(manual_wifi))
+			activate(window, GLFW_KEY_F3);
+		else if (hit(offline))
+			activate(window, GLFW_KEY_F7);
+		else if (hit(proceed))
+			activate(window, GLFW_KEY_ENTER);
+		else if (hit(scan))
+			activate(window, GLFW_KEY_F2);
+		else if (hit(power))
+			activate(window, GLFW_KEY_F10);
+		else if (hit(check))
+			activate(window, GLFW_KEY_F5);
+		else if (hit(renew))
+			activate(window, GLFW_KEY_F6);
+		else if (hit(leave) && net.mode == NET_WIFI && net.carrier)
+			activate(window, GLFW_KEY_F4);
+	} else if (hit(page == LOGIN ? cancel : back)) {
+		activate(window, GLFW_KEY_ESCAPE);
+	} else if (page == NETWORKS) {
 		int row = row_under_pointer();
 
-		if (row >= 0 && row < wifi.count) {
+		if (hit(more))
+			network_key(GLFW_KEY_F5);
+		else if (hit(add))
+			network_key(GLFW_KEY_F3);
+		else if (hit(prev))
+			activate(window, GLFW_KEY_LEFT);
+		else if (hit(next))
+			activate(window, GLFW_KEY_RIGHT);
+		else if (row >= 0 && row < net.radio.count) {
 			selected = row;
 			network_key(GLFW_KEY_ENTER);
 		}
-	} else if (page == LOGIN && manual && !submitting && mouse_x >= 62 && mouse_x < 738) {
-		if (mouse_y >= 218 && mouse_y < 270)
-			edit_name = true;
-		if (mouse_y >= 325 && mouse_y < 377)
-			edit_name = false;
-	}
-}
-
-static void draw_button(const struct button *b)
-{
-	bool busy = probe > 0 || status == RENEWING;
-	int x = b->x + 16, y = b->y + (b->h - 20) / 2;
-	int key_w = b->key == GLFW_KEY_ENTER ? 56 : 40;
-	int key_x = b->x + b->w - key_w - 14;
-	uint32_t ink = INK, bg = hovered(b) ? 0xdbe3f1 : 0xe6ebf4;
-
-	if ((page == HOME && b->key == GLFW_KEY_F5) || b->key == GLFW_KEY_ENTER) {
-		ink = WHITE;
-		bg = hovered(b) ? 0x497bfc : 0x3269f1;
-		if ((page == HOME && (!lease || busy)) || submitting)
-			bg = 0x405271;
-	} else if (b->key == GLFW_KEY_F10 || b->key == GLFW_KEY_F4) {
-		if (hovered(b)) {
-			ink = 0xbd3038;
-			bg = 0xffe5e6;
+	} else if (!submitting) {
+		if (hit(method)) {
+			activate(window, manual ? GLFW_KEY_F2 : GLFW_KEY_F3);
+		} else if (hit(join)) {
+			submit();
+		} else if (hit(layout) && manual) {
+			edit_key(GLFW_KEY_F8);
+		} else if (hit(name_box)) {
+			focus_name(true);
+		} else if (hit(security) && manual) {
+			edit_key(GLFW_KEY_F9);
+		} else if (hit(reveal) && chosen.secured) {
+			show = !show;
+			dirty |= PASSWORD;
+		} else if (hit(pass_box)) {
+			focus_name(false);
 		}
-	} else if (b->key != GLFW_KEY_ESCAPE) {
-		ink = BLUE;
-		bg = hovered(b) ? 0xd9e5ff : 0xe5ecfd;
-		if ((b->key == GLFW_KEY_F6 && (!carrier || busy)) ||
-		    (b->key == GLFW_KEY_F5 && wifi.scanning))
-			ink = GRAY;
-	}
-	box(b->x, b->y, b->w, b->h, 11, bg);
-	if (b->icon) {
-		paint(b->icon, x, y, ink);
-		x += 30;
-	}
-	text(body, x, y, ink, L"%ls", b->label);
-	if (b->shortcut) {
-		box(key_x, y - 2, key_w, 24, 6, blend(bg, ink, ink == WHITE ? 45 : 18));
-		text(small, key_x + (wcslen(b->shortcut) == 2 ? 11 : 8), y + 1, ink,
-		     L"%ls", b->shortcut);
 	}
 }
 
-static void transfer(int x, const struct glyph *icon, const wchar_t *label, const char *path)
+static void choice(struct rect r, enum icon image, const wchar_t *title, const wchar_t *detail,
+		   const wchar_t *key, bool active)
 {
-	static const wchar_t *const units[] = {L"Б", L"КБ", L"МБ", L"ГБ", L"ТБ"};
-	double n = (double)number(path);
+	button_box(r, 16, active ? CHOSEN_BUTTON : NORMAL_BUTTON);
+	icon(image, r.x + 34, r.y + 31, active ? BUTTON_MARK : BUTTON_TEXT);
+	badge(RECT(r.x + r.w - 56, r.y + 15, 40, 28), key, BUTTON_INK, KEYCAP);
+	text(BOLD, r.x + 18, r.y + 66, BUTTON_TEXT, L"%ls", title);
+	text(SMALL, r.x + 18, r.y + 94, GRAY, L"%ls", detail);
+}
+
+static void service_error(int x, int y, uint32_t color, const char *path, int err, int status)
+{
+	wchar_t detail[96];
+
+	describe_failure(detail, ARRAY_SIZE(detail), err, status);
+	text(DETAIL, x, y, color, L"%s: %ls", path, detail);
+}
+
+static void draw_link(void)
+{
+	static const enum message notes[] = {
+		[IDLE] = UI_UNCHECKED,
+		[CHECKING] = UI_CHECKING,
+		[REACHABLE] = UI_REACHABLE,
+		[DNS_FAILED] = UI_DNS_FAILED,
+		[TCP_FAILED] = UI_TCP_FAILED,
+		[RENEWING] = UI_RENEWING,
+		[RENEWED] = UI_RENEWED,
+		[DHCP_FAILED] = UI_DHCP_FAILED,
+	};
+	static const enum message labels[] = { UI_IP, UI_GATEWAY, UI_DNS };
+	const wchar_t *headline = net.leased ? tr(UI_CONNECTED) : tr(UI_GETTING_IP);
+	const wchar_t *note = tr(notes[net.status]);
+	bool busy = net.status == CHECKING || net.status == RENEWING;
+	bool probe = net.leased && !busy, can_renew = net.carrier && !busy;
+	bool wired = net.ethernet && net.mode == NET_WIRED;
+	bool wireless = net.mode == NET_WIFI && net.carrier;
+	bool enter = (net.leased || desktop_started) && !offlining;
+
+	if (offlining) {
+		headline = tr(UI_DISCONNECTING);
+		note = tr(UI_GOING_OFFLINE);
+	} else if (net.mode == NET_OFFLINE) {
+		headline = tr(UI_OFFLINE);
+		note = tr(UI_CHOOSE_NETWORK);
+	} else if (!net.carrier) {
+		headline = tr(UI_NO_LINK);
+		if (net.radio.state == JOINING)
+			note = tr(UI_RECONNECTING);
+		else if (wired)
+			note = tr(UI_CHECK_CABLE);
+		else if (radio_ready())
+			note = tr(UI_SELECT_WIFI);
+		else
+			note = tr(UI_PRESS_F7);
+	} else if (!net.leased) {
+		if (net.status == DHCP_FAILED)
+			headline = tr(UI_NO_ADDRESS);
+		else
+			note = tr(UI_WAIT_DHCP);
+	}
+	box(RECT(24, 74, 752, 420), 0, PAPER);
+	choice(adapter, ETHERNET, tr(UI_ADAPTER), net.ethernet ? tr(UI_ETHERNET) :
+	       tr(UI_NO_ADAPTER), L"F1", wired);
+	choice(manual_wifi, RADIO, tr(UI_WIFI_PASSWORD), tr(UI_SSID_PASSWORD), L"F3", wireless);
+	choice(offline, DISCONNECTED, tr(UI_OFFLINE), tr(UI_OFFLINE_MODE), L"F7",
+	       net.mode == NET_OFFLINE);
+
+	box(RECT(24, 206, 752, 184), 18, 0x263f5b);
+	icon(GLOBE, 664, wireless ? 267 : 297, BLUE);
+	if (net.mode == NET_WIFI && net.radio.current.ssid[0]) {
+		text(SMALL, 47, 234, GRAY, L"Wi-Fi   /");
+		value(SMALL, 122, 234, 360, GRAY, net.radio.current.ssid, false);
+	} else {
+		text(SMALL, 47, 234, GRAY, wired ? L"Ethernet   /   eth0" : tr(UI_STATUS));
+	}
+	text(TITLE, 45, 269, WHITE, L"%ls", headline);
+	if (!offlining && net.status == DHCP_FAILED && (net.dhcp_error || net.dhcp_status))
+		service_error(47, 303, RED, DHCP_CLIENT, net.dhcp_error, net.dhcp_status);
+	else
+		text(BODY, 47, 303, INK, L"%ls", note);
+	button(check, NO_ICON, tr(UI_CHECK), L"F5", probe ? NORMAL_BUTTON : DISABLED_BUTTON);
+	button(scan, NO_ICON, tr(UI_SCAN), L"F2", NORMAL_BUTTON);
+	button(renew, NO_ICON, tr(UI_RENEW), L"F6", can_renew ? NORMAL_BUTTON : DISABLED_BUTTON);
+	if (wireless)
+		button(leave, NO_ICON, tr(UI_DISCONNECT), L"F4", DANGER_BUTTON);
+
+	box(RECT(24, 404, 752, 90), 16, CARD);
+	for (int i = 0; i < 3; i++) {
+		int x = 49 + i * 250;
+
+		if (i)
+			box(RECT(x - 25, 422, 1, 54), 0, EDGE);
+		text(SMALL, x, 432, GRAY, L"%ls", tr(labels[i]));
+		text(BOLD, x, 466, INK, L"%s", net.leased ? net.address[i] : "-");
+	}
+	box(proceed, 0, PAPER);
+	button(proceed, NO_ICON, desktop_started ? tr(UI_TO_DESKTOP) : tr(UI_CONTINUE),
+	       L"Enter", enter ? NORMAL_BUTTON : DISABLED_BUTTON);
+}
+
+static void transfer(int x, enum icon arrow, const wchar_t *label, unsigned long long bytes)
+{
+	static const enum message units[] = { UI_BYTE, UI_KB, UI_MB, UI_GB, UI_TB };
+	double n = bytes;
 	int unit = 0;
 
 	while (n >= 1024 && unit < 4) {
 		n /= 1024;
 		unit++;
 	}
-	box(x, 513, 40, 40, 20, 0xe2ebff);
-	paint(icon, x + 11, 524, BLUE);
-	text(small, x + 54, 509, GRAY, L"%ls", label);
-	text(bold, x + 54, 530, INK, L"%.*f %ls", unit ? 1 : 0, n, units[unit]);
-}
-
-/* Fit even a 32-byte SSID made of wide characters within its column. */
-static int network_name(const char *ssid, const struct glyph *font, int x, int y, int w,
-			uint32_t color)
-{
-	wchar_t name[33];
-	size_t len = mbstowcs(name, ssid, ARRAY_SIZE(name));
-	int end = x + w;
-
-	if (len == (size_t)-1)
-		return x;
-	for (size_t i = 0; i < len; i++) {
-		if (x + 30 >= end)
-			return text(font, x, y, color, L"...");
-		x = text(font, x, y, color, L"%lc", name[i]);
-	}
-	return x;
+	box(RECT(x, 523, 48, 48), 24, MIST);
+	icon(arrow, x + 24, 547, BLUE);
+	text(SMALL, x + 62, 532, GRAY, L"%ls", label);
+	text(BOLD, x + 62, 562, INK, L"%.*f %ls", unit ? 1 : 0, n, tr(units[unit]));
 }
 
 static void draw_home(void)
 {
-	static const wchar_t *const labels[] = {L"IPv4-адрес", L"Шлюз", L"DNS-сервер"};
-	const wchar_t *headline = lease ? L"Сеть подключена" : L"Получение IP";
-	const wchar_t *note = !lease && status == IDLE ? L"Ожидаем ответа DHCP..." : notes[status];
-	const char *stats = wifi_mode ? "/sys/class/net/wlan0/statistics/" :
-					"/sys/class/net/eth0/statistics/";
-	char path[64];
+	static unsigned long last;
+	unsigned long t = uptime + (unsigned long)glfwGetTime();
+	struct rect counters = RECT(24, 515, 470, 65);
 
-	if (!lease && status == DHCP_FAILED)
-		headline = L"Нет IP-адреса";
-	if (!carrier) {
-		headline = L"Нет подключения";
-		note = wifi_mode ? L"Нажмите F2 и выберите сеть Wi-Fi" : L"Проверьте сетевой адаптер";
-		if (wifi.state == JOINING)
-			note = L"Восстанавливаем подключение...";
+	if (dirty & PAGE) {
+		icon(MARK, 42, 38, BLUE);
+		text(BOLD, 74, 38, INK, L"Mini Linux");
+		box(RECT(207, 27, 1, 22), 0, EDGE);
+		if (desktop_root())
+			badge(RECT(224, 23, 70, 30), L"root", WHITE, DANGER);
+		else
+			value(SMALL, 224, 39, 172, GRAY, system_name.release, false);
+		button(power, POWER, tr(UI_SHUTDOWN), NULL, NORMAL_BUTTON);
 	}
-	box(32, 82, 736, 220, 22, 0x142550);
-	paint(&globe, 475, 92, 0x82b5ff);
-	box(65, 111, 10, 10, 5, lease ? 0x51e6bd : 0xffb768);
-	if (wifi_mode) {
-		int x = text(small, 85, 107, 0xb6ccf8, L"Wi-Fi   /   wlan0");
-
-		if (wifi.current.ssid[0]) {
-			x = text(small, x, 107, 0xb6ccf8, L"   /   ");
-			network_name(wifi.current.ssid, small, x, 107, 475 - x, 0xb6ccf8);
+	if ((dirty & PAGE) || last != t) {
+		last = t;
+		box(clock_box, 0, PAPER);
+		icon(TIMER, 444, 38, GRAY);
+		text(SMALL, 466, 39, GRAY, L"%02lu:%02lu:%02lu", t / 3600, t / 60 % 60, t % 60);
+		if (!(dirty & PAGE))
+			present(clock_box);
+	}
+	if (dirty & (PAGE | LINK)) {
+		draw_link();
+		if (!(dirty & PAGE)) {
+			present(RECT(24, 74, 752, 420));
+			present(proceed);
 		}
-	} else {
-		text(small, 85, 107, 0xb6ccf8, L"Ethernet   /   eth0   /   DHCP");
 	}
-	text(title, 63, 132, WHITE, L"%ls", headline);
-	text(body, 65, 181, 0xc3d5fa, L"%ls", note);
-
-	text(bold, 33, 331, INK, L"Параметры сети");
-	box(32, 380, 736, 100, 16, WHITE);
-	for (int i = 0; i < 3; i++) {
-		int x = 60 + i * 245;
-
-		if (i)
-			box(x - 28, 403, 1, 54, 0, 0xdfe6ef);
-		text(small, x, 402, GRAY, L"%ls", labels[i]);
-		text(bold, x, 432, INK, L"%s", lease ? address[i] : "-");
+	if (dirty & (PAGE | COUNTERS)) {
+		box(counters, 0, PAPER);
+		transfer(24, DOWN, tr(UI_RECEIVED), net.rx);
+		transfer(258, UP, tr(UI_SENT), net.tx);
+		if (!(dirty & PAGE))
+			present(counters);
 	}
-	snprintf(path, sizeof(path), "%srx_bytes", stats);
-	transfer(32, &down, L"Принято", path);
-	snprintf(path, sizeof(path), "%stx_bytes", stats);
-	transfer(266, &up, L"Отправлено", path);
+}
+
+static void draw_row(int index, bool partial)
+{
+	const struct access_point *ap = &net.radio.list[index];
+	int y = ROW_Y + index % ROWS * ROW_H;
+	struct rect r = RECT(32, y, 736, ROW_H);
+
+	box(r, 0, CARD);
+	if (index == selected)
+		box(r, 13, HIGHLIGHT);
+	for (int bar = 0; bar < 4; bar++) {
+		int h = 7 + 6 * bar;
+
+		box(RECT(54 + bar * 8, y + 46 - h, 6, h), 2,
+		    bar == 0 || ap->signal >= -90 + bar * 12 ? BLUE : EDGE);
+	}
+	value(BOLD, 107, y + 34, 358, INK, ap->ssid, false);
+	if (net.radio.state == ASSOCIATED && net.radio.current.secured == ap->secured &&
+	    !strcmp(ap->ssid, net.radio.current.ssid))
+		text(SMALL, 483, y + 34, SUCCESS, tr(UI_ACTIVE));
+	text(SMALL, 623, y + 34, GRAY, ap->secured ? L"WPA2" : tr(UI_OPEN));
+	icon(FORWARD, 739, y + 34, BLUE);
+	if (partial)
+		present(r);
+}
+
+static void draw_search(bool looking)
+{
+	const wchar_t *hint = tr(UI_CHOOSE_WIFI);
+	struct rect message = RECT(24, 73, 752, 47);
+
+	box(message, 0, PAPER);
+	box(more, 0, PAPER);
+	button(more, REFRESH, tr(UI_REFRESH), L"F5",
+	       !looking && radio_ready() ? NORMAL_BUTTON : DISABLED_BUTTON);
+	if (net.radio.start_error || net.radio.exit_status)
+		hint = tr(UI_WIFI_FAILED);
+	else if (looking)
+		hint = tr(UI_SCANNING);
+	else if (net.radio.scan_failed)
+		hint = tr(UI_REFRESH_FAILED);
+	else if (!radio_ready())
+		hint = tr(UI_SCAN_ADAPTER);
+	text(BODY, 26, 96, GRAY, L"%ls", hint);
+	if (!(dirty & PAGE)) {
+		present(more);
+		present(message);
+	}
 }
 
 static void draw_networks(void)
 {
+	static int previous;
+	bool looking = scanning || net.radio.scanning;
+	bool rebuild = (dirty & (PAGE | LINK)) || ((dirty & SEARCH) && !net.radio.count);
 	int first = selected / ROWS * ROWS;
-	const wchar_t *hint = L"Выберите сеть мышью или стрелками и нажмите Enter";
+	struct rect list = RECT(24, 126, 752, 356), navigation = RECT(548, 513, 228, 60);
 
-	if (wifi.state == NO_ADAPTER) {
-		box(32, 82, 736, 220, 22, 0x142550);
-		paint(&globe, 475, 92, 0x82b5ff);
-		paint(&wifi_icon, 65, 119, 0xb6ccf8);
-		text(small, 97, 120, 0xb6ccf8, L"Wi-Fi   /   USB");
-		text(title, 64, 154, WHITE, wifi_mode ? L"Поиск адаптера" : L"Нужен адаптер");
-		text(body, 65, 213, 0xc3d5fa, wifi_mode ? L"Ожидаем устройство wlan0..." :
-		     L"Сейчас используется Ethernet через QEMU.");
-		box(32, 328, 736, 152, 16, WHITE);
-		if (wifi_mode) {
-			text(bold, 61, 348, INK, L"Если адаптер не появляется");
-			text(body, 62, 388, GRAY, L"Проверьте ID и доступ QEMU к USB-устройству.");
-			text(body, 62, 421, GRAY, L"Чипы: AR9271, RTL8187, RTL8188EU, MT7601U.");
-		} else {
-			text(bold, 61, 348, INK, L"Как подключить Wi-Fi");
-			text(body, 62, 388, GRAY, L"Узнайте ID USB-адаптера через lsusb на компьютере.");
-			text(body, 62, 421, GRAY, L"Перезапустите ВМ с этим ID. Пример: ./run --wifi 0cf3:9271");
+	if (dirty & PAGE) {
+		button(back, BACK, tr(UI_BACK), NULL, NORMAL_BUTTON);
+		text(TITLE, 192, 40, INK, tr(UI_WIFI_LIST));
+		if (desktop_root())
+			badge(RECT(478, 25, 60, 30), L"root", WHITE, DANGER);
+		button(add, PLUS, tr(UI_MANUAL_LOGIN), L"F3", NORMAL_BUTTON);
+	}
+	if (dirty & (PAGE | LINK | SEARCH))
+		draw_search(looking);
+	if (!rebuild) {
+		if (dirty & SELECTION) {
+			draw_row(previous, true);
+			draw_row(selected, true);
+			previous = selected;
 		}
 		return;
 	}
-	text(title, 32, 78, INK, L"Сети Wi-Fi");
-	if (wifi.scanning)
-		hint = L"Идёт поиск сетей...";
-	else if (wifi.scan_failed)
-		hint = L"Не удалось обновить список. Нажмите F5.";
-	text(body, 34, 131, GRAY, L"%ls", hint);
-	if (wifi.count > ROWS)
-		text(small, 685, 136, GRAY, L"%d / %d", selected / ROWS + 1,
-		     (wifi.count + ROWS - 1) / ROWS);
-	box(32, 168, 736, 296, 16, WHITE);
-	if (!wifi.count) {
-		paint(&wifi_icon, 390, 257, BLUE);
-		text(bold, 276, 294, INK, wifi.scanning ? L"Поиск доступных сетей" :
-		     L"Нет доступных сетей");
-		text(body, 198, 335, GRAY, L"Для скрытой сети введите имя и пароль через F3.");
+	previous = selected;
+	box(list, 0, PAPER);
+	box(list, 18, CARD);
+	if (net.radio.start_error || net.radio.exit_status) {
+		service_error(75, 292, RED, SUPPLICANT, net.radio.start_error,
+			      net.radio.exit_status);
+	} else if (net.radio.state == NO_ADAPTER) {
+		icon(RADIO, 400, 215, BLUE);
+		center(BOLD, RECT(24, 245, 752, 46), INK,
+		       tr(net.radio.driverless ? UI_USB_NO_DRIVER : UI_NO_WIFI));
+		center(BODY, RECT(24, 300, 752, 36), GRAY,
+		       tr(UI_NAT_HINT));
+		center(BODY, RECT(24, 341, 752, 36), GRAY,
+		       tr(net.radio.driverless ? UI_USB_OTHER : UI_WIFI_HINT));
+	} else if (!net.radio.count) {
+		icon(RADIO, 400, 258, BLUE);
+		center(BOLD, RECT(24, 291, 752, 46), INK, net.radio.state == STARTING ?
+		       tr(UI_WIFI_START) : looking ? tr(UI_SEARCH) : tr(UI_NO_NETWORKS));
 	}
-	for (int i = first; i < wifi.count && i < first + ROWS; i++) {
-		const struct access_point *ap = &wifi.list[i];
-		int y = ROW_Y + (i - first) * ROW_H;
+	for (int i = first; i < net.radio.count && i < first + ROWS; i++)
+		draw_row(i, false);
+	box(navigation, 0, PAPER);
+	if (net.radio.count > ROWS) {
+		int pages = (net.radio.count + ROWS - 1) / ROWS;
+		bool more_rows = first + ROWS < net.radio.count;
 
-		if (i == selected)
-			box(40, y, 720, ROW_H, 11, 0xeaf1ff);
-		for (int bar = 0; bar < 4; bar++) {
-			int h = 6 + 5 * bar;
-
-			box(62 + bar * 7, y + 38 - h, 5, h, 2,
-			    bar == 0 || ap->signal >= -90 + bar * 12 ? BLUE : 0xcfd8e8);
-		}
-		network_name(ap->ssid, bold, 112, y + 16, 392, INK);
-		if (wifi.state == ASSOCIATED && wifi.current.secured == ap->secured &&
-		    !strcmp(ap->ssid, wifi.current.ssid))
-			text(small, 506, y + 19, 0x087954, L"Подключено");
-		text(small, 632, y + 19, GRAY, ap->secured ? L"WPA2" : L"Открытая");
-		text(bold, 720, y + 15, BLUE, L">");
+		icon(BACK, 580, 543, button_box(prev, 13, first ? NORMAL_BUTTON : DISABLED_BUTTON));
+		icon(FORWARD, 744, 543,
+		     button_box(next, 13, more_rows ? NORMAL_BUTTON : DISABLED_BUTTON));
+		text(BODY, 639, 543, INK, L"%d / %d", first / ROWS + 1, pages);
 	}
+	if (!(dirty & PAGE)) {
+		present(list);
+		present(navigation);
+	}
+}
+
+static void field(struct rect r, bool focus, const wchar_t *title)
+{
+	box(r, 0, CARD);
+	border(r, 12, focus ? 2 : 1, focus ? BLUE : EDGE, PAPER);
+	text(SMALL, r.x + 19, r.y + 23, focus ? BLUE : GRAY, L"%ls", title);
+}
+
+static void draw_name(void)
+{
+	bool focus = edit_name && !submitting;
+	struct rect input = RECT(118, 221, 354, 34);
+
+	if (dirty & (PAGE | NAME)) {
+		field(name_box, focus, tr(UI_SSID));
+		if (manual)
+			badge(layout, russian ? tr(UI_RU_KEYS) : L"EN  F8", BUTTON_TEXT, BUTTON_BG);
+	} else {
+		box(input, 0, PAPER);
+	}
+	if (!chosen.ssid[0])
+		text(BODY, 129, 238, GRAY, tr(UI_NAME_HINT));
+	value(BOLD, 123, 238, 342, INK, chosen.ssid, focus);
+	if (dirty & PAGE) {
+		field(security, false, tr(UI_SECURITY));
+		text(BOLD, 515, 238, manual ? BLUE : INK,
+		     chosen.secured ? L"WPA2" : tr(UI_NO_PASSWORD));
+		if (manual)
+			badge(RECT(646, 189, 38, 28), L"F9", BUTTON_TEXT, BUTTON_BG);
+	} else {
+		present(dirty & NAME ? name_box : input);
+	}
+}
+
+static void draw_password(void)
+{
+	bool focus = !edit_name && !submitting;
+	struct rect input = RECT(118, 320, 512, 34);
+
+	if (!chosen.secured) {
+		box(pass_box, 13, 0x453117);
+		center(BODY, pass_box, 0xffd38a, tr(UI_UNSECURED));
+		return;
+	}
+	if (dirty & (PAGE | PASSWORD)) {
+		field(pass_box, focus, tr(UI_PASSWORD));
+		button_box(RECT(641, 301, 42, 42), 10, NORMAL_BUTTON);
+		icon(show ? HIDE : EYE, 662, 322, BUTTON_TEXT);
+	} else {
+		box(input, 0, PAPER);
+	}
+	if (!password[0] && !submitting)
+		text(BODY, 129, 337, GRAY, tr(UI_PASSWORD_HINT));
+	if (show) {
+		value(BOLD, 123, 337, 504, INK, password, focus);
+	} else {
+		int x = 123;
+
+		for (size_t i = 0; password[i]; i++, x += 8)
+			box(RECT(x, 334, 6, 6), 3, INK);
+		if (focus)
+			box(RECT(x + 1, 325, 2, 24), 0, BLUE);
+	}
+	if (!(dirty & PAGE))
+		present(dirty & PASSWORD ? pass_box : input);
+}
+
+static void draw_message(void)
+{
+	const wchar_t *hint = tr(UI_PROFILE_MEMORY);
+	bool available = radio_ready() && !submitting;
+	uint32_t color = GRAY;
+
+	if (submitting)
+		hint = tr(UI_ESC_CANCEL);
+	else if (error) {
+		/* An explicit result outranks the passive state hints, so a
+		 * rejected attempt stays visible even without a ready radio.
+		 */
+		hint = error;
+		color = RED;
+	} else if (net.radio.state == STARTING)
+		hint = tr(UI_WIFI_START);
+	else if (!radio_ready())
+		hint = tr(net.radio.driverless ? UI_USB_NO_DRIVER : UI_PLUG_ADAPTER);
+	box(feedback, 0, CARD);
+	if (net.radio.start_error || net.radio.exit_status)
+		service_error(106, 401, RED, SUPPLICANT, net.radio.start_error,
+			      net.radio.exit_status);
+	else
+		text(BODY, 106, 401, color, L"%ls", hint);
+	box(join, 0, CARD);
+	button(join, NO_ICON, submitting ? tr(UI_CONNECTING) : tr(UI_CONNECT), L"Enter",
+	       available ? NORMAL_BUTTON : DISABLED_BUTTON);
 }
 
 static void draw_login(void)
 {
-	const wchar_t *hint = L"Пароль не сохраняется на диск.";
-	bool focused = !submitting && edit_name;
-	int x;
-
-	text(title, 32, 78, INK, L"Подключение к Wi-Fi");
-	text(body, 34, 131, GRAY, chosen.secured ? L"WPA2-Personal   /   wlan0" :
-	     L"Открытая сеть   /   wlan0");
-	box(32, 168, 736, 296, 16, WHITE);
-	text(body, 62, 188, INK, L"Имя сети (SSID)");
-	if (chosen.secured)
-		text(small, 580, 190, GRAY, L"Раскладка: EN (US)");
-	box(62, 218, 676, 52, 11, focused ? BLUE : PAPER);
-	box(64, 220, 672, 48, 9, focused ? WHITE : PAPER);
-	x = network_name(chosen.ssid, bold, 80, 232, 640, INK);
-	if (focused)
-		box(x + 1, 232, 2, 24, 0, BLUE);
-	if (chosen.secured) {
-		focused = !submitting && !edit_name;
-		text(body, 62, 294, INK, L"Пароль");
-		text(small, 607, 296, GRAY, L"8-63 символа");
-		box(62, 325, 676, 52, 11, focused ? BLUE : 0xdce4f0);
-		box(64, 327, 672, 48, 9, WHITE);
-		x = 80;
-		for (size_t i = 0; password[i]; i++, x += 10)
-			box(x, 348, 6, 6, 3, INK);
-		if (focused)
-			box(x + 1, 339, 2, 24, 0, BLUE);
-	} else {
-		text(bold, 62, 304, INK, L"Подключиться без пароля?");
-		hint = L"В этой сети нет шифрования Wi-Fi.";
+	if (dirty & PAGE) {
+		if (desktop_root())
+			badge(RECT(656, 22, 70, 30), L"root", WHITE, DANGER);
+		box(RECT(72, 70, 656, 460), 20, CARD);
+		icon(RADIO, 121, 124, BLUE);
+		text(TITLE, 154, 124, INK, manual && chosen.secured ? tr(UI_WIFI_PASSWORD) :
+		     tr(UI_CONNECTION));
+		button(method, NO_ICON, manual ? tr(UI_WIFI_LIST) : tr(UI_MANUAL_NAME),
+		       manual ? L"F2" : L"F3", NORMAL_BUTTON);
+		button(cancel, BACK, tr(UI_BACK), L"Esc", NORMAL_BUTTON);
 	}
-	if (submitting)
-		hint = L"Подключаемся к сети... Для отмены нажмите Esc.";
-	text(body, 62, 404, error ? 0xb7313c : GRAY, L"%ls", error ? error : hint);
+	if ((dirty & (PAGE | NAME)) || (edit_name && (dirty & INPUT)))
+		draw_name();
+	if ((dirty & (PAGE | PASSWORD)) || (!edit_name && (dirty & INPUT)))
+		draw_password();
+	if (dirty & (PAGE | MESSAGE)) {
+		draw_message();
+		if (!(dirty & PAGE)) {
+			present(feedback);
+			present(join);
+		}
+	}
+}
+
+/* The welcome screen is bilingual before there is an interface language. */
+static void draw_language(void)
+{
+	static const wchar_t *const names[] = { L"English", L"Русский" };
+
+	desktop_background();
+	border(RECT(144, 87, 512, 426), 24, 1, EDGE, CARD);
+	icon(MARK, 198, 136, BLUE);
+	text(BOLD, 229, 136, INK, L"Mini Linux");
+	if (desktop_root())
+		badge(RECT(550, 121, 74, 30), L"root", WHITE, DANGER);
+	text(TITLE, 176, 191, INK, L"Choose your language");
+	text(BODY, 177, 226, GRAY, L"Выберите язык системы");
+	for (size_t i = 0; i < ARRAY_SIZE(choices); i++) {
+		struct rect r = choices[i];
+		bool active = selection == i;
+		int cy = r.y + r.h / 2;
+
+		button_box(r, 15, active ? CHOSEN_BUTTON : NORMAL_BUTTON);
+		badge(RECT(r.x + 18, cy - 18, 36, 36), i ? L"2" : L"1", BUTTON_INK, KEYCAP);
+		text(BOLD, r.x + 74, cy, BUTTON_TEXT, L"%ls", names[i]);
+		icon(FORWARD, r.x + r.w - 35, cy, BUTTON_TEXT);
+	}
+	text(SMALL, 178, 469, GRAY, L"↑  ↓     Enter");
+	button_box(language_power, 12, NORMAL_BUTTON);
+	icon(POWER, 568, 469, BUTTON_TEXT);
+	text(DETAIL, 588, 469, BUTTON_TEXT, L"F10");
 }
 
 static void draw(void)
 {
-	struct sysinfo info;
-	unsigned long t;
-
-	sysinfo(&info);
-	t = info.uptime;
-	box(0, 0, WIDTH, HEIGHT, 0, PAPER);
-	paint(&mark, 31, 24, BLUE);
-	text(bold, 78, 28, INK, L"Mini Linux");
-	box(206, 30, 1, 20, 0, 0xcbd3e0);
-	text(small, 223, 31, GRAY, L"%s", system_name.release);
-	paint(&clock_icon, 580, 30, GRAY);
-	text(small, 610, 31, GRAY, L"В работе   %02lu:%02lu:%02lu", t / 3600, t / 60 % 60, t % 60);
-
-	if (page == NETWORKS)
-		draw_networks();
-	else if (page == LOGIN)
-		draw_login();
-	else
-		draw_home();
-	for (size_t i = 0; i < ARRAY_SIZE(buttons); i++)
-		if (visible(&buttons[i]))
-			draw_button(&buttons[i]);
-	if (mouse_x >= 0) {
-		paint(&pointer, mouse_x + 1, mouse_y + 1, WHITE);
-		paint(&pointer, mouse_x, mouse_y, 0x0a1121);
+	if (page == DESKTOP) {
+		desktop_draw(&net, &system_name, dirty & PAGE);
+	} else {
+		if (dirty & PAGE)
+			box(RECT(0, 0, WIDTH, HEIGHT), 0, PAPER);
+		if (page == LANGUAGE) {
+			if (dirty & PAGE)
+				draw_language();
+		} else if (page == HOME)
+			draw_home();
+		else if (page == NETWORKS)
+			draw_networks();
+		else
+			draw_login();
+		if (page != LANGUAGE && !client_active(NETWORK)) {
+			box(RECT(24, 205, 752, 185), 12, CARD);
+			center(BOLD, RECT(24, 249, 752, 38), RED, tr(UI_CLIENT_FAILED));
+			center(SMALL, RECT(24, 306, 752, 38), INK, L"/Apps/Network.exe  ·  F7");
+		}
+		if (dirty & PAGE)
+			present(RECT(0, 0, WIDTH, HEIGHT));
 	}
+	dirty = 0;
+	if (!cursor(mouse_x, mouse_y))
+		dirty |= PAGE;
 }
 
 int main(void)
 {
 	GLFWwindow *window;
-	uint32_t *display;
+	struct sysinfo info;
 
 	setlocale(LC_CTYPE, "C.UTF-8");
+	channel = network_start();
+	if (channel < 0) {
+		perror("network");
+		return 1;
+	}
 	glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_NULL);
 	if (!glfwInit())
 		return 1;
 	glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
 	window = glfwCreateWindow(WIDTH, HEIGHT, "Mini Linux", NULL, NULL);
-	display = window ? fb_attach(window) : NULL;
-	if (!display) {
+	if (!window || !fb_attach(window, channel)) {
 		glfwTerminate();
 		return 1;
 	}
+	desktop_init();
 	uname(&system_name);
-	wifi_mode = access("/sys/class/net/eth0", F_OK) != 0;
-	if (wifi_mode)
-		page = NETWORKS;
+	sysinfo(&info);
+	uptime = info.uptime;
 	glfwSetCharCallback(window, on_char);
 	glfwSetKeyCallback(window, on_key);
 	glfwSetCursorPosCallback(window, on_move);
 	glfwSetMouseButtonCallback(window, on_click);
+	glfwSetScrollCallback(window, on_scroll);
 	while (!glfwWindowShouldClose(window)) {
-		if (wifi_mode)
-			update_wifi();
-		update_network();
+		bool root = desktop_root();
+		double timeout, begin;
+
+		if (client_failed(NETWORK) && page != DESKTOP && page != LANGUAGE)
+			change_page(HOME);
+		if (fb_ready(WATCH_NET))
+			update_network();
+		if (page == DESKTOP)
+			desktop_action(window, desktop_pending());
+		begin = glfwGetTime();
+		timeout = desktop_update(page == DESKTOP);
+		if (page == HOME && timeout > 1)
+			timeout = 1; /* Uptime with seconds, unlike the desktop clock. */
+		/* The shell can exit while the network page is in front. */
+		if (root != desktop_root())
+			dirty |= PAGE;
 		draw();
-		memcpy(display, frame, sizeof(frame));
-		glfwWaitEventsTimeout(status == CHECKING || status == RENEWING || submitting ||
-				      wifi.scanning ? 0.2 : 1.0);
+		/* A frame budget includes the paint and scanout, not just sleep. */
+		if (!dirty) {
+			timeout -= glfwGetTime() - begin;
+			glfwWaitEventsTimeout(timeout > 0 ? timeout : 0);
+		}
 	}
-	explicit_bzero(password, sizeof(password));
-	if (wifi_mode)
-		wifi_disconnect();
+	desktop_shutdown();
+	forget_password();
+	close(channel);
 	glfwTerminate();
-	execl("/bin/poweroff", "poweroff", (char *)NULL);
-	perror("poweroff");
-	return 1;
+	/* Ask the running BusyBox init, just as its reboot and poweroff
+	 * applets do. A full reboot can still recover a damaged /bin.
+	 */
+	if (kill(1, finish == DESK_RESTART ? SIGQUIT :
+		 finish == DESK_REBOOT ? SIGTERM : SIGUSR2)) {
+		perror("init");
+		return 1;
+	}
+	return 0;
 }

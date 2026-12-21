@@ -1,0 +1,28 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+Mini Linux, 2026-12-12: wibo also represents an empty x86 SEH chain as NULL.
+--- a/dlls/msvcrt/except_i386.c
++++ b/dlls/msvcrt/except_i386.c
+@@ -2,3 +2,4 @@
+  * msvcrt C++ exception handling
++ * Mini Linux, 2026-12-12: also accept an empty wibo SEH chain in setjmp.
+  *
+  * Copyright 2000 Jon Griffiths
+@@ -758,7 +759,7 @@
+ int CDECL __regs__setjmp(_JUMP_BUFFER *jmp)
+ {
+     jmp->Registration = (unsigned long)NtCurrentTeb()->Tib.ExceptionList;
+-    if (jmp->Registration == ~0UL)
++    if (!jmp->Registration || jmp->Registration == ~0UL)
+         jmp->TryLevel = TRYLEVEL_END;
+     else
+         jmp->TryLevel = ((MSVCRT_EXCEPTION_FRAME*)jmp->Registration)->trylevel;
+@@ -777,7 +778,7 @@
+     jmp->Cookie = MSVCRT_JMP_MAGIC;
+     jmp->UnwindFunc = 0;
+     jmp->Registration = (unsigned long)NtCurrentTeb()->Tib.ExceptionList;
+-    if (jmp->Registration == ~0UL)
++    if (!jmp->Registration || jmp->Registration == ~0UL)
+     {
+         jmp->TryLevel = TRYLEVEL_END;
+     }
