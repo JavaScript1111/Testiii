@@ -1783,9 +1783,9 @@ def check_no_acpi(iso):
             try:
                 read_until(vm, b'Please press Enter to activate this console.', 75)
                 console(vm, b'')
-                output = console(vm, b'i=0; while [ ! -s /run/lease ] && [ $i -lt 20 ]; '
-                                 b'do sleep 1; i=$((i+1)); done; ip -4 addr; ip route; '
-                                 b'cat /etc/resolv.conf')
+                output = console(vm, b'for i in a b c d e f g h i j k l m n o p q r s t; '
+                                 b'do [ -s /run/lease ] && break; sleep 1; done; '
+                                 b'ip -4 addr; ip route; cat /etc/resolv.conf')
                 for expected in (b'inet 10.0.2.15/24', b'default via 10.0.2.2 dev eth0',
                                  b'nameserver 10.0.2.3'):
                     if expected not in output:
