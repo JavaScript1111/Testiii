@@ -1228,8 +1228,15 @@ def check_root_app(vm, stream, ppm):
 
     key(stream, 'ctrl', 'l')
     type_keys(stream, '/home/guest/Apps/Calc.exe\n')
+
+    def no_button(im):
+        # A solid face contributes hundreds of top-band pixels; glyph edges
+        # contribute a handful, so counting beats probing one text pixel.
+        return sum(1 for px in im.crop((640, 92, 760, 116)).getdata()
+                   if face(px)) < 100
+
     screen('EXE preview as root', lambda im: RED in im.crop((345, 140, 710, 170)).getdata()
-           and not face(im.getpixel((675, 104))))
+           and no_button(im))
     key(stream, 'ctrl', 'ret')
     processes(vm, True)
     key(stream, 'esc')
