@@ -577,6 +577,9 @@ def check_broken(vm, stream, ppm, password):
     type_keys(stream, 'su\n')
     password_dialog(stream, ppm)
     type_keys(stream, password)
+    wait_for_screen(stream, ppm, 'masked root password',
+                    lambda im: all(im.getpixel((171 + 7 * i, 342)) == INK
+                                   for i in range(len(password))))
     key(stream, 'ret')
     password_dialog(stream, ppm)
     type_keys(stream, password + 'z\n')
