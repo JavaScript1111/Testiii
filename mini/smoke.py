@@ -1243,13 +1243,10 @@ def check_root_app(vm, stream, ppm):
         screen('confirm running as root', lambda im: risk_face(im.getpixel((500, 355))) and
                im.getpixel((688, 550)) == DANGER)
 
-    # The insert dialog hands focus back to the desktop, whose Enter would
-    # launch the selected icon instead. Confirm Files is on screen, then
-    # click an inert list spot so the window owns the keystrokes.
-    screen('files for the EXE test',
-           lambda im: im.getpixel((161, 328)) == BUTTON_MARK)
-    # Another window (the browser) sits on top; raise Files and prove it
-    # owns the frame before clicking into it.
+    # Close whatever window sits on top (the browser can be up), then open
+    # Files fresh from its taskbar pin and prove it owns the frame.
+    key(stream, 'esc')
+    key(stream, 'esc')
     taskbar(stream, 'files')
     screen('files on top', lambda im: face(im.getpixel((694, 105))))
     click(stream, 700, 300)
