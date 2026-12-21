@@ -1770,6 +1770,34 @@ def check_bios_cd(iso):
         print('OK: BIOS CD, 2048 MiB,', cpu, expected.decode())
 
 
+def check_no_acpi(iso):
+    # The browser emulator runs this image with acpi: false on a virtio NIC,
+    # so firmware tables alone must still route interrupts to a DHCP lease.
+    # rtl8139 is interrupt-pin only, the class v86's virtio uses (no MSI-X).
+    for model in ('virtio-net-pci', 'rtl8139'):
+        cmd = ['qemu-system-x86_64', '-nodefaults', '-machine', 'pc,acpi=off',
+               '-m', '2048M', '-cpu', 'qemu64', '-device', 'VGA', '-display',
+               'none', '-nic', f'user,model={model},ipv6=off', '-serial',
+               'stdio', '-cdrom', iso, '-boot', 'order=d', '-no-reboot']
+        with Popen(cmd, stdin=DEVNULL, stdout=PIPE, stderr=STDOUT) as vm:
+            try:
+                read_until(vm, b'Please press Enter to activate this console.', 75)
+                console(vm, b'')
+                output = console(vm, b'i=0; while [ ! -s /run/lease ] && [ $i -lt 20 ]; '
+                                 b'do sleep 1; i=$((i+1)); done; ip -4 addr; ip route; '
+                                 b'cat /etc/resolv.conf')
+                for expected in (b'inet 10.0.2.15/24', b'default via 10.0.2.2 dev eth0',
+                                 b'nameserver 10.0.2.3'):
+                    if expected not in output:
+                        raise RuntimeError(output.decode(errors='replace'))
+                with gateway(b'gateway OK\n') as host:
+                    if b'gateway OK' not in console(vm, b'wget -T 5 -qO - http://' + host + b'/'):
+                        raise RuntimeError('No TCP route to the gateway')
+            finally:
+                vm.terminate()
+        print('OK: no-ACPI boot with', model, 'reaches DHCP and the gateway')
+
+
 def media_command(tmp, package, uefi, usb, secure_boot):
     iso = package / 'MiniLinux.iso'
     if not iso.is_file() or (package / 'bzImage').exists():
@@ -1829,6 +1857,7 @@ def smoke(tmp, args):
         cmd = media_command(tmp, args.package, args.uefi, args.usb, args.secure_boot)
         if not args.uefi and not args.usb:
             check_bios_cd(args.package / 'MiniLinux.iso')
+            check_no_acpi(args.package / 'MiniLinux.iso')
         if args.virtio:
             cmd.append('--virtio')
     monitor = f'{tmp}/qmp'
