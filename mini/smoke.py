@@ -1248,6 +1248,10 @@ def check_root_app(vm, stream, ppm):
     # click an inert list spot so the window owns the keystrokes.
     screen('files for the EXE test',
            lambda im: im.getpixel((161, 328)) == BUTTON_MARK)
+    # Another window (the browser) sits on top; raise Files and prove it
+    # owns the frame before clicking into it.
+    taskbar(stream, 'files')
+    screen('files on top', lambda im: face(im.getpixel((694, 105))))
     click(stream, 700, 300)
     key(stream, 'ctrl', 'l')
     type_keys(stream, '/home/guest/Apps/Calc.exe')
