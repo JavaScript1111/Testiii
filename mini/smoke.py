@@ -1250,7 +1250,10 @@ def check_root_app(vm, stream, ppm):
            lambda im: im.getpixel((161, 328)) == BUTTON_MARK)
     click(stream, 700, 300)
     key(stream, 'ctrl', 'l')
-    type_keys(stream, '/home/guest/Apps/Calc.exe\n')
+    type_keys(stream, '/home/guest/Apps/Calc.exe')
+    screen('location dialog',
+           lambda im: im.getpixel((400, 152)) == BLUE)
+    key(stream, 'ret')
     screen('Apps directory',
            lambda im: im.getpixel((161, 156)) == BUTTON_MARK)
     key(stream, 'ret')  # Open the highlighted EXE entry.
