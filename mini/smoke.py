@@ -322,10 +322,9 @@ def wait_for_screen(stream, ppm, state, matches, probes=()):
         return '?'
 
     grid = '|'.join(''.join(cell(panel.getpixel((int((i + .5) * w / 32),
-                                                 int((j + .5) * h / 24))))
-                           for i in range(32)) for j in range(24))
-    raise TimeoutError(f'Panel did not show {state}; grid={grid}; '
-                       f'probes={seen}')
+                                                 int((j + .5) * h / 20))))
+                           for i in range(32)) for j in range(20))
+    raise TimeoutError(f'Panel did not show {state}; grid={grid}')
 
 
 def pixels(ppm, rect):
@@ -1263,8 +1262,7 @@ def check_root_app(vm, stream, ppm):
         return face(im.getpixel((674, 101))) and BLUE in line
 
     screen('EXE preview as root', exe_shows,
-           probes=(('mark', (161, 156)), ('cap', (549, 153)),
-                   ('btn', (674, 101)), ('mid', (400, 300))))
+           probes=())
     key(stream, 'ctrl', 'ret')
     processes(vm, True)
     key(stream, 'esc')
