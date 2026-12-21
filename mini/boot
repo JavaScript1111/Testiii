@@ -39,6 +39,7 @@ if [ -x /etc/integrity ]; then
 else
 	broken=1
 	touch /run/system-broken
+	echo 'missing: /etc/integrity' > /run/system-broken.log
 	echo 'Mini Linux: /etc/integrity is missing' > /dev/console
 fi
 if [ "$broken" = 1 ] && [ ! -x /bin/panel ]; then

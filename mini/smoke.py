@@ -130,6 +130,14 @@ def guest_console(vm, args):
         output = console(vm, b'[ -d /run/wpa ] && [ ! -x /run/wpa ]; echo rc=$?')
         if b'\nrc=0\n' not in output:
             raise RuntimeError('Guest can access the private supplicant directory')
+    # The boot integrity check must pass on a pristine image; a failure
+    # names the exact files in the annotation instead of a red screen.
+    output = console(vm, b'if [ -s /run/system-broken.log ]; then '
+                         b'echo INTEGRITY-FAILED; cat /run/system-broken.log; '
+                         b'fi; echo CHECKED')
+    if b'INTEGRITY-FAILED' in output:
+        raise RuntimeError('Boot integrity: ' +
+                           output.decode(errors='replace')[:520])
 
 
 @contextmanager
