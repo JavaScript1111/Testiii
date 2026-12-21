@@ -1243,9 +1243,12 @@ def check_root_app(vm, stream, ppm):
         screen('confirm running as root', lambda im: risk_face(im.getpixel((500, 355))) and
                im.getpixel((688, 550)) == DANGER)
 
-    # Focus must be inside Files: the insert dialog hands focus back to the
-    # desktop, whose Enter would launch the selected icon instead.
-    taskbar(stream, 'files')
+    # The insert dialog hands focus back to the desktop, whose Enter would
+    # launch the selected icon instead. Confirm Files is on screen, then
+    # click an inert list spot so the window owns the keystrokes.
+    screen('files for the EXE test',
+           lambda im: im.getpixel((161, 328)) == BUTTON_MARK)
+    click(stream, 700, 300)
     key(stream, 'ctrl', 'l')
     type_keys(stream, '/home/guest/Apps/Calc.exe\n')
     screen('Apps directory',
