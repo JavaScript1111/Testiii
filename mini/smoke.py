@@ -30,7 +30,7 @@ EDGE = (117, 117, 117)
 GRAY = (218, 218, 218)
 INK = (255, 255, 255)
 WHITE = (255, 255, 255)
-BUTTON = (106, 106, 106)
+BUTTON = (84, 84, 84)
 BUTTON_TEXT = (255, 255, 255)
 BUTTON_OFF = (168, 168, 168)
 BUTTON_RISK = (156, 58, 76)
@@ -43,7 +43,7 @@ BUTTON_MARK = (79, 195, 232)
 # pixel must land inside its band instead of matching one colour.
 def face(px):
     r, g, b = px
-    return r == g == b and 0x4c <= r <= 0x6a
+    return r == g == b and 0x3a <= r <= 0x54
 
 
 def off_face(px):

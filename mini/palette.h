@@ -24,8 +24,8 @@
  * label on a face is white; BUTTON_INK is the dark text for light
  * chips (keycaps) and custom light widgets. Disabled stays legible on
  * its lighter face. */
-#define BUTTON_BG       0x6a6a6a
-#define BUTTON_BG_DEEP  0x4c4c4c
+#define BUTTON_BG       0x545454
+#define BUTTON_BG_DEEP  0x3a3a3a
 #define BUTTON_TEXT     0xffffff
 #define BUTTON_INK      0x222222
 #define BUTTON_OFF      0xa8a8a8
