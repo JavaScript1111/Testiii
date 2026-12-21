@@ -321,9 +321,9 @@ def wait_for_screen(stream, ppm, state, matches, probes=()):
             return 'R'
         return '?'
 
-    grid = '|'.join(''.join(cell(panel.getpixel((int((i + .5) * w / 16),
-                                                 int((j + .5) * h / 12))))
-                           for i in range(16)) for j in range(12))
+    grid = '|'.join(''.join(cell(panel.getpixel((int((i + .5) * w / 32),
+                                                 int((j + .5) * h / 24))))
+                           for i in range(32)) for j in range(24))
     raise TimeoutError(f'Panel did not show {state}; grid={grid}; '
                        f'probes={seen}')
 
