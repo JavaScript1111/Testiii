@@ -545,7 +545,7 @@ def check_broken(vm, stream, ppm, password):
     # titlebar elevate button reopens the root shell it used (the verifier
     # lives with the panel process, which has not restarted yet).
     def diagnosed(text):
-        extra = console(vm, b'cat /tmp/who /tmp/steps /tmp/ir 2>/dev/null; '
+        extra = console(vm, b'cat /tmp/ir 2>/dev/null; '
                             b'ls /run/system-broken* 2>/dev/null; '
                             b'cat /run/system-broken.log 2>/dev/null; '
                             b'echo DUMPED')
@@ -558,14 +558,12 @@ def check_broken(vm, stream, ppm, password):
     type_keys(stream, password + '\n')
     prompt(stream, ppm, root=True)
     console(vm, b'cp /bin/fileops /tmp/fileops.good')
-    # One batch: damage, check (the panel paints red), repair, check. The
-    # panel polls the flag, so the sleep keeps the red screen visible long
-    # enough for the screendump before the repair clears it again. Markers
-    # record how far the batch got for the diagnostics below.
-    type_keys(stream, 'id -u > /tmp/who; echo 1 > /tmp/steps; '
-              'echo damage >> /bin/fileops; /etc/integrity; '
-              'echo 2 > /tmp/steps; sleep 3; cp /tmp/fileops.good /bin/fileops; '
-              'echo 3 > /tmp/steps; /etc/integrity; echo ok > /tmp/ir\n')
+    # Short segments: type_keys fires the keys back to back, and a single
+    # long line loses characters under TCG load (the shell then runs a
+    # truncated command). Each line is small enough to arrive intact;
+    # the shell queues the later ones while integrity blocks it.
+    type_keys(stream, 'echo damage >> /bin/fileops\n')
+    type_keys(stream, '/etc/integrity\n')
     corners = ((15, 15), (785, 15), (15, 585), (785, 585))
     deadline = time() + 60  # sha256 over the whole manifest is slow on TCG.
     while True:
@@ -581,6 +579,11 @@ def check_broken(vm, stream, ppm, password):
         if time() > deadline:
             raise diagnosed('no red screen within 60s')
         sleep(0.3)
+    # The panel ignores input while red; the PTY queues these lines until
+    # the running integrity call returns, then the shell repairs and
+    # re-checks, which clears the flag and brings the desktop back.
+    type_keys(stream, 'sleep 3; cp /tmp/fileops.good /bin/fileops\n')
+    type_keys(stream, '/etc/integrity; echo ok > /tmp/ir\n')
     # Wait for the repair to clear the flag, then leave the terminal the
     # way the following checks expect to find the desktop.
     output = console(vm, b'while [ ! -f /tmp/ir ]; do sleep 1; done; '
