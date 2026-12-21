@@ -1248,7 +1248,8 @@ def check_root_app(vm, stream, ppm):
     key(stream, 'esc')
     key(stream, 'esc')
     taskbar(stream, 'files')
-    screen('files on top', lambda im: face(im.getpixel((694, 105))))
+    screen('files on top',
+           lambda im: im.getpixel((161, 328)) == BUTTON_MARK)
     click(stream, 700, 300)
     key(stream, 'ctrl', 'l')
     type_keys(stream, '/home/guest/Apps/Calc.exe')
