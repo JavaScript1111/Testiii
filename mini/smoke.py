@@ -538,28 +538,70 @@ def check_browser(vm, stream, ppm, *, native=False, net=False):
     print('OK: Browser window, address entry, failed load, grid shortcut')
 
 
-def check_broken(vm, stream, ppm):
+def check_broken(vm, stream, ppm, password):
     # A damaged system file must fail into the full red screen, not a
     # desktop that only looks alive; repairing it brings the panel back.
+    # System files are root-owned, so the damage runs in the graphical
+    # Terminal session established by check_access.
+    def diagnosed(text):
+        extra = console(vm, b'ls /run/system-broken* 2>/dev/null; '
+                            b'cat /run/system-broken.log 2>/dev/null; '
+                            b'cat /tmp/ir 2>/dev/null; echo DUMPED')
+        return RuntimeError(text + ' | ' + extra.decode(errors='replace')[:300])
+
+    def root_badge():
+        qmp(stream, 'screendump', filename=ppm)
+        with Image.open(ppm) as image:
+            w, h = (1024, 768) if image.width >= 1024 and image.height >= 768 \
+                else (800, 600)
+            x, y = (image.width - w) // 2, (image.height - h) // 2
+            panel = image.crop((x, y, x + w, y + h))
+            panel = panel.resize((800, 600), Image.Resampling.NEAREST)
+            return panel.getpixel((688, 550)) == DANGER
+
     # Close whatever page the previous check left open; Esc on an already
     # idle desktop changes nothing.
     for _ in range(4):
         key(stream, 'esc')
     desktop(stream, ppm)
     console(vm, b'cp /bin/fileops /tmp/fileops.good')
-    console(vm, b'echo damage >> /bin/fileops')
-    output = console(vm, b'/etc/integrity; echo rc=$?')
-    if b'\nrc=1\n' not in output:
-        raise RuntimeError(output.decode(errors='replace'))
-    wait_for_screen(stream, ppm, 'damaged system red screen',
-                    lambda im: all(im.getpixel(xy) == BUTTON_RED
-                                   for xy in ((15, 15), (785, 15),
-                                              (15, 585), (785, 585))))
-    console(vm, b'cp /tmp/fileops.good /bin/fileops && rm -f /tmp/fileops.good')
-    output = console(vm, b'/etc/integrity; echo rc=$?')
+    taskbar(stream, 'terminal')
+    sleep(1)
+    if root_badge():
+        # A root shell from the previous check: drop back to the guest.
+        type_keys(stream, 'exit\n')
+        prompt(stream, ppm)
+    else:
+        prompt(stream, ppm)
+    # Same trusted-dialog sequence check_access uses to open a root shell.
+    type_keys(stream, 'su\n')
+    password_dialog(stream, ppm)
+    type_keys(stream, password)
+    key(stream, 'ret')
+    password_dialog(stream, ppm)
+    type_keys(stream, password + 'z\n')
+    password_dialog(stream, ppm, error=True)
+    type_keys(stream, password + '\n' + password + '\n')
+    prompt(stream, ppm, root=True)
+    # One batch: damage, check (the panel paints red), repair, check.
+    # The panel polls the flag, so the sleep keeps the red screen visible
+    # long enough for the screendump before the repair clears it.
+    type_keys(stream, 'echo damage >> /bin/fileops; /etc/integrity; '
+              'sleep 3; cp /tmp/fileops.good /bin/fileops; '
+              '/etc/integrity; echo ok > /tmp/ir\n')
+    try:
+        wait_for_screen(stream, ppm, 'damaged system red screen',
+                        lambda im: all(im.getpixel(xy) == BUTTON_RED
+                                       for xy in ((15, 15), (785, 15),
+                                                  (15, 585), (785, 585))))
+        desktop(stream, ppm)
+    except TimeoutError as exc:
+        raise diagnosed(str(exc)[:180]) from exc
+    output = console(vm, b'test ! -f /run/system-broken && '
+                         b'cmp /bin/fileops /tmp/fileops.good && '
+                         b'rm -f /tmp/fileops.good /tmp/ir; echo rc=$?')
     if b'\nrc=0\n' not in output:
-        raise RuntimeError(output.decode(errors='replace'))
-    desktop(stream, ppm)
+        raise diagnosed(output.decode(errors='replace')[:180])
     print('OK: damaged system fails into the red screen and recovers')
 
 
@@ -2005,7 +2047,9 @@ def smoke(tmp, args):
                         check_artwork(vm, stream, ppm)
                         desktop_controls(vm, stream, ppm)
                         check_studio(vm, stream, ppm)
-                        check_browser(vm, stream, ppm, net=not args.offline)
+                        check_browser(vm, stream, ppm,
+                                      net=not args.offline and
+                                      (args.dual or not args.wifi))
                         check_win32(vm)
                         check_import(vm, stream, ppm, host)
                         check_apps(vm, stream, ppm, lang)
@@ -2014,6 +2058,7 @@ def smoke(tmp, args):
                         check_snake(vm, stream, ppm)
                         if args.offline:
                             check_restarts(vm, stream, ppm, args, password)
+                        check_broken(vm, stream, ppm, password)
                     elif not wifi:
                         # Re-open settings. Only an explicit request can restart DHCP.
                         click(stream, 567, 571)
@@ -2022,7 +2067,6 @@ def smoke(tmp, args):
                         connected(stream, ppm, True)
                         if b'default via 10.0.2.2 dev eth0' not in console(vm, b'ip route'):
                             raise RuntimeError('Failed to restore Ethernet after offline mode')
-                    check_broken(vm, stream, ppm)
                 key(stream, 'f10')
                 if vm.wait(timeout=15):
                     raise RuntimeError('Guest did not power off cleanly')
