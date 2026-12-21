@@ -1237,9 +1237,11 @@ def check_root_app(vm, stream, ppm):
 
     screen('EXE preview as root', lambda im: RED in im.crop((345, 140, 710, 170)).getdata()
            and no_button(im),
-           probes=((161, 156), (674, 101), (675, 104), (694, 105),
-                   (549, 153), (530, 148), (570, 158), (688, 550),
-                   (400, 300), (30, 300)))
+           probes=(('mark', (161, 156)), ('pebtn', (674, 101)),
+                   ('p675', (675, 104)), ('p694', (694, 105)),
+                   ('red1', (549, 153)), ('red2', (530, 148)),
+                   ('red3', (570, 158)), ('bottom', (688, 550)),
+                   ('mid', (400, 300)), ('left', (30, 300))))
     key(stream, 'ctrl', 'ret')
     processes(vm, True)
     key(stream, 'esc')
