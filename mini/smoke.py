@@ -564,6 +564,9 @@ def check_broken(vm, stream, ppm, password):
     # the shell queues the later ones while integrity blocks it.
     type_keys(stream, 'echo damage >> /bin/fileops\n')
     type_keys(stream, '/etc/integrity\n')
+    # Queued behind the running integrity call: repair, re-check, marker.
+    type_keys(stream, 'sleep 3; cp /tmp/fileops.good /bin/fileops\n')
+    type_keys(stream, '/etc/integrity; echo ok > /tmp/ir\n')
     corners = ((15, 15), (785, 15), (15, 585), (785, 585))
     deadline = time() + 60  # sha256 over the whole manifest is slow on TCG.
     while True:
@@ -578,12 +581,11 @@ def check_broken(vm, stream, ppm, password):
                 break
         if time() > deadline:
             raise diagnosed('no red screen within 60s')
+        # The idle panel sleeps in glfwWaitEventsTimeout until its next
+        # clock tick; a mouse move wakes it so it re-checks the flag.
+        qmp(stream, 'input-send-event',
+            events=pointer(400 + int(time() * 10) % 3, 300))
         sleep(0.3)
-    # The panel ignores input while red; the PTY queues these lines until
-    # the running integrity call returns, then the shell repairs and
-    # re-checks, which clears the flag and brings the desktop back.
-    type_keys(stream, 'sleep 3; cp /tmp/fileops.good /bin/fileops\n')
-    type_keys(stream, '/etc/integrity; echo ok > /tmp/ir\n')
     # Wait for the repair to clear the flag, then leave the terminal the
     # way the following checks expect to find the desktop.
     output = console(vm, b'while [ ! -f /tmp/ir ]; do sleep 1; done; '
