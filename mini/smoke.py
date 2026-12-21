@@ -549,7 +549,16 @@ def check_broken(vm, stream, ppm, password):
                             b'ls /run/system-broken* 2>/dev/null; '
                             b'cat /run/system-broken.log 2>/dev/null; '
                             b'echo DUMPED')
-        return RuntimeError(text + ' | ' + extra.decode(errors='replace')[:300])
+        with Image.open(ppm) as image:
+            w, h = (1024, 768) if image.width >= 1024 and image.height >= 768 \
+                else (800, 600)
+            x, y = (image.width - w) // 2, (image.height - h) // 2
+            panel = image.crop((x, y, x + w, y + h))
+            panel = panel.resize((800, 600), Image.Resampling.NEAREST)
+            spots = [panel.getpixel(p) for p in
+                     ((15, 15), (785, 15), (15, 585), (785, 585), (400, 300))]
+        return RuntimeError(text + ' | ' + extra.decode(errors='replace')[:200] +
+                            f' | pixels={spots}')
 
     taskbar(stream, 'terminal')
     prompt(stream, ppm)
@@ -558,14 +567,18 @@ def check_broken(vm, stream, ppm, password):
     type_keys(stream, password + '\n')
     prompt(stream, ppm, root=True)
     console(vm, b'cp /bin/fileops /tmp/fileops.good')
-    # Short segments: type_keys fires the keys back to back, and a single
-    # long line loses characters under TCG load (the shell then runs a
-    # truncated command). Each line is small enough to arrive intact;
-    # the shell queues the later ones while integrity blocks it.
+    # Short segments with pauses: type_keys fires the keys back to back,
+    # and long or back-to-back lines lose characters under TCG load (the
+    # shell then runs a truncated command). The shell queues each line
+    # while integrity blocks it.
     type_keys(stream, 'echo damage >> /bin/fileops\n')
+    sleep(1)
     type_keys(stream, '/etc/integrity\n')
-    # Queued behind the running integrity call: repair, re-check, marker.
-    type_keys(stream, 'sleep 3; cp /tmp/fileops.good /bin/fileops\n')
+    sleep(1)
+    # Queued behind the running integrity call: a long repair window, the
+    # re-check, and a marker for the diagnostics.
+    type_keys(stream, 'sleep 8; cp /tmp/fileops.good /bin/fileops\n')
+    sleep(1)
     type_keys(stream, '/etc/integrity; echo ok > /tmp/ir\n')
     corners = ((15, 15), (785, 15), (15, 585), (785, 585))
     deadline = time() + 60  # sha256 over the whole manifest is slow on TCG.
@@ -582,9 +595,9 @@ def check_broken(vm, stream, ppm, password):
         if time() > deadline:
             raise diagnosed('no red screen within 60s')
         # The idle panel sleeps in glfwWaitEventsTimeout until its next
-        # clock tick; a mouse move wakes it so it re-checks the flag.
-        qmp(stream, 'input-send-event',
-            events=pointer(400 + int(time() * 10) % 3, 300))
+        # clock tick; a click on empty wallpaper wakes it so it re-checks
+        # the flag without disturbing the terminal.
+        click(stream, 60, 500)
         sleep(0.3)
     # Wait for the repair to clear the flag, then leave the terminal the
     # way the following checks expect to find the desktop.
