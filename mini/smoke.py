@@ -306,8 +306,27 @@ def wait_for_screen(stream, ppm, state, matches, probes=()):
     # Keep the diagnosis numeric: the annotation must never carry guest text.
     top = sorted(panel.getcolors(w * h), reverse=True)[:6]
     seen = {name: panel.getpixel(point) for name, point in probes}
+
+    def cell(px):
+        r, g, b = px
+        if r > 240 and g > 240 and b > 240:
+            return 'W'
+        if r < 25 and g < 25 and b < 25:
+            return 'K'
+        if r == g == b:
+            return 'dcfml'[0 if r < 46 else 1 if r < 58 else 2 if r <= 84
+                           else 3 if r <= 160 else 4]
+        if b > r + 30 and b > 70:
+            return 'B'
+        if r > g + 40 and r > b + 40:
+            return 'R'
+        return '?'
+
+    grid = '|'.join(''.join(cell(panel.getpixel((int((i + .5) * w / 16),
+                                                 int((j + .5) * h / 12))))
+                           for i in range(16)) for j in range(12))
     raise TimeoutError(f'Panel did not show {state}; probes={seen}; '
-                       f'top={[rgb for _, rgb in top]}')
+                       f'top={[rgb for _, rgb in top]}; grid={grid}')
 
 
 def pixels(ppm, rect):
