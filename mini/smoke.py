@@ -228,7 +228,8 @@ def type_keys(stream, text):
             '&': ('shift', '7'), '/': ('slash',), '!': ('shift', '1'), '$': ('shift', '4'),
             '.': ('dot',), '(': ('shift', '9'), ')': ('shift', '0'), '*': ('shift', '8'),
             '"': ('shift', 'apostrophe'), '=': ('equal',), '-': ('minus',),
-            '{': ('shift', 'bracket_left'), '}': ('shift', 'bracket_right')}
+            '{': ('shift', 'bracket_left'), '}': ('shift', 'bracket_right'),
+            ':': ('shift', 'semicolon')}
     for ch in text:
         if ch.isupper():
             key(stream, 'shift', ch.lower())
@@ -487,7 +488,7 @@ def check_artwork(vm, stream, ppm):
                     lambda im: all(colorful(im, 171 + 42 * i) for i in range(len(APPS))))
 
 
-def check_browser(vm, stream, ppm, *, native=False):
+def check_browser(vm, stream, ppm, *, native=False, net=False):
     def screen(state, matches):
         wait_for_screen(stream, ppm, state, matches)
 
@@ -511,7 +512,45 @@ def check_browser(vm, stream, ppm, *, native=False):
     key(stream, 'esc')
     desktop(stream, ppm)
     desktop_client(vm, 'Browser', False)
+    if net:
+        # One real page over the real network path: the gateway serves it.
+        with gateway(b'<html><body><p>MINI-LOCAL-PAGE</p></body></html>') as host:
+            click(stream, 350, 305)
+            desktop_client(vm, 'Browser', native=native)
+            type_keys(stream, 'http://' + host.decode() + '/\n')
+            screen('browser local page',
+                   lambda im: RED not in im.crop((146, 489, 640, 506)).getdata() and
+                   sum(1 for px in im.crop((146, 149, 640, 489)).getdata()
+                       if min(px) >= 200) > 30)
+            click(stream, 741, 66)
+            desktop(stream, ppm)
+            desktop_client(vm, 'Browser', False)
     print('OK: Browser window, address entry, failed load, grid shortcut')
+
+
+def check_broken(vm, stream, ppm):
+    # A damaged system file must fail into the full red screen, not a
+    # desktop that only looks alive; repairing it brings the panel back.
+    # Close whatever page the previous check left open; Esc on an already
+    # idle desktop changes nothing.
+    for _ in range(4):
+        key(stream, 'esc')
+    desktop(stream, ppm)
+    console(vm, b'cp /bin/fileops /tmp/fileops.good')
+    console(vm, b'echo damage >> /bin/fileops')
+    output = console(vm, b'/etc/integrity; echo rc=$?')
+    if b'\nrc=1\n' not in output:
+        raise RuntimeError(output.decode(errors='replace'))
+    wait_for_screen(stream, ppm, 'damaged system red screen',
+                    lambda im: all(im.getpixel(xy) == BUTTON_RED
+                                   for xy in ((15, 15), (785, 15),
+                                              (15, 585), (785, 585))))
+    console(vm, b'cp /tmp/fileops.good /bin/fileops && rm -f /tmp/fileops.good')
+    output = console(vm, b'/etc/integrity; echo rc=$?')
+    if b'\nrc=0\n' not in output:
+        raise RuntimeError(output.decode(errors='replace'))
+    desktop(stream, ppm)
+    print('OK: damaged system fails into the red screen and recovers')
 
 
 def check_gpu_policy(tmp, folder):
@@ -1956,7 +1995,7 @@ def smoke(tmp, args):
                         check_artwork(vm, stream, ppm)
                         desktop_controls(vm, stream, ppm)
                         check_studio(vm, stream, ppm)
-                        check_browser(vm, stream, ppm)
+                        check_browser(vm, stream, ppm, net=not args.offline)
                         check_win32(vm)
                         check_import(vm, stream, ppm, host)
                         check_apps(vm, stream, ppm, lang)
@@ -1973,6 +2012,7 @@ def smoke(tmp, args):
                         connected(stream, ppm, True)
                         if b'default via 10.0.2.2 dev eth0' not in console(vm, b'ip route'):
                             raise RuntimeError('Failed to restore Ethernet after offline mode')
+                    check_broken(vm, stream, ppm)
                 key(stream, 'f10')
                 if vm.wait(timeout=15):
                     raise RuntimeError('Guest did not power off cleanly')

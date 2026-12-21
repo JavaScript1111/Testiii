@@ -347,6 +347,90 @@ firmware LICENCE.rtlwifi_firmware.txt a61351665b4f264f6c631364f85b907d8f8f41f8b3
 firmware mt7601u.bin 4511b1d840e22aea2bf5fdca419c91c0d94cbfb291b9ac4f8be6d9100d1a7046
 firmware LICENCE.ralink_a_mediatek_company_firmware 8568352b57f3574f9d5b2753cdb7c6e5eb2b79e82fbb9c9ba6566947467ef508
 
+# A damaged or half-deleted system must fail into the red screen. Ship the
+# checker, a manifest of every static file, and a raw fallback frame for
+# the case where /bin/panel itself is gone.
+cat > "$work/integrity" <<'INTEGRITY'
+#!/bin/sh
+# Compare the running system with the manifest baked in at build time.
+rm -f /run/system-broken /run/system-broken.log
+bad=0
+while read -r path; do
+	if [ ! -e "$path" ]; then
+		echo "missing: $path" >> /run/system-broken.log
+		bad=1
+	fi
+done < /etc/system.list
+out=$(sha256sum -c /etc/system.sha256 2>&1)
+rc=$?
+if [ "$rc" != 0 ]; then
+	printf '%s\n' "$out" | grep -v ': OK$' >> /run/system-broken.log
+	bad=1
+fi
+if [ "$bad" = 1 ]; then
+	touch /run/system-broken
+	echo 'Mini Linux: system integrity check failed' > /dev/console
+	exit 1
+fi
+exit 0
+INTEGRITY
+echo "file /etc/integrity $work/integrity 0755 0 0" >> "$list"
+
+python3 - "$work/broken.raw" <<'RAW'
+import sys
+from PIL import Image, ImageDraw, ImageFont
+
+path = sys.argv[1]
+width, height = 1024, 768
+image = Image.new('RGB', (width, height), (0x94, 0x15, 0x2a))
+draw = ImageDraw.Draw(image)
+try:
+    head = ImageFont.truetype('DejaVuSans-Bold.ttf', 44)
+    body = ImageFont.truetype('DejaVuSans.ttf', 26)
+except OSError:
+    head = body = ImageFont.load_default()
+lines = [('Системные файлы повреждены', head),
+         ('Переустановите образ — перезагрузка не поможет.', body)]
+y = height // 2 - 70
+for label, face in lines:
+    box = draw.textbbox((0, 0), label, font=face)
+    draw.text(((width - (box[2] - box[0])) // 2, y), label, font=face,
+              fill=(255, 255, 255))
+    y += box[3] - box[1] + 26
+# x86 frame buffers are little-endian XRGB: B, G, R, X per pixel.
+rgb = image.tobytes()
+out = bytearray(len(rgb) // 3 * 4)
+out[0::4] = rgb[2::3]
+out[1::4] = rgb[1::3]
+out[2::4] = rgb[0::3]
+with open(path, 'wb') as raw:
+    raw.write(out)
+RAW
+echo "file /etc/broken.raw $work/broken.raw 0644 0 0" >> "$list"
+
+# Manifest of every static system file. User areas and bulky data stay out:
+# importing an exe or editing a document must never read as damage.
+manifest=$work/system.sha256
+paths=$work/system.list
+: > "$manifest"
+: > "$paths"
+while read -r kind dest src rest; do
+	case "$kind" in
+	file|slink) ;;
+	*) continue ;;
+	esac
+	case "$dest" in
+	/run/*|/tmp/*|/home/*|/root/*|/Apps/*|/lib/firmware/*|/usr/share/icons/*) continue ;;
+	/etc/system.sha256|/etc/system.list) continue ;;
+	esac
+	printf '%s\n' "$dest" >> "$paths"
+	if [ "$kind" = file ]; then
+		printf '%s  %s\n' "$(sha256sum "$src" | cut -d ' ' -f1)" "$dest" >> "$manifest"
+	fi
+done < "$list"
+echo "file /etc/system.sha256 $manifest 0644 0 0" >> "$list"
+echo "file /etc/system.list $paths 0644 0 0" >> "$list"
+
 update_input "$kernel/rootfs.list"
 echo '4/4  Linux x86-64'
 "${kmake[@]}" KCONFIG_ALLCONFIG="$root/mini/kernel.config" allnoconfig

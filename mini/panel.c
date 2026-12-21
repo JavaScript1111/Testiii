@@ -5,6 +5,7 @@
 #include <locale.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/sysinfo.h>
 #include <unistd.h>
@@ -1021,10 +1022,39 @@ static void draw(void)
 		dirty |= PAGE;
 }
 
+/* A damaged system fails here instead of drawing a half-working desktop.
+ * /etc/integrity leaves /run/system-broken behind, so repairing the files
+ * from the root shell clears the flag and the desktop comes back.
+ */
+static void broken_screen(void)
+{
+	char line[200];
+	wchar_t wide[200];
+	FILE *log = fopen("/run/system-broken.log", "r");
+	int y = 300;
+
+	box(RECT(0, 0, WIDTH, HEIGHT), 0, BUTTON_RED);
+	center(TITLE, RECT(0, 150, WIDTH, 48), WHITE, tr(BROKEN_TITLE));
+	center(BODY, RECT(0, 210, WIDTH, 32), WHITE, tr(BROKEN_HELP));
+	if (log) {
+		center(DETAIL, RECT(0, 262, WIDTH, 24), WHITE, tr(BROKEN_DETAIL));
+		while (y < HEIGHT - 40 && fgets(line, sizeof(line), log)) {
+			line[strcspn(line, "\n")] = '\0';
+			if (mbstowcs(wide, line, sizeof(wide) / sizeof(wide[0])) == (size_t)-1)
+				continue;
+			center(DETAIL, RECT(0, y, WIDTH, 20), WHITE, wide);
+			y += 22;
+		}
+		fclose(log);
+	}
+	present(RECT(0, 0, WIDTH, HEIGHT));
+}
+
 int main(void)
 {
 	GLFWwindow *window;
 	struct sysinfo info;
+	bool broken_seen = false;
 
 	setlocale(LC_CTYPE, "C.UTF-8");
 	channel = network_start();
@@ -1054,6 +1084,17 @@ int main(void)
 		bool root = desktop_root();
 		double timeout, begin;
 
+		/* A failed integrity check owns the screen until it passes again. */
+		if (!access("/run/system-broken", F_OK)) {
+			broken_seen = true;
+			broken_screen();
+			glfwWaitEventsTimeout(1);
+			continue;
+		}
+		if (broken_seen) {
+			broken_seen = false;
+			dirty |= PAGE;
+		}
 		if (client_failed(NETWORK) && page != DESKTOP && page != LANGUAGE)
 			change_page(HOME);
 		if (fb_ready(WATCH_NET))

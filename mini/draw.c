@@ -204,10 +204,8 @@ uint32_t button_box(struct rect r, int radius, enum button_style style)
 {
 	struct rect face = r;
 
-	/* On hover grow only the painted face by two layout units; labels,
-	 * the chosen mark and hit tests keep the layout rectangle. */
-	if (style != DISABLED_BUTTON && contains(r, hot_x, hot_y))
-		r = RECT(r.x - 2, r.y - 2, r.w + 4, r.h + 4);
+	/* The painted face stays exactly at the layout rectangle: pressing a
+	 * button must not resize it under the pointer. */
 	if (style == DISABLED_BUTTON) {
 		shade_at(r, radius, BUTTON_OFF, BUTTON_OFF_DEEP, r.y, r.h);
 		return BUTTON_DIM;

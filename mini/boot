@@ -30,6 +30,25 @@ else
 	fi
 fi
 
+# A damaged or half-deleted system must fail into the red screen instead
+# of a desktop that only looks alive. The panel watches the same flag, so
+# repairing the files from the root shell brings the desktop back.
+broken=0
+if [ -x /etc/integrity ]; then
+	/etc/integrity || broken=1
+else
+	broken=1
+	touch /run/system-broken
+	echo 'Mini Linux: /etc/integrity is missing' > /dev/console
+fi
+if [ "$broken" = 1 ] && [ ! -x /bin/panel ]; then
+	echo 'Mini Linux: system files damaged' > /dev/console
+	cat /etc/broken.raw > /dev/fb0 2>/dev/null
+	while :; do
+		sleep 60
+	done
+fi
+
 ip link set lo up
 if [ -d /sys/class/net/eth0 ]; then
 	ip link set eth0 up

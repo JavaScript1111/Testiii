@@ -20,6 +20,10 @@ MSG(PAGE_FAILED, "The page did not load.", "Страница не загрузи
 MSG(PAGE_EMPTY, "The page has no text.", "На странице нет текста.")
 MSG(PAGE_LONG, "Page truncated.", "Страница обрезана.")
 MSG(PAGE_ADDRESS, "Only http and https addresses.", "Только адреса http и https.")
+MSG(BROKEN_TITLE, "System files are damaged", "Системные файлы повреждены")
+MSG(BROKEN_HELP, "Reinstall the image; a restart will not help.",
+    "Переустановите образ; перезагрузка не поможет.")
+MSG(BROKEN_DETAIL, "Failed checks:", "Ошибки проверки:")
 MSG(FROM_PC, "From computer", "С компьютера")
 MSG(IMPORT_GUEST, "Use F6 in Files or Terminal.", "Нажмите F6 в Файлах или Терминале.")
 MSG(IMPORT_EXISTS, "Already in Apps. Rename the source file.", "Уже в Apps. Переименуйте исходный файл.")
