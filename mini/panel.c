@@ -1112,6 +1112,12 @@ int main(void)
 		/* A frame budget includes the paint and scanout, not just sleep. */
 		if (!dirty) {
 			timeout -= glfwGetTime() - begin;
+			/* Never sleep past the next broken-flag check: the clock
+			 * may want a whole minute, but a damaged system must own
+			 * the screen within a second of the flag appearing.
+			 */
+			if (timeout > 1)
+				timeout = 1;
 			glfwWaitEventsTimeout(timeout > 0 ? timeout : 0);
 		}
 	}

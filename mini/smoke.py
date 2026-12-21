@@ -548,7 +548,7 @@ def check_broken(vm, stream, ppm, password):
         extra = console(vm, b'cat /tmp/ir 2>/dev/null; '
                             b'ls /run/system-broken* 2>/dev/null; '
                             b'cat /run/system-broken.log 2>/dev/null; '
-                            b'echo DUMPED')
+                            b'pidof panel; echo DUMPED')
         with Image.open(ppm) as image:
             w, h = (1024, 768) if image.width >= 1024 and image.height >= 768 \
                 else (800, 600)
@@ -579,7 +579,9 @@ def check_broken(vm, stream, ppm, password):
     # re-check, and a marker for the diagnostics.
     type_keys(stream, 'sleep 8; cp /tmp/fileops.good /bin/fileops\n')
     sleep(1)
-    type_keys(stream, '/etc/integrity; echo ok > /tmp/ir\n')
+    type_keys(stream, '/etc/integrity\n')
+    sleep(1)
+    type_keys(stream, 'echo ok > /tmp/ir\n')
     corners = ((15, 15), (785, 15), (15, 585), (785, 585))
     deadline = time() + 60  # sha256 over the whole manifest is slow on TCG.
     while True:
@@ -594,10 +596,6 @@ def check_broken(vm, stream, ppm, password):
                 break
         if time() > deadline:
             raise diagnosed('no red screen within 60s')
-        # The idle panel sleeps in glfwWaitEventsTimeout until its next
-        # clock tick; a click on empty wallpaper wakes it so it re-checks
-        # the flag without disturbing the terminal.
-        click(stream, 60, 500)
         sleep(0.3)
     # Wait for the repair to clear the flag, then leave the terminal the
     # way the following checks expect to find the desktop.
