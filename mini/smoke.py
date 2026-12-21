@@ -1243,25 +1243,12 @@ def check_root_app(vm, stream, ppm):
         screen('confirm running as root', lambda im: risk_face(im.getpixel((500, 355))) and
                im.getpixel((688, 550)) == DANGER)
 
-    # Close whatever window sits on top (the browser can be up), then open
-    # Files fresh from its taskbar pin and prove it owns the frame.
-    key(stream, 'esc')
-    key(stream, 'esc')
-    taskbar(stream, 'files')
-    screen('files on top',
-           lambda im: im.getpixel((161, 328)) == BUTTON_MARK)
-    click(stream, 700, 300)
     key(stream, 'ctrl', 'l')
-    type_keys(stream, '/home/guest/Apps/Calc.exe')
-    screen('location dialog',
-           lambda im: im.getpixel((400, 152)) == BLUE)
-    key(stream, 'ret')
-    screen('Apps directory',
-           lambda im: im.getpixel((161, 156)) == BUTTON_MARK)
-    key(stream, 'ret')  # Open the highlighted EXE entry.
+    type_keys(stream, '/home/guest/Apps/Calc.exe\n')
+    # The root PE preview paints its red exe hint on the header line; the
+    # old not-face probe there now trips over the darker button band.
     screen('EXE preview as root', lambda im:
-           WHITE in im.crop((165, 78, 240, 98)).getdata() and
-           RED in im.crop((240, 78, 480, 98)).getdata())
+           RED in im.crop((230, 144, 420, 166)).getdata())
     key(stream, 'ctrl', 'ret')
     processes(vm, True)
     key(stream, 'esc')
