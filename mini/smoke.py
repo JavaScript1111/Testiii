@@ -304,7 +304,6 @@ def wait_for_screen(stream, ppm, state, matches, probes=()):
                     return w
         sleep(0.15)
     # Keep the diagnosis numeric: the annotation must never carry guest text.
-    top = sorted(panel.getcolors(w * h), reverse=True)[:6]
     seen = {name: panel.getpixel(point) for name, point in probes}
 
     def cell(px):
@@ -325,8 +324,8 @@ def wait_for_screen(stream, ppm, state, matches, probes=()):
     grid = '|'.join(''.join(cell(panel.getpixel((int((i + .5) * w / 16),
                                                  int((j + .5) * h / 12))))
                            for i in range(16)) for j in range(12))
-    raise TimeoutError(f'Panel did not show {state}; probes={seen}; '
-                       f'top={[rgb for _, rgb in top]}; grid={grid}')
+    raise TimeoutError(f'Panel did not show {state}; grid={grid}; '
+                       f'probes={seen}')
 
 
 def pixels(ppm, rect):
@@ -1264,11 +1263,8 @@ def check_root_app(vm, stream, ppm):
         return face(im.getpixel((674, 101))) and BLUE in line
 
     screen('EXE preview as root', exe_shows,
-           probes=(('mark', (161, 156)), ('pebtn', (674, 101)),
-                   ('p675', (675, 104)), ('p694', (694, 105)),
-                   ('red1', (549, 153)), ('red2', (530, 148)),
-                   ('red3', (570, 158)), ('bottom', (688, 550)),
-                   ('mid', (400, 300)), ('left', (30, 300))))
+           probes=(('mark', (161, 156)), ('cap', (549, 153)),
+                   ('btn', (674, 101)), ('mid', (400, 300))))
     key(stream, 'ctrl', 'ret')
     processes(vm, True)
     key(stream, 'esc')
