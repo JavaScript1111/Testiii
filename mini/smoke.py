@@ -541,9 +541,9 @@ def check_browser(vm, stream, ppm, *, native=False, net=False):
 def check_broken(vm, stream, ppm, password):
     # A damaged system file must fail into the full red screen, not a
     # desktop that only looks alive; repairing it brings the panel back.
-    # check_access stored the root password, so a fresh Terminal plus F8
-    # reopens the root shell it used (the verifier lives with the panel
-    # process, which has not restarted yet).
+    # check_access stored the root password, so a fresh Terminal plus the
+    # titlebar elevate button reopens the root shell it used (the verifier
+    # lives with the panel process, which has not restarted yet).
     def diagnosed(text):
         extra = console(vm, b'ls /run/system-broken* 2>/dev/null; '
                             b'cat /run/system-broken.log 2>/dev/null; '
@@ -552,7 +552,7 @@ def check_broken(vm, stream, ppm, password):
 
     taskbar(stream, 'terminal')
     prompt(stream, ppm)
-    key(stream, 'f8')
+    click(stream, 594, 40)  # The same titlebar button Files uses to elevate.
     password_dialog(stream, ppm)
     type_keys(stream, password + '\n')
     prompt(stream, ppm, root=True)
