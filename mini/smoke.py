@@ -321,9 +321,9 @@ def wait_for_screen(stream, ppm, state, matches, probes=()):
             return 'R'
         return '?'
 
-    grid = '|'.join(''.join(cell(panel.getpixel((int((i + .5) * w / 32),
+    grid = '|'.join(''.join(cell(panel.getpixel((int((i + .5) * w / 16),
                                                  int((j + .5) * h / 20))))
-                           for i in range(32)) for j in range(20))
+                           for i in range(16)) for j in range(20))
     raise TimeoutError(f'Panel did not show {state}; grid={grid}')
 
 
@@ -1243,26 +1243,17 @@ def check_root_app(vm, stream, ppm):
         screen('confirm running as root', lambda im: risk_face(im.getpixel((500, 355))) and
                im.getpixel((688, 550)) == DANGER)
 
+    # Focus must be inside Files: the insert dialog hands focus back to the
+    # desktop, whose Enter would launch the selected icon instead.
+    taskbar(stream, 'files')
     key(stream, 'ctrl', 'l')
     type_keys(stream, '/home/guest/Apps/Calc.exe\n')
-
-    def no_button(im):
-        # A solid face contributes hundreds of top-band pixels; glyph edges
-        # contribute a handful, so counting beats probing one text pixel.
-        return sum(1 for px in im.crop((640, 92, 760, 116)).getdata()
-                   if face(px)) < 100
-
-    def exe_shows(im):
-        # The file worker either fails (red failure line, no normal face
-        # under the toolbar) or comes up and renders the PE preview (blue
-        # caption with its own face button). Ctrl+Enter proceeds from both.
-        line = im.crop((345, 140, 710, 170)).getdata()
-        if RED in line:
-            return no_button(im)
-        return face(im.getpixel((674, 101))) and BLUE in line
-
-    screen('EXE preview as root', exe_shows,
-           probes=())
+    screen('Apps directory',
+           lambda im: im.getpixel((161, 156)) == BUTTON_MARK)
+    key(stream, 'ret')  # Open the highlighted EXE entry.
+    screen('EXE preview as root', lambda im:
+           WHITE in im.crop((165, 78, 240, 98)).getdata() and
+           RED in im.crop((240, 78, 480, 98)).getdata())
     key(stream, 'ctrl', 'ret')
     processes(vm, True)
     key(stream, 'esc')
