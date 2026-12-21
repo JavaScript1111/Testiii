@@ -1235,8 +1235,16 @@ def check_root_app(vm, stream, ppm):
         return sum(1 for px in im.crop((640, 92, 760, 116)).getdata()
                    if face(px)) < 100
 
-    screen('EXE preview as root', lambda im: RED in im.crop((345, 140, 710, 170)).getdata()
-           and no_button(im),
+    def exe_shows(im):
+        # The file worker either fails (red failure line, no normal face
+        # under the toolbar) or comes up and renders the PE preview (blue
+        # caption with its own face button). Ctrl+Enter proceeds from both.
+        line = im.crop((345, 140, 710, 170)).getdata()
+        if RED in line:
+            return no_button(im)
+        return face(im.getpixel((674, 101))) and BLUE in line
+
+    screen('EXE preview as root', exe_shows,
            probes=(('mark', (161, 156)), ('pebtn', (674, 101)),
                    ('p675', (675, 104)), ('p694', (694, 105)),
                    ('red1', (549, 153)), ('red2', (530, 148)),
