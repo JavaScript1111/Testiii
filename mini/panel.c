@@ -1034,10 +1034,10 @@ static void broken_screen(void)
 	int y = 300;
 
 	box(RECT(0, 0, WIDTH, HEIGHT), 0, BUTTON_RED);
-	center(TITLE, RECT(0, 150, WIDTH, 48), WHITE, tr(BROKEN_TITLE));
-	center(BODY, RECT(0, 210, WIDTH, 32), WHITE, tr(BROKEN_HELP));
+	center(TITLE, RECT(0, 150, WIDTH, 48), WHITE, tr(UI_BROKEN_TITLE));
+	center(BODY, RECT(0, 210, WIDTH, 32), WHITE, tr(UI_BROKEN_HELP));
 	if (log) {
-		center(DETAIL, RECT(0, 262, WIDTH, 24), WHITE, tr(BROKEN_DETAIL));
+		center(DETAIL, RECT(0, 262, WIDTH, 24), WHITE, tr(UI_BROKEN_DETAIL));
 		while (y < HEIGHT - 40 && fgets(line, sizeof(line), log)) {
 			line[strcspn(line, "\n")] = '\0';
 			if (mbstowcs(wide, line, sizeof(wide) / sizeof(wide[0])) == (size_t)-1)
