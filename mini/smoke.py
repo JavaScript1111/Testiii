@@ -538,17 +538,23 @@ def check_browser(vm, stream, ppm, *, native=False, net=False):
     print('OK: Browser window, address entry, failed load, grid shortcut')
 
 
-def check_broken(vm, stream, ppm):
+def check_broken(vm, stream, ppm, password):
     # A damaged system file must fail into the full red screen, not a
     # desktop that only looks alive; repairing it brings the panel back.
-    # check_access leaves a root Terminal session open — reuse it instead
-    # of authenticating again (the verifier does not survive restarts).
+    # check_access stored the root password, so a fresh Terminal plus F8
+    # reopens the root shell it used (the verifier lives with the panel
+    # process, which has not restarted yet).
     def diagnosed(text):
         extra = console(vm, b'ls /run/system-broken* 2>/dev/null; '
                             b'cat /run/system-broken.log 2>/dev/null; '
                             b'cat /tmp/ir 2>/dev/null; echo DUMPED')
         return RuntimeError(text + ' | ' + extra.decode(errors='replace')[:300])
 
+    taskbar(stream, 'terminal')
+    prompt(stream, ppm)
+    key(stream, 'f8')
+    password_dialog(stream, ppm)
+    type_keys(stream, password + '\n')
     prompt(stream, ppm, root=True)
     console(vm, b'cp /bin/fileops /tmp/fileops.good')
     # One batch: damage, check (the panel paints red), repair, check. The
@@ -2010,7 +2016,7 @@ def smoke(tmp, args):
                     key(stream, 'esc')
                     desktop(stream, ppm)
                     password = check_access(vm, stream, ppm)
-                    check_broken(vm, stream, ppm)
+                    check_broken(vm, stream, ppm, password)
                     check_restarts(vm, stream, ppm, args, password)
                 if not args.package:
                     if args.offline:
@@ -2032,7 +2038,7 @@ def smoke(tmp, args):
                         check_apps(vm, stream, ppm, lang)
                         check_workspace(vm, stream, ppm)
                         password = check_access(vm, stream, ppm)
-                        check_broken(vm, stream, ppm)
+                        check_broken(vm, stream, ppm, password)
                         check_snake(vm, stream, ppm)
                         if args.offline:
                             check_restarts(vm, stream, ppm, args, password)
