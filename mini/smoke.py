@@ -538,57 +538,22 @@ def check_browser(vm, stream, ppm, *, native=False, net=False):
     print('OK: Browser window, address entry, failed load, grid shortcut')
 
 
-def check_broken(vm, stream, ppm, password):
+def check_broken(vm, stream, ppm):
     # A damaged system file must fail into the full red screen, not a
     # desktop that only looks alive; repairing it brings the panel back.
-    # System files are root-owned, so the damage runs in the graphical
-    # Terminal session established by check_access.
+    # check_access leaves a root Terminal session open — reuse it instead
+    # of authenticating again (the verifier does not survive restarts).
     def diagnosed(text):
         extra = console(vm, b'ls /run/system-broken* 2>/dev/null; '
                             b'cat /run/system-broken.log 2>/dev/null; '
                             b'cat /tmp/ir 2>/dev/null; echo DUMPED')
         return RuntimeError(text + ' | ' + extra.decode(errors='replace')[:300])
 
-    def root_badge():
-        qmp(stream, 'screendump', filename=ppm)
-        with Image.open(ppm) as image:
-            w, h = (1024, 768) if image.width >= 1024 and image.height >= 768 \
-                else (800, 600)
-            x, y = (image.width - w) // 2, (image.height - h) // 2
-            panel = image.crop((x, y, x + w, y + h))
-            panel = panel.resize((800, 600), Image.Resampling.NEAREST)
-            return panel.getpixel((688, 550)) == DANGER
-
-    # Close whatever page the previous check left open; Esc on an already
-    # idle desktop changes nothing.
-    for _ in range(4):
-        key(stream, 'esc')
-    desktop(stream, ppm)
-    console(vm, b'cp /bin/fileops /tmp/fileops.good')
-    taskbar(stream, 'terminal')
-    sleep(1)
-    if root_badge():
-        # A root shell from the previous check: drop back to the guest.
-        type_keys(stream, 'exit\n')
-        prompt(stream, ppm)
-    else:
-        prompt(stream, ppm)
-    # Same trusted-dialog sequence check_access uses to open a root shell.
-    type_keys(stream, 'su\n')
-    password_dialog(stream, ppm)
-    type_keys(stream, password)
-    wait_for_screen(stream, ppm, 'masked root password',
-                    lambda im: all(im.getpixel((171 + 7 * i, 342)) == INK
-                                   for i in range(len(password))))
-    key(stream, 'ret')
-    password_dialog(stream, ppm)
-    type_keys(stream, password + 'z\n')
-    password_dialog(stream, ppm, error=True)
-    type_keys(stream, password + '\n' + password + '\n')
     prompt(stream, ppm, root=True)
-    # One batch: damage, check (the panel paints red), repair, check.
-    # The panel polls the flag, so the sleep keeps the red screen visible
-    # long enough for the screendump before the repair clears it.
+    console(vm, b'cp /bin/fileops /tmp/fileops.good')
+    # One batch: damage, check (the panel paints red), repair, check. The
+    # panel polls the flag, so the sleep keeps the red screen visible long
+    # enough for the screendump before the repair clears it again.
     type_keys(stream, 'echo damage >> /bin/fileops; /etc/integrity; '
               'sleep 3; cp /tmp/fileops.good /bin/fileops; '
               '/etc/integrity; echo ok > /tmp/ir\n')
@@ -597,9 +562,17 @@ def check_broken(vm, stream, ppm, password):
                         lambda im: all(im.getpixel(xy) == BUTTON_RED
                                        for xy in ((15, 15), (785, 15),
                                                   (15, 585), (785, 585))))
-        desktop(stream, ppm)
     except TimeoutError as exc:
         raise diagnosed(str(exc)[:180]) from exc
+    # Wait for the repair to clear the flag, then leave the terminal the
+    # way the following checks expect to find the desktop.
+    output = console(vm, b'while [ -f /run/system-broken ]; do sleep 1; done; '
+                         b'echo cleared')
+    if b'cleared' not in output:
+        raise diagnosed(output.decode(errors='replace')[:180])
+    key(stream, 'esc')
+    key(stream, 'esc')
+    desktop(stream, ppm)
     output = console(vm, b'test ! -f /run/system-broken && '
                          b'cmp /bin/fileops /tmp/fileops.good && '
                          b'rm -f /tmp/fileops.good /tmp/ir; echo rc=$?')
@@ -2037,6 +2010,7 @@ def smoke(tmp, args):
                     key(stream, 'esc')
                     desktop(stream, ppm)
                     password = check_access(vm, stream, ppm)
+                    check_broken(vm, stream, ppm)
                     check_restarts(vm, stream, ppm, args, password)
                 if not args.package:
                     if args.offline:
@@ -2058,10 +2032,10 @@ def smoke(tmp, args):
                         check_apps(vm, stream, ppm, lang)
                         check_workspace(vm, stream, ppm)
                         password = check_access(vm, stream, ppm)
+                        check_broken(vm, stream, ppm)
                         check_snake(vm, stream, ppm)
                         if args.offline:
                             check_restarts(vm, stream, ppm, args, password)
-                        check_broken(vm, stream, ppm, password)
                     elif not wifi:
                         # Re-open settings. Only an explicit request can restart DHCP.
                         click(stream, 567, 571)
