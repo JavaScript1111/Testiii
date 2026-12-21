@@ -541,9 +541,9 @@ def check_browser(vm, stream, ppm, *, native=False, net=False):
 def check_broken(vm, stream, ppm, password):
     # A damaged system file must fail into the full red screen, not a
     # desktop that only looks alive; repairing it brings the panel back.
-    # check_access stored the root password, so a fresh Terminal plus the
-    # titlebar elevate button reopens the root shell it used (the verifier
-    # lives with the panel process, which has not restarted yet).
+    # check_access stored the root password, so the Files elevate plus a
+    # fresh Terminal reopens the root shell it used (the verifier lives
+    # with the panel process, which has not restarted yet).
     def diagnosed(text):
         extra = console(vm, b'cat /tmp/idg /tmp/ir 2>/dev/null; '
                             b'ls -d /run/system-broken* 2>/dev/null; '
@@ -560,17 +560,24 @@ def check_broken(vm, stream, ppm, password):
         return RuntimeError(text + ' | ' + extra.decode(errors='replace')[:200] +
                             f' | pixels={spots}')
 
-    taskbar(stream, 'terminal')
-    prompt(stream, ppm)
-    click(stream, 594, 40)  # The same titlebar button Files uses to elevate.
+    # Elevate through Files — the path check_access itself proves — then
+    # open the Terminal while the panel is in root mode: the new shell
+    # starts as root with no second password prompt.
+    taskbar(stream, 'files')
+    files_home(stream, ppm, False)
+    click(stream, 594, 40)
     password_dialog(stream, ppm)
     type_keys(stream, password + '\n')
+    files_home(stream, ppm, True)
+    taskbar(stream, 'terminal')
     prompt(stream, ppm, root=True)
     # Prove the shell really is root before trusting the damage to land.
     type_keys(stream, 'id -u > /tmp/idg\n')
     sleep(1)
-    if b'\n0\n' not in console(vm, b'cat /tmp/idg'):
-        raise RuntimeError('The elevated shell is not root')
+    output = console(vm, b'cat /tmp/idg')
+    if b'\n0\n' not in output:
+        raise RuntimeError('The elevated shell is not root: ' +
+                           output.decode(errors='replace')[:160])
     console(vm, b'cp /bin/fileops /tmp/fileops.good')
     # Short segments with pauses: type_keys fires the keys back to back,
     # and long or back-to-back lines lose characters under TCG load (the
