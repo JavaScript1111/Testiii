@@ -1215,8 +1215,8 @@ def files_home(stream, ppm, root):
 def check_root_app(vm, stream, ppm):
     # Files is at /etc as root; the already running root Terminal must not
     # share its PTY or cgroup with this program. Use only disposable VM files.
-    def screen(state, matches):
-        wait_for_screen(stream, ppm, state, matches)
+    def screen(state, matches, probes=()):
+        wait_for_screen(stream, ppm, state, matches, probes=probes)
 
     def source():
         screen('root script editor', lambda im: im.getpixel((158, 391)) == (27, 42, 66))
@@ -1236,7 +1236,10 @@ def check_root_app(vm, stream, ppm):
                    if face(px)) < 100
 
     screen('EXE preview as root', lambda im: RED in im.crop((345, 140, 710, 170)).getdata()
-           and no_button(im))
+           and no_button(im),
+           probes=((161, 156), (674, 101), (675, 104), (694, 105),
+                   (549, 153), (530, 148), (570, 158), (688, 550),
+                   (400, 300), (30, 300)))
     key(stream, 'ctrl', 'ret')
     processes(vm, True)
     key(stream, 'esc')
