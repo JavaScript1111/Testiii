@@ -554,7 +554,7 @@ def check_broken(vm, stream, ppm, password):
                             b'echo PID=${p#/proc/} FDs=$(ls $p/fd 2>/dev/null | '
                             b'wc -l) WCHAN=$(cat $p/wchan); done; '
                             b'ls -d /run/system-broken* 2>/dev/null; '
-                            b'echo DUMPED')
+                            b'dmesg | tail -6; echo DUMPED')
         with Image.open(ppm) as image:
             w, h = (1024, 768) if image.width >= 1024 and image.height >= 768 \
                 else (800, 600)
@@ -636,9 +636,6 @@ def check_broken(vm, stream, ppm, password):
                               b'|| echo NO')
             flag_seen = flag_seen or b'YES\n' in out
             polls += out.decode(errors='replace')[:120]
-        # Belt and suspenders: real input wakes the panel even if its
-        # own sleep runs long. The click lands on empty wallpaper.
-        click(stream, 60, 500)
         sleep(0.3)
     # Wait for the repair to clear the flag, then leave the terminal the
     # way the following checks expect to find the desktop.
