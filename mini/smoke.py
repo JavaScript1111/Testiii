@@ -548,12 +548,14 @@ def check_broken(vm, stream, ppm, password):
     def diagnosed(text, polls=''):
         extra = console(vm, b'cat /tmp/ge /tmp/gw /tmp/gs /tmp/panel-flag '
                             b'/tmp/idg /tmp/ir /tmp/panel-saw /tmp/panel-drew '
-                            b'/tmp/panel-named /tmp/runls 2>/dev/null; '
-                            b'ls -l /bin/lua; '
-                            b"grep ' / ' /proc/mounts; grep ' /bin ' "
-                            b'/proc/mounts; '
+                            b'/tmp/panel-named 2>/dev/null; '
+                            b'for p in /proc/[0-9]*; do '
+                            b'grep -qx panel $p/comm 2>/dev/null && '
+                            b'echo WCHAN=$(cat $p/wchan) '
+                            b'STACK=$(head -3 $p/stack 2>/dev/null | '
+                            b'tr "\\n" ";"); done; '
                             b'ls -d /run/system-broken* 2>/dev/null; '
-                            b'ps | grep -c panel; echo DUMPED')
+                            b'echo DUMPED')
         with Image.open(ppm) as image:
             w, h = (1024, 768) if image.width >= 1024 and image.height >= 768 \
                 else (800, 600)
