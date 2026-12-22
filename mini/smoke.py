@@ -572,7 +572,8 @@ def check_broken(vm, stream, ppm, password):
     taskbar(stream, 'terminal')
     prompt(stream, ppm, root=True)
     # Prove the shell really is root before trusting the damage to land.
-    type_keys(stream, 'id -u > /tmp/idg\n')
+    # chmod: the root shell's umask hides the file from the serial guest.
+    type_keys(stream, 'id -u > /tmp/idg; chmod 644 /tmp/idg\n')
     sleep(1)
     output = console(vm, b'cat /tmp/idg')
     if b'\n0\n' not in output:
@@ -593,7 +594,7 @@ def check_broken(vm, stream, ppm, password):
     sleep(1)
     type_keys(stream, '/etc/integrity\n')
     sleep(1)
-    type_keys(stream, 'echo ok > /tmp/ir\n')
+    type_keys(stream, 'echo ok > /tmp/ir; chmod 644 /tmp/ir\n')
     corners = ((15, 15), (785, 15), (15, 585), (785, 585))
     deadline = time() + 60  # sha256 over the whole manifest is slow on TCG.
     flag_seen = False
