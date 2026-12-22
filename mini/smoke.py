@@ -546,10 +546,12 @@ def check_broken(vm, stream, ppm, password):
     # fresh Terminal reopens the root shell it used (the verifier lives
     # with the panel process, which has not restarted yet).
     def diagnosed(text, polls=''):
-        extra = console(vm, b'cat /tmp/gs /tmp/panel-flag /tmp/idg /tmp/ir '
-                            b'/tmp/panel-saw /tmp/panel-drew 2>/dev/null; '
-                            b'ls -ld /run; ls -d /run/system-broken* '
+        extra = console(vm, b'cat /tmp/gw /tmp/gs /tmp/panel-flag /tmp/idg '
+                            b'/tmp/ir /tmp/panel-saw /tmp/panel-drew '
                             b'2>/dev/null; '
+                            b"grep ' / ' /proc/mounts; grep ' /bin ' "
+                            b'/proc/mounts; '
+                            b'ls -d /run/system-broken* 2>/dev/null; '
                             b'ps | grep -c panel; echo DUMPED')
         with Image.open(ppm) as image:
             w, h = (1024, 768) if image.width >= 1024 and image.height >= 768 \
@@ -587,7 +589,9 @@ def check_broken(vm, stream, ppm, password):
     # and long or back-to-back lines lose characters under TCG load (the
     # shell then runs a truncated command). The shell queues each line
     # while integrity blocks it.
-    type_keys(stream, 'echo damage >> /bin/fileops\n')
+    type_keys(stream, 'echo damage >> /bin/fileops; echo $? > /tmp/gw\n')
+    sleep(1)
+    type_keys(stream, 'chmod 644 /tmp/gw\n')
     sleep(1)
     type_keys(stream, '/etc/integrity\n')
     sleep(1)
