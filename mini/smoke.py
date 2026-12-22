@@ -439,7 +439,7 @@ def desktop_controls(vm, stream, ppm, *, native=False):
                     lambda im: BLACK in im.crop((208, 340, 238, 374)).getdata() and
                     card(im.getpixel((270, 348))) and
                     card(im.getpixel((270, 154))))
-    click(stream, 114, 153)
+    click(stream, 114, 138)
 
     def window():
         wait_for_screen(stream, ppm, 'system window',
@@ -1570,7 +1570,9 @@ def check_restarts(vm, stream, ppm, args, password):
 
     def menu():
         click(stream, 56, 570)
-        click(stream, 136, 456)
+        # The tablet rounds the position down by a pixel, so aim at the
+        # middle of the row rather than its top edge.
+        click(stream, 136, 471)
         wait_for_screen(stream, ppm, 'Quick restart selected',
                         lambda im: im.getpixel((159, 205)) == BUTTON_MARK and
                         face(im.getpixel((408, 470))))
