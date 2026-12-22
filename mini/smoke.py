@@ -545,10 +545,12 @@ def check_broken(vm, stream, ppm, password):
     # fresh Terminal reopens the root shell it used (the verifier lives
     # with the panel process, which has not restarted yet).
     def diagnosed(text):
-        extra = console(vm, b'cat /tmp/idg /tmp/ir /tmp/panel-flag '
+        extra = console(vm, b'cat /tmp/panel-flag /tmp/idg /tmp/ir '
                             b'/tmp/panel-saw /tmp/panel-drew 2>/dev/null; '
-                            b'ls -d /run/system-broken* 2>/dev/null; '
-                            b'touch /tmp/probe; echo T=$?; '
+                            b'ls -ld /run; ls -d /run/system-broken* '
+                            b'2>/dev/null; '
+                            b"awk '/^Name:/{n=$2} /^Uid:/{if(n==\"panel\")"
+                            b'{print;n=""}}\' /proc/*/status; '
                             b'ps | grep -c panel; echo DUMPED')
         with Image.open(ppm) as image:
             w, h = (1024, 768) if image.width >= 1024 and image.height >= 768 \
@@ -558,7 +560,7 @@ def check_broken(vm, stream, ppm, password):
             panel = panel.resize((800, 600), Image.Resampling.NEAREST)
             spots = [panel.getpixel(p) for p in
                      ((15, 15), (785, 15), (15, 585), (785, 585), (400, 300))]
-        return RuntimeError(text + ' | ' + extra.decode(errors='replace')[:200] +
+        return RuntimeError(text + ' | ' + extra.decode(errors='replace')[:400] +
                             f' | pixels={spots}')
 
     # Elevate through Files — the path check_access itself proves — then

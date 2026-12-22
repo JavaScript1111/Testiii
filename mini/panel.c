@@ -1090,15 +1090,17 @@ int main(void)
 		 * create files in /run, and the serial smoke test reads it back.
 		 */
 		{
-			static int last_flag = -2;
+			static unsigned long loop;
 			int flag = access("/run/system-broken", F_OK);
-			if (flag != last_flag) {
-				FILE *state = fopen("/tmp/panel-flag", "w");
-				if (state) {
-					fprintf(state, "flag=%d errno=%d\n", flag, errno);
-					fclose(state);
-				}
-				last_flag = flag;
+			/* Rewritten every iteration: a frozen counter means the
+			 * loop itself stopped, a live flag=-1 means the check
+			 * really cannot see the file.
+			 */
+			FILE *state = fopen("/tmp/panel-flag", "w");
+			if (state) {
+				fprintf(state, "loop=%lu flag=%d errno=%d\n",
+					loop++, flag, errno);
+				fclose(state);
 			}
 			if (!flag) {
 				FILE *probe = fopen("/tmp/panel-saw", "w");
