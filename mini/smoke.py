@@ -548,7 +548,7 @@ def check_broken(vm, stream, ppm, password):
     def diagnosed(text, polls=''):
         extra = console(vm, b'cat /tmp/ge /tmp/gw /tmp/gs /tmp/panel-flag '
                             b'/tmp/idg /tmp/ir /tmp/panel-saw /tmp/panel-drew '
-                            b'2>/dev/null; '
+                            b'2>/dev/null; ls -l /bin/lua; '
                             b"grep ' / ' /proc/mounts; grep ' /bin ' "
                             b'/proc/mounts; '
                             b'ls -d /run/system-broken* 2>/dev/null; '
@@ -563,7 +563,9 @@ def check_broken(vm, stream, ppm, password):
                      ((15, 15), (785, 15), (15, 585), (785, 585), (400, 300))]
         return RuntimeError(text + ' | ' +
                             extra.decode(errors='replace')[:400] +
-                            f' | pixels={spots} | polls=' + polls[-160:])
+                            f' | pixels={spots} | polls=' + polls[-160:] +
+                            ' | log=' + boot_log[-260:].decode(
+                                errors='replace'))
 
     # Elevate through Files — the path check_access itself proves — then
     # open the Terminal while the panel is in root mode: the new shell
@@ -603,9 +605,9 @@ def check_broken(vm, stream, ppm, password):
     sleep(1)
     # Runs right after the first check: the root shell's own view of the
     # flag, recorded for the serial side (chmod for the guest's umask).
-    type_keys(stream, 'test -e /run/system-broken; echo $? > /tmp/gs\n')
+    type_keys(stream, 'test -e /run/system-broken\n')
     sleep(1)
-    type_keys(stream, 'chmod 644 /tmp/gs\n')
+    type_keys(stream, 'echo $? > /tmp/gs; chmod 644 /tmp/gs\n')
     # Queued behind the running integrity call: a long repair window, the
     # re-check, and a marker for the diagnostics.
     type_keys(stream, 'sleep 8; cp /tmp/lua.good /bin/lua\n')
