@@ -1114,6 +1114,14 @@ int main(void)
 					}
 					closedir(dir);
 				}
+				if (named) {
+					/* Sticky: survives the flag being cleared
+					 * before the dump runs.
+					 */
+					FILE *seen = fopen("/tmp/panel-named", "w");
+					if (seen)
+						fclose(seen);
+				}
 				fprintf(state,
 					"loop=%lu flag=%d errno=%d uid=%d "
 					"run=%d named=%d\n",
