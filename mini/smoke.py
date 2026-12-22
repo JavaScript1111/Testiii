@@ -546,7 +546,7 @@ def check_broken(vm, stream, ppm, password):
     # fresh Terminal reopens the root shell it used (the verifier lives
     # with the panel process, which has not restarted yet).
     def diagnosed(text, polls=''):
-        extra = console(vm, b'cat /tmp/gw /tmp/gs /tmp/panel-flag '
+        extra = console(vm, b'cat /tmp/ge /tmp/gw /tmp/gs /tmp/panel-flag '
                             b'/tmp/idg /tmp/ir /tmp/panel-saw /tmp/panel-drew '
                             b'2>/dev/null; '
                             b"grep ' / ' /proc/mounts; grep ' /bin ' "
@@ -590,9 +590,11 @@ def check_broken(vm, stream, ppm, password):
     # shell then runs a truncated command). The shell queues each line
     # while integrity blocks it.
     # Truncate and rewrite: busybox has no dd, and appending hit ENOSPC
-    # on the 31MB rootfs (gw=1). printf is an ash builtin, so one short
-    # line replaces the file with a single byte — the hash must fail.
-    type_keys(stream, 'printf X > /bin/fileops\n')
+    # on the 31MB rootfs (gw=1). printf is an ash builtin; stderr goes
+    # to a file so the serial side can read the exact redirect error.
+    type_keys(stream, 'printf X > /bin/fileops 2>/tmp/ge\n')
+    sleep(1)
+    type_keys(stream, 'chmod 644 /tmp/ge\n')
     sleep(1)
     type_keys(stream, 'echo $? > /tmp/gw; chmod 644 /tmp/gw\n')
     sleep(1)
