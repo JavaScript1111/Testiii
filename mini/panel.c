@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "draw.h"
 #include "desktop.h"
+#include <errno.h>
 #include <limits.h>
 #include <locale.h>
 #include <signal.h>
@@ -1084,21 +1085,33 @@ int main(void)
 		bool root = desktop_root();
 		double timeout, begin;
 
-		/* A failed integrity check owns the screen until it passes again. */
-		if (!access("/run/system-broken", F_OK)) {
-			/* Probes for the smoke test: saw = the flag was noticed,
-			 * drew = broken_screen returned (a hang separates the two).
-			 */
-			FILE *probe = fopen("/run/panel-saw", "w");
-			if (probe)
-				fclose(probe);
-			broken_seen = true;
-			broken_screen();
-			probe = fopen("/run/panel-drew", "w");
-			if (probe)
-				fclose(probe);
-			glfwWaitEventsTimeout(1);
-			continue;
+		/* A failed integrity check owns the screen until it passes again.
+		 * The state probe lands in /tmp: the panel may not be allowed to
+		 * create files in /run, and the serial smoke test reads it back.
+		 */
+		{
+			static int last_flag = -2;
+			int flag = access("/run/system-broken", F_OK);
+			if (flag != last_flag) {
+				FILE *state = fopen("/tmp/panel-flag", "w");
+				if (state) {
+					fprintf(state, "flag=%d errno=%d\n", flag, errno);
+					fclose(state);
+				}
+				last_flag = flag;
+			}
+			if (!flag) {
+				FILE *probe = fopen("/tmp/panel-saw", "w");
+				if (probe)
+					fclose(probe);
+				broken_seen = true;
+				broken_screen();
+				probe = fopen("/tmp/panel-drew", "w");
+				if (probe)
+					fclose(probe);
+				glfwWaitEventsTimeout(1);
+				continue;
+			}
 		}
 		if (broken_seen) {
 			broken_seen = false;
