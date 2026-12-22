@@ -561,11 +561,10 @@ def check_broken(vm, stream, ppm, password):
             panel = panel.resize((800, 600), Image.Resampling.NEAREST)
             spots = [panel.getpixel(p) for p in
                      ((15, 15), (785, 15), (15, 585), (785, 585), (400, 300))]
-        return RuntimeError(text + ' | ' +
-                            extra.decode(errors='replace')[:400] +
-                            f' | pixels={spots} | polls=' + polls[-160:] +
-                            ' | log=' + boot_log[-260:].decode(
-                                errors='replace'))
+        return RuntimeError(
+            text + ' | log=' + boot_log[-300:].decode(errors='replace') +
+            ' | ' + extra.decode(errors='replace')[:300] +
+            f' | pixels={spots} | polls=' + polls[-120:])
 
     # Elevate through Files — the path check_access itself proves — then
     # open the Terminal while the panel is in root mode: the new shell

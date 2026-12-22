@@ -1098,8 +1098,10 @@ int main(void)
 			 */
 			FILE *state = fopen("/tmp/panel-flag", "w");
 			if (state) {
-				fprintf(state, "loop=%lu flag=%d errno=%d\n",
-					loop++, flag, errno);
+				fprintf(state,
+					"loop=%lu flag=%d errno=%d uid=%d run=%d\n",
+					loop++, flag, errno, (int)getuid(),
+					access("/run", F_OK));
 				fclose(state);
 			}
 			if (!flag) {
