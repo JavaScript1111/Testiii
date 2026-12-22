@@ -40,9 +40,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential patch flex bison bc libelf-dev libssl-dev pkg-config \
-            ccache pigz lz4 curl openssl libc6 ca-certificates musl-tools \
+            ccache lz4 curl openssl libc6 ca-certificates musl-tools \
             cmake ninja-build clang-18 llvm-18 lld-18 libclang-18-dev python3-clang-18 \
-            python3-pil python3-pip python3-cryptography python3-pefile fonts-dejavu-core \
+            python3-pil python3-pip fonts-dejavu-core \
             grub-common grub-pc-bin xorriso mtools zip unzip sbsigntool \
             libvirglrenderer-dev libegl1 libegl-mesa0 libopengl0 libgl1 libgl1-mesa-dri \
             qemu-system-x86 seabios ovmf ipxe-qemu
@@ -75,15 +75,15 @@ jobs:
             exit 1
           fi
 
-      # Cache compiler objects only. Never restore the checkout, source kit,
-      # downloaded inputs, signing material, kernel tree or lab files.
+      # Cache compiler objects only. Never restore the checkout, downloaded
+      # inputs, signing material, kernel tree or lab files.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ccache
           key: mini-gcc-noble-v1-${{ hashFiles('build.sh', 'mini/kernel.config', 'mini/wpa.config', 'mini/userspace.mk', 'mini/win32.sh') }}
           restore-keys: mini-gcc-noble-v1-
 
-      - name: Build Mini Linux, hybrid ISO, ZIP and matching source kit
+      - name: Build Mini Linux, hybrid ISO and ZIP
         shell: bash
         run: |
           # The runner never receives the publisher's keys. Delete the single-use
@@ -96,7 +96,7 @@ jobs:
             -addext 'extendedKeyUsage=codeSigning' -keyout "$MINI_EFI_KEY" -out "$MINI_EFI_CERT"
           log="$RUNNER_TEMP/release.log"
           if ! timeout -k 20s 18m ./build.sh --release 2>&1 | tee "$log"; then
-            phase=$(grep -E '^([1-4]/4  |Sources: |Inputs: |Package: )' "$log" | tail -1 || true)
+            phase=$(grep -E '^([1-4]/4  |Inputs: |Package: )' "$log" | tail -1 || true)
             echo "::error::Release failed during: ${phase:-source downloads}"
             # Keep the first compiler, linker or make errors on the check itself.
             # Escape workflow command data; do not annotate the whole build log.
@@ -109,7 +109,7 @@ jobs:
           fi
           ccache -s
 
-      - name: Verify signatures, rebuild kit and test BIOS, UEFI, Secure Boot, TLS and WPA2
+      - name: Verify signatures and test BIOS, UEFI, Secure Boot, TLS and WPA2
         shell: bash
         run: |
           ./mini/check-release.sh
@@ -121,16 +121,9 @@ jobs:
         run: |
           {
             echo 'subjects<<EOF'
-            sha256sum MiniLinux.iso MiniLinux-Sources.tar.gz MiniLinux-WiFi-x86_64.zip
+            sha256sum MiniLinux.iso MiniLinux-WiFi-x86_64.zip
             echo EOF
           } >> "$GITHUB_OUTPUT"
-
-      - name: Upload the matching sources before publishing any binaries
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          path: build/MiniLinux-Sources.tar.gz
-          archive: false
-          if-no-files-found: error
 
       - name: Upload the tested ZIP without another wrapper
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

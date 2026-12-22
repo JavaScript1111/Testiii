@@ -43,7 +43,7 @@ if [[ -v MINI_EFI_KEY || -v MINI_EFI_CERT ]]; then
 	tools+=(sbsign sbverify)
 fi
 if [[ $mode == --release ]]; then
-	tools+=(git apt-get)
+	tools+=(git)
 fi
 for tool in "${tools[@]}"; do
 	command -v "$tool" >/dev/null || {
@@ -461,14 +461,6 @@ if [[ -n ${GITHUB_ACTIONS:-} && -f $kernel/vmlinux ]]; then
 fi
 
 du -h "$out/bzImage"
-if [[ $mode == --release ]]; then
-	echo 'Sources: open-ath9k-htc-firmware'
-	# The eCos exception in LICENCE.open-ath9k-htc-firmware retains the
-	# source requirement for the covered files. Include the 1.4.0 tree.
-	download "$work/open-ath9k-htc-firmware-1.4.0.tar.gz" \
-		fcf700cdc4670285b427f6de76749ec6304c3b318209a54df8d2d7110f4e6a2a \
-		https://codeload.github.com/qca/open-ath9k-htc-firmware/tar.gz/146bff1075a9f62c5d64c984bf6db502f8cd2671
-fi
 if [[ -n $mode ]]; then
 	printf '%s\n' "${inputs[@]}" > "$work/inputs.sha256"
 	MINI_EFI_KEY=$efi_key MINI_EFI_CERT=$efi_cert ./mini/iso.sh "$mode" "$bb" "$hostap" "$glfw"

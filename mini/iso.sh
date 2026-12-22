@@ -61,11 +61,6 @@ repo=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-JavaScript111
 	if [[ -n ${GITHUB_RUN_ID:-} ]]; then
 		echo "Build: $repo/actions/runs/$GITHUB_RUN_ID"
 	fi
-	if [[ $mode == --release ]]; then
-		echo 'Sources: MiniLinux-Sources.tar.gz alongside the ZIP (see SOURCES.sha256).'
-	else
-		echo 'Local build without source archive; retain the tree and dependencies.'
-	fi
 	if [[ -s $pkg/SECURE-BOOT.pem ]]; then
 		if [[ ${GITHUB_ACTIONS:-} == true ]]; then
 			echo 'UEFI: disposable CI test signature. Do NOT enroll on real machines.'
@@ -141,12 +136,6 @@ repo=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-JavaScript111
 } > "$pkg/LICENSES.txt"
 
 outputs=("$pkg/MiniLinux.iso" "$work/$archive" "$efi")
-if [[ $mode == --release ]]; then
-	./mini/sources.sh "$work" "$bb" "$hostap" "${packages[@]}"
-	(cd "$work" && sha256sum MiniLinux-Sources.tar.gz) > "$pkg/SOURCES.sha256"
-	docs+=(SOURCES.sha256)
-	outputs+=("$work/MiniLinux-Sources.tar.gz")
-fi
 # Keep notices available even when only the ISO is written to a USB drive.
 for doc in "${docs[@]}"; do
 	cp "$pkg/$doc" "$cdroot/"
