@@ -546,18 +546,13 @@ def check_broken(vm, stream, ppm, password):
     # fresh Terminal reopens the root shell it used (the verifier lives
     # with the panel process, which has not restarted yet).
     def diagnosed(text, polls=''):
-        extra = console(vm, b'cat /tmp/ge /tmp/gw /tmp/gs /tmp/panel-saw '
+        extra = console(vm, b'grep -cE "^[0-9]+ 0 " /tmp/panel-hb; '
+                            b'grep -E "^[0-9]+ 0 " /tmp/panel-hb | head -n 2; '
+                            b'tail -n 3 /tmp/panel-hb; '
+                            b'cat /tmp/ge /tmp/gw /tmp/gs /tmp/panel-saw '
                             b'/tmp/panel-drew 2>/dev/null; '
-                            b'tail -n 3 /tmp/panel-hb 2>/dev/null; '
-                            b'grep -cE "^[0-9]+ 0 " /tmp/panel-hb 2>/dev/null; '
-                            b'grep -E "^[0-9]+ 0 " /tmp/panel-hb 2>/dev/null | '
-                            b'head -2; '
-                            b'for p in /proc/[0-9]*; do '
-                            b'grep -qx panel $p/comm 2>/dev/null && '
-                            b'echo PID=${p#/proc/} FDs=$(ls $p/fd 2>/dev/null | '
-                            b'wc -l) WCHAN=$(cat $p/wchan); done; '
                             b'ls -d /run/system-broken* 2>/dev/null; '
-                            b'dmesg | tail -n 6; echo DUMPED')
+                            b'echo DUMPED')
         with Image.open(ppm) as image:
             w, h = (1024, 768) if image.width >= 1024 and image.height >= 768 \
                 else (800, 600)
