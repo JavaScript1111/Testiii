@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "draw.h"
 #include "desktop.h"
+#include <dirent.h>
 #include <errno.h>
 #include <limits.h>
 #include <locale.h>
@@ -1098,10 +1099,26 @@ int main(void)
 			 */
 			FILE *state = fopen("/tmp/panel-flag", "w");
 			if (state) {
+				/* readdir: what the panel's own /run contains —
+				 * separates a blind access() from a namespace
+				 * where the flag simply is not present.
+				 */
+				DIR *dir = opendir("/run");
+				int named = 0;
+				struct dirent *entry;
+				if (dir) {
+					while ((entry = readdir(dir))) {
+						if (strstr(entry->d_name,
+							   "system-broken"))
+							named = 1;
+					}
+					closedir(dir);
+				}
 				fprintf(state,
-					"loop=%lu flag=%d errno=%d uid=%d run=%d\n",
+					"loop=%lu flag=%d errno=%d uid=%d "
+					"run=%d named=%d\n",
 					loop++, flag, errno, (int)getuid(),
-					access("/run", F_OK));
+					access("/run", F_OK), named);
 				fclose(state);
 			}
 			if (!flag) {
