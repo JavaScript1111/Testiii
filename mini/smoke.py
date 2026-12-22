@@ -554,7 +554,7 @@ def check_broken(vm, stream, ppm, password):
                             b'echo PID=${p#/proc/} FDs=$(ls $p/fd 2>/dev/null | '
                             b'wc -l) WCHAN=$(cat $p/wchan); done; '
                             b'ls -d /run/system-broken* 2>/dev/null; '
-                            b'dmesg | tail -6; echo DUMPED')
+                            b'dmesg | tail -n 6; echo DUMPED')
         with Image.open(ppm) as image:
             w, h = (1024, 768) if image.width >= 1024 and image.height >= 768 \
                 else (800, 600)
