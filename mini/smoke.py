@@ -572,17 +572,21 @@ def check_broken(vm, stream, ppm, password):
     # fresh Terminal reopens the root shell it used (the verifier lives
     # with the panel process, which has not restarted yet).
     def diagnosed(text, polls='', mid=''):
-        extra = console(vm, b'grep -cE "^[0-9]+ 0 " /tmp/panel-hb; '
-                            b'grep -E "^[0-9]+ 0 " /tmp/panel-hb|head -n 2; '
-                            b'tail -n 3 /tmp/panel-hb; '
-                            b'cat /tmp/gs 2>/dev/null; '
-                            b'head -n 2 /tmp/panel-saw /tmp/panel-drew '
-                            b'2>/dev/null; '
-                            b"for p in /proc/[0-9]*;do grep -qx panel "
-                            b"$p/comm 2>/dev/null&&echo P=$p:$(cut -d' ' "
-                            b"-f3,4 $p/stat);done; "
-                            b'ls -d /run/system-broken* 2>/dev/null; '
-                            b'echo DUMPED')
+        out = console(vm, b'grep -cE "^[0-9]+ 0 " /tmp/panel-hb; '
+                          b'grep -E "^[0-9]+ 0 " /tmp/panel-hb|head -n 2; '
+                          b'tail -n 3 /tmp/panel-hb; '
+                          b'cat /tmp/gs 2>/dev/null; '
+                          b'head -n 2 /tmp/panel-saw /tmp/panel-drew '
+                          b'2>/dev/null; '
+                          b"for p in /proc/[0-9]*;do grep -qx panel "
+                          b"$p/comm 2>/dev/null&&echo P=$p:$(cut -d' ' "
+                          b"-f3,4 $p/stat);done; "
+                          b'ls -d /run/system-broken* 2>/dev/null; '
+                          b'echo DUMPED')
+        # The serial echo of this long command would swallow the whole
+        # annotation budget; the outputs start after it.
+        mark = out.find(b'echo DUMPED')
+        extra = out[mark + 11:] if mark >= 0 else out
         with Image.open(ppm) as image:
             w, h = (1024, 768) if image.width >= 1024 and image.height >= 768 \
                 else (800, 600)
@@ -674,8 +678,11 @@ def check_broken(vm, stream, ppm, password):
                                     b"grep -qx panel $p/comm 2>/dev/null&&"
                                     b"echo P=$p:$(cut -d' ' -f3,4 "
                                     b"$p/stat);done")
+                mark = psnap.rfind(b'done')
+                psnap = psnap[mark + 4:] if mark >= 0 else psnap
                 mid = (f't{ticks} ' +
-                       psnap.decode(errors='replace')[-140:] + ' ' +
+                       psnap.decode(errors='replace')
+                       .replace('\n', ' ')[:160] + ' ' +
                        red_grid(ppm))
             flag_seen = flag_seen or b'YES\n' in out
             polls += out.decode(errors='replace')[:120]
@@ -2206,7 +2213,7 @@ if __name__ == '__main__':
                 tb = extract_tb(exc.__traceback__)
                 frames = [f for f in tb if f.filename == tb[0].filename]
                 trace = ' -> '.join(f'{f.name}:{f.lineno}' for f in frames)
-                detail = str(exc).replace('\n', '|')[:400]
+                detail = str(exc).replace('\n', '|')[:1600]
                 print(f'::error file={__file__},line={frames[-1].lineno}::'
                       f'QEMU ({case}): {type(exc).__name__} in {trace} | {detail}')
             raise

@@ -1028,7 +1028,7 @@ static void draw(void)
  * /etc/integrity leaves /run/system-broken behind, so repairing the files
  * from the root shell clears the flag and the desktop comes back.
  */
-static void broken_screen(void)
+static int broken_screen(void)
 {
 	char line[200];
 	wchar_t wide[200];
@@ -1053,9 +1053,10 @@ static void broken_screen(void)
 	/* present() only queues the damage: the scene-to-front blit and
 	 * the dirty ioctl live in fb_flush, which the normal frame path
 	 * reaches through cursor(). Without it the red frame never
-	 * reaches the scanout.
+	 * reaches the scanout. The result travels to the smoke test
+	 * through /tmp/panel-drew.
 	 */
-	fb_flush();
+	return fb_flush() ? 0 : -1;
 }
 
 int main(void)
@@ -1122,21 +1123,23 @@ int main(void)
 			}
 			if (!flag) {
 				/* Two panel processes have been observed; the
-				 * probes record which one saw the flag and how
-				 * often it painted.
+				 * probes record which one saw the flag, how
+				 * often it painted, and whether the flush
+				 * reached the scanout.
 				 */
 				FILE *probe = fopen("/tmp/panel-saw", "a");
+				int flushed;
 				if (probe) {
 					fprintf(probe, "%d %lu\n",
 						(int)getpid(), loop);
 					fclose(probe);
 				}
 				broken_seen = true;
-				broken_screen();
+				flushed = broken_screen();
 				probe = fopen("/tmp/panel-drew", "a");
 				if (probe) {
-					fprintf(probe, "%d %lu\n",
-						(int)getpid(), loop);
+					fprintf(probe, "%d %lu %d\n",
+						(int)getpid(), loop, flushed);
 					fclose(probe);
 				}
 				glfwWaitEventsTimeout(1);
