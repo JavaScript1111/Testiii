@@ -8,7 +8,6 @@ from contextlib import contextmanager
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from secrets import token_hex
 from select import select
 from shutil import copyfile
 from socket import AF_INET, AF_UNIX, SO_REUSEADDR, SOL_SOCKET, SOCK_STREAM, socket
@@ -24,9 +23,9 @@ from PIL import Image
 APPS = ('computer', 'network', 'appearance', 'files', 'terminal', 'snake', 'studio',
         'importer', 'browser')
 BLACK = (0, 0, 0)
-PAPER = (45, 45, 45)
-CARD = (65, 65, 65)
-EDGE = (117, 117, 117)
+PAPER = (53, 53, 53)
+CARD = (73, 73, 73)
+EDGE = (125, 125, 125)
 GRAY = (218, 218, 218)
 INK = (255, 255, 255)
 WHITE = (255, 255, 255)
@@ -65,12 +64,12 @@ def on_face(px):
 # land inside the family band instead of matching one exact stop.
 def paper(px):
     r, g, b = px
-    return r == g == b and 0x1e <= r <= 0x2d
+    return r == g == b and 0x26 <= r <= 0x35
 
 
 def card(px):
     r, g, b = px
-    return r == g == b and 0x33 <= r <= 0x41
+    return r == g == b and 0x3b <= r <= 0x49
 BLUE = (158, 210, 255)
 RED = (255, 164, 173)
 SUCCESS = (131, 234, 186)
@@ -348,8 +347,8 @@ def pixels(ppm, rect):
 
 def home(stream, ppm):
     return wait_for_screen(stream, ppm, 'connection choices',
-                           lambda im: im.getpixel((40, 258)) == (38, 63, 91) and
-                           im.getpixel((58, 212)) == (38, 63, 91) and
+                           lambda im: im.getpixel((40, 258)) == (46, 71, 99) and
+                           im.getpixel((58, 212)) == (46, 71, 99) and
                            face(im.getpixel((608, 87))) or on_face(im.getpixel((608, 87))))
 
 
@@ -565,12 +564,12 @@ def red_grid(ppm):
     return cells
 
 
-def check_broken(vm, stream, ppm, password):
+def check_broken(vm, stream, ppm):
     # A damaged system file must fail into the full red screen, not a
     # desktop that only looks alive; repairing it brings the panel back.
-    # check_access stored the root password, so the Files elevate plus a
-    # fresh Terminal reopens the root shell it used (the verifier lives
-    # with the panel process, which has not restarted yet).
+    # The Files elevate plus a fresh Terminal reopens the root shell it
+    # used (the role lives with the panel process, which has not
+    # restarted yet).
     def diagnosed(text, polls='', mid=''):
         out = console(vm, b'grep -cE "^[0-9]+ 0 " /tmp/panel-hb; '
                           b'grep -E "^[0-9]+ 0 " /tmp/panel-hb|head -n 2; '
@@ -603,12 +602,10 @@ def check_broken(vm, stream, ppm, password):
 
     # Elevate through Files — the path check_access itself proves — then
     # open the Terminal while the panel is in root mode: the new shell
-    # starts as root with no second password prompt.
+    # starts as root with no second prompt.
     taskbar(stream, 'files')
     files_home(stream, ppm, False)
     click(stream, 594, 40)
-    password_dialog(stream, ppm)
-    type_keys(stream, password + '\n')
     files_home(stream, ppm, True)
     taskbar(stream, 'terminal')
     prompt(stream, ppm, root=True)
@@ -1364,12 +1361,6 @@ def check_workspace(vm, stream, ppm):
     print('OK: system mounts, binary, large folder, UTF-8 edits, conflict, Lua GUI, PTY and exit')
 
 
-def password_dialog(stream, ppm, error=False):
-    wait_for_screen(stream, ppm, 'root password' + (' rejected' if error else ''),
-                    lambda im: im.getpixel((151, 342)) == (RED if error else BLUE) and
-                    im.getpixel((170, 337)) == BLUE and face(im.getpixel((518, 430))))
-
-
 def ptys(vm):
     # The new shell can reuse either old PTY number, or get a different
     # one if the previous slaves have not finished closing yet.
@@ -1483,31 +1474,12 @@ def check_access(vm, stream, ppm):
         key(stream, 'ctrl', 'x')
         screen('file clipboard', lambda im: face(im.getpixel((694, 105))))
 
-    # The operator selects a new, disposable password at runtime, never via
-    # argv, a preinstalled account or a privileged test backdoor.
-    password = 'T!' + token_hex(4)
+    # Root is a direct switch: su and F6 grant it with no password page.
     taskbar(stream, 'terminal')
     prompt(stream, ppm)
     files(False)
     taskbar(stream, 'terminal')
-    key(stream, 'f6')
-    password_dialog(stream, ppm)
-    key(stream, 'meta_l')  # No Start menu or shell input through the modal.
-    key(stream, 'ret')
-    password_dialog(stream, ppm, error=True)
-    key(stream, 'esc')
-    prompt(stream, ppm)
     type_keys(stream, 'su\n')
-    password_dialog(stream, ppm)
-    type_keys(stream, password)
-    screen('masked root password',
-           lambda im: all(im.getpixel((171 + 7 * i, 342)) == INK for i in range(len(password))))
-    key(stream, 'ret')
-    password_dialog(stream, ppm)
-    type_keys(stream, password + 'z\n')  # Confirmation does not match.
-    password_dialog(stream, ppm, error=True)
-    processes(vm, False)
-    type_keys(stream, password + '\n' + password + '\n')
     prompt(stream, ppm, root=True)
     files(True)
     click(stream, 194, 328)  # /etc was not writable with the old worker.
@@ -1528,21 +1500,7 @@ def check_access(vm, stream, ppm):
     prompt(stream, ppm)
     files(False)  # Neither the root worker, app, clipboard nor either job may survive.
     taskbar(stream, 'terminal')
-    key(stream, 'f8')  # Root passwords must still use US keys.
-    click(stream, 594, 40)
-    password_dialog(stream, ppm)
-    type_keys(stream, password + 'z\n')
-    password_dialog(stream, ppm, error=True)
-    processes(vm, False)
-    rejection = pixels(ppm, (150, 376, 660, 411))
-    console(vm, b'sleep 2')  # Failed authentication has a guest-side cooldown.
-    type_keys(stream, 'x\n')
-    password_dialog(stream, ppm, error=True)
-    if pixels(ppm, (150, 376, 660, 411)) != rejection:
-        raise RuntimeError('Short root login produced a different password error')
-    processes(vm, False)
-    console(vm, b'sleep 2')
-    type_keys(stream, password + '\n')
+    key(stream, 'f6')
     prompt(stream, ppm, root=True)
     processes(vm, True)
     key(stream, 'f6')
@@ -1554,11 +1512,10 @@ def check_access(vm, stream, ppm):
     desktop(stream, ppm)
     no_ptys(vm)
     require(vm, b'[ ! -w /etc ]')
-    print('OK: su/F6, cancellation, mismatch, wrong password, root Files and PTY, guest logout')
-    return password
+    print('OK: su/F6 root switch without password, root Files and PTY, guest logout')
 
 
-def check_restarts(vm, stream, ppm, args, password):
+def check_restarts(vm, stream, ppm, args):
     # Run both like a stand-alone ISO (no dedicated memory) and through
     # the shipped BIOS launcher. Do not infer privilege from a badge alone.
     retained = not args.offline
@@ -1613,8 +1570,6 @@ def check_restarts(vm, stream, ppm, args, password):
     taskbar(stream, 'files')
     files_home(stream, ppm, False)
     click(stream, 594, 40)
-    password_dialog(stream, ppm)
-    type_keys(stream, password + '\n')
     files_home(stream, ppm, True)
     processes(vm, True, terminal=False)
     menu()
@@ -1632,17 +1587,10 @@ def check_restarts(vm, stream, ppm, args, password):
     require(vm, b'[ -f /etc/again ] && [ ! -w /etc/again ]')
 
     # Closing Files as the only privileged app must revoke the saved role.
-    # The verifier must still reject a wrong password and accept the old one.
     click(stream, 765, 45)
     desktop(stream, ppm)
     restart(full=retained, root=False)
     key(stream, 'f6')
-    password_dialog(stream, ppm)
-    key(stream, 'ret')  # An empty login is a failed attempt too.
-    password_dialog(stream, ppm, error=True)
-    processes(vm, False, terminal=False)
-    console(vm, b'sleep 2')
-    type_keys(stream, password + '\n')
     files_home(stream, ppm, True)
     taskbar(stream, 'terminal')
     prompt(stream, ppm, root=True)
@@ -1701,12 +1649,8 @@ def check_restarts(vm, stream, ppm, args, password):
     require(vm, b'[ -x /bin/fileops ] && [ ! -e /bin/worker ]')
     require(vm, b'[ ! -e /etc/admin ] && [ ! -e /etc/again ]')
     if not retained:
-        # On a fresh, diskless boot root must still be usable by setting a
-        # new password. A preconfigured password would fail this sequence.
-        new = 'P!' + token_hex(4)
+        # On a fresh, diskless boot the root switch works immediately.
         key(stream, 'f6')
-        password_dialog(stream, ppm)
-        type_keys(stream, new + '\n' + new + '\n')
         files_home(stream, ppm, True)
     taskbar(stream, 'terminal')
     prompt(stream, ppm, root=True)
@@ -1714,11 +1658,9 @@ def check_restarts(vm, stream, ppm, args, password):
     key(stream, 'f6')
     prompt(stream, ppm)
     processes(vm, False)
-    print('OK: Files login, live restart, guest logout, password, full reboot, VM RAM:', retained)
+    print('OK: Files login, live restart, guest logout, full reboot, VM RAM:', retained)
     if not retained:
         key(stream, 'f6')
-        password_dialog(stream, ppm)
-        type_keys(stream, new + '\n')
         prompt(stream, ppm, root=True)
         processes(vm, True)
         check_recovery(vm, stream, ppm)
@@ -2139,9 +2081,9 @@ def smoke(tmp, args):
                     check_win32(vm)
                     key(stream, 'esc')
                     desktop(stream, ppm)
-                    password = check_access(vm, stream, ppm)
-                    check_broken(vm, stream, ppm, password)
-                    check_restarts(vm, stream, ppm, args, password)
+                    check_access(vm, stream, ppm)
+                    check_broken(vm, stream, ppm)
+                    check_restarts(vm, stream, ppm, args)
                 if not args.package:
                     if args.offline:
                         click(stream, 617, 127)
@@ -2161,11 +2103,11 @@ def smoke(tmp, args):
                         check_import(vm, stream, ppm, host)
                         check_apps(vm, stream, ppm, lang)
                         check_workspace(vm, stream, ppm)
-                        password = check_access(vm, stream, ppm)
-                        check_broken(vm, stream, ppm, password)
+                        check_access(vm, stream, ppm)
+                        check_broken(vm, stream, ppm)
                         check_snake(vm, stream, ppm)
                         if args.offline:
-                            check_restarts(vm, stream, ppm, args, password)
+                            check_restarts(vm, stream, ppm, args)
                     elif not wifi:
                         # Re-open settings. Only an explicit request can restart DHCP.
                         click(stream, 567, 571)

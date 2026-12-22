@@ -66,7 +66,9 @@ static int grab_x, grab_y;
 #define ANIM_TIME 0.14
 #define ANIM_SLIDE 56
 static int menu_dy, win_dy, anim_kind;
+static int win_from;
 static double anim_at;
+static bool closing, closing_close;
 
 /* Nine icons fill a3x3 grid; the taskbar keeps room for the tray. */
 _Static_assert(APP_COUNT == PER_COLUMN * PER_COLUMN, "desktop icon grid");
@@ -180,10 +182,13 @@ static void toggle_access(void)
 	if (admin)
 		switch_user(false);
 	else
-		auth_open();
+		switch_user(true);
 	redraw = true;
 }
 
+static void hide_window_now(bool close);
+
+/* Slide the window back behind the taskbar, then run the real close. */
 static void hide_window(bool close)
 {
 	if (opened == SNAKE)
@@ -192,6 +197,21 @@ static void hide_window(bool close)
 		content = true;
 		return;
 	}
+	if (opened != NONE && !closing) {
+		closing = true;
+		closing_close = close;
+		win_from = win_dy;
+		menu_dy = 0;
+		anim_kind = ANIM_WINDOW;
+		anim_at = glfwGetTime();
+		redraw = true;
+		return;
+	}
+	hide_window_now(close);
+}
+
+static void hide_window_now(bool close)
+{
 	if (close && opened != NONE) {
 		running[opened] = russian[opened] = false;
 		if (admin && (opened == TERMINAL || (opened == FILES && !running[TERMINAL])))
@@ -209,6 +229,7 @@ static void hide_window(bool close)
 	opened = NONE;
 	turning = dragging = false;
 	maximized = false;
+	closing = false;
 	if (anim_kind == ANIM_WINDOW) {
 		anim_kind = ANIM_NONE;
 		win_dy = 0;
@@ -220,6 +241,10 @@ static enum desktop_action launch(enum item item)
 {
 	focus = -1;
 	menu = turning = dragging = false;
+	if (closing) {
+		closing = false;
+		hide_window_now(closing_close);
+	}
 	redraw = true;
 	if (anim_kind == ANIM_MENU) {
 		anim_kind = ANIM_NONE;
@@ -316,7 +341,7 @@ static void toggle_menu(bool keyboard)
 /* Grow the window over the desktop and give it back on the second press. */
 static void toggle_fullscreen(void)
 {
-	if (opened == NONE)
+	if (opened == NONE || closing)
 		return;
 	if (anim_kind == ANIM_WINDOW) {
 		anim_kind = ANIM_NONE;
@@ -531,12 +556,17 @@ enum desktop_action desktop_click(int x, int y, bool pressed)
 	if (!pressed)
 		return DESK_NONE;
 	/* A press lands on settled surfaces, never mid-slide: finish the
-	 * open animation before hit-testing so fast clicks aim at the
+	 * running animation before hit-testing so fast clicks aim at the
 	 * final geometry. */
 	if (anim_kind != ANIM_NONE) {
 		anim_kind = ANIM_NONE;
-		menu_dy = win_dy = 0;
-		redraw = true;
+		if (closing) {
+			closing = false;
+			hide_window_now(closing_close);
+		} else {
+			menu_dy = win_dy = 0;
+			redraw = true;
+		}
 	}
 	if (auth_visible()) {
 		auth_click(x, y);
@@ -780,14 +810,28 @@ double desktop_update(bool visible)
 	bool granted;
 	double delay = 0;
 
-	/* Open animations own a fixed frame step so the slide never waits
-	 * on the minute clock, then hand the last frame back to redraw. */
+	/* The slide interpolates every frame on a fixed step so it never
+	 * waits on the minute clock, then hands the last frame back to
+	 * redraw; a closing window runs its teardown on the final frame. */
 	if (anim_kind != ANIM_NONE) {
-		if (glfwGetTime() - anim_at >= ANIM_TIME) {
+		double p = (glfwGetTime() - anim_at) / ANIM_TIME;
+
+		if (p >= 1) {
 			anim_kind = ANIM_NONE;
-			menu_dy = win_dy = 0;
-			redraw = true;
+			if (closing) {
+				closing = false;
+				hide_window_now(closing_close);
+			} else {
+				menu_dy = win_dy = 0;
+				redraw = true;
+			}
 		} else {
+			if (anim_kind == ANIM_MENU)
+				menu_dy = (int)(ANIM_SLIDE * (1.0 - p) + 0.5);
+			else if (closing)
+				win_dy = win_from + (int)((ANIM_SLIDE - win_from) * p + 0.5);
+			else
+				win_dy = (int)(ANIM_SLIDE * (1.0 - p) + 0.5);
 			redraw = true;
 			return 0.016;
 		}

@@ -645,7 +645,7 @@ static void draw_link(void)
 	choice(offline, DISCONNECTED, tr(UI_OFFLINE), tr(UI_OFFLINE_MODE), L"F7",
 	       net.mode == NET_OFFLINE);
 
-	box(RECT(24, 206, 752, 184), 18, 0x263f5b);
+	box(RECT(24, 206, 752, 184), 18, 0x2e4763);
 	icon(GLOBE, 664, wireless ? 267 : 297, BLUE);
 	if (net.mode == NET_WIFI && net.radio.current.ssid[0]) {
 		text(SMALL, 47, 234, GRAY, L"Wi-Fi   /");

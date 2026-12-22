@@ -55,8 +55,8 @@ Enter confirms, Esc cancels. There is no trash folder.
 The left arrow goes back. Space pauses Snake.
 
 For root, click the lock in Files or Terminal, press F6
-or type su in Terminal. Enter a password twice on first
-use (8–64 characters on the US keyboard). Keep it private.
+or type su in Terminal. The switch is immediate: there is
+no password to set or remember.
 Save before switching users. F6 returns to guest.
 Open Computer to check which display backend is active.
 

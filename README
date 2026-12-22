@@ -63,14 +63,12 @@ uses the CPU and firmware framebuffer.
 Order: video option, --import <file or folder>, then --offline or --wifi.
 
 You start as guest. For full access inside Mini Linux, click the lock or
-press F6 in Files or Terminal. You can also type su in Terminal. Wait for
-the separate Root access screen. Set a password twice on first use (8–64
-printable US keyboard characters). There is no preset password. Both apps
-share the new role. F6 in either app returns to guest. Closing Terminal,
-typing exit in its root shell or closing Files when Terminal is not open
-also ends root access. Switching roles stops terminal jobs. Minimizing
-is not logout. The serial console stays guest. When signing in, an
-incorrect password gets the same message regardless of length.
+press F6 in Files or Terminal. You can also type su in Terminal. The
+switch is immediate: there is no password screen and nothing to set up.
+Both apps share the role. F6 in either app returns to guest. Closing
+Terminal, typing exit in its root shell or closing Files when Terminal
+is not open also ends root access. Switching roles stops terminal jobs.
+Minimizing is not logout. The serial console stays guest.
 
 In Files, Delete removes a folder and all its contents after confirmation,
 including hidden files. Esc cancels. Links are removed, not followed. There
@@ -79,12 +77,12 @@ programs from starting. Read the path and Linux error in the affected app.
 Restore the file and retry, or use Full reboot to reload the original image.
 
 Start > Restart > Quick restart restarts all services and apps, not the
-kernel. It keeps files, your role and your root password in RAM. Full
-reboot reloads the kernel and discards files. Only the bundled ./run with
-compatible QEMU can retain the login across a full reboot. Read the lock
-message before confirming. Log out before handing the VM to anyone else.
-To reset everything, power off and start a new VM process. Use only on a
-trusted local console: the first operator sets the password.
+kernel. It keeps files and your role in RAM. Full reboot reloads the
+kernel and discards files. Only the bundled ./run with compatible QEMU
+can retain the role across a full reboot. Read the lock message before
+confirming. Log out before handing the VM to anyone else. To reset
+everything, power off and start a new VM process. Use only on a trusted
+local console.
 The CI Secure Boot certificate is for a disposable test VM, not a real PC.
 
 Готовый образ из GitHub Actions
@@ -378,7 +376,7 @@ Browser.exe загружает страницы по http и https и показ
 
 Эти .exe работают с оконной службой Mini Linux по отдельным каналам. Они не
 открывают окна Windows сами по себе. Запускать их нужно через рабочий стол
-или из /Apps в «Файлах». Панель рисует окна и хранит пароли отдельно от
+или из /Apps в «Файлах». Панель рисует окна и хранит права отдельно от
 приложений. Ядро, драйверы, системные службы и командная оболочка BusyBox —
 нативные программы Linux. Переименования ELF в .exe нет. Даже в сеансе root
 и wibo, и deskapp запускают системные клиенты от desktop (UID/GID 1001).
@@ -595,14 +593,9 @@ TinyCC и запускает получившийся PE32. Справа от Wi
 1. Откройте «Файлы» и нажмите кнопку с замком «Root» в заголовке или F6.
    Открывать терминал для этого не нужно. В «Терминале» работают тот же
    замок, F6 и команда su. На экране настройки сети F6 обновляет DHCP.
-2. Дождитесь отдельного экрана «Права root» / Root access. Не вводите пароль
-   в строку команд. При первом входе придумайте пароль и повторите его:
-   8–64 печатных символа ASCII в раскладке EN-US, не одни пробелы. Клавиша F8
-   на этом экране не меняет раскладку. Esc отменяет запрос. При следующих
-   входах нужен тот же пароль. При входе даже для пустого, короткого или
-   слишком длинного пароля сообщение одно: «Неправильный пароль». Подождите
-   две секунды перед повтором. Требования к длине и проверка совпадения
-   относятся только к созданию пароля.
+2. Переключение происходит сразу: отдельного экрана «Права root» и пароля
+   нет, придумывать и запоминать ничего не нужно. F6 или замок в любой
+   момент возвращают к guest.
 3. Права общие для «Файлов» и «Терминала». Открытые сеансы перезапускаются
    с оболочкой и файловым обработчиком от root (UID и GID 0). Это относится
    и к новым сеансам. Проверьте в терминале командами id, whoami и pwd.
@@ -619,11 +612,10 @@ TinyCC и запускает получившийся PE32. Справа от Wi
    правки заранее: выход из оболочки root сбрасывает и редактор, даже если
    он свёрнут. Сохранённые файлы не откатываются.
 
-В образе нет общего пароля. Первый человек за графической консолью может
-сам задать пароль root. Не оставляйте её доступной посторонним. Это локальная
+В образе нет пароля root: доступ включается замком или F6 без ввода.
+Не оставляйте графическую консоль доступной посторонним. Это локальная
 Live-система, не защита от владельца ВМ или от изменений, сделанных root.
-Панель хранит в ОЗУ хеш bcrypt со случайной солью. Ввод скрыт, не передаётся
-оболочке и не пишется в файл.
+Права хранятся в ОЗУ и не записываются на диски образа.
 
 Если повреждены файлы
 ---------------------
@@ -658,18 +650,18 @@ Live-система, не защита от владельца ВМ или от 
 и сеть. Пароль Wi-Fi нужно ввести заново.
 
 * Быстрая (по умолчанию) — перезапускает все программы и службы, включая
-  init, но не ядро. Сохраняет файлы, текущие права и пароль root. Если
-  работали как root, после перезапуска «Файлы» и «Терминал» снова будут
-  работать как root. Если вышли в guest, для входа нужен прежний пароль.
+  init, но не ядро. Сохраняет файлы и текущие права. Если работали как
+  root, после перезапуска «Файлы» и «Терминал» снова будут работать
+  как root. Если вышли в guest, останетесь guest.
   Существующий Welcome.txt не перезаписывается при смене языка. Если недоступны
   /bin/init или /etc/inittab, панель не завершит сеансы и покажет ошибку:
   без inittab BusyBox по умолчанию открыл бы привилегированную консоль.
 * Полная — заново загружает ядро с носителя. Изменения файлов пропадают.
-  При обычной загрузке ISO без ./run система возвращается к guest, пароль
-  root задаётся заново. В комплектном ./run с поддержкой ivshmem-plain
-  сохраняются права и пароль root до завершения процесса QEMU. Это касается
+  При обычной загрузке ISO без ./run система возвращается к guest.
+  В комплектном ./run с поддержкой ivshmem-plain сохраняются текущие
+  права до завершения процесса QEMU. Это касается
   и команды reboot в терминале root. Для отключения: MINI_VM_LOGIN=0 ./run.
-* Для сброса всего, включая забытый пароль, выключите систему (F10)
+* Для сброса всего выключите систему (F10)
   и запустите ВМ заново, не восстанавливая снимок памяти. Перезагрузка
   не заменяет выход из root: перед передачей ВМ другому человеку выйдите
   из root или выключите ВМ.
@@ -830,8 +822,8 @@ DRM именно этого ядра. Панель хранит фон с ярл
 к точному R = G = B, в том числе на сглаженных краях. Цветные акценты
 сохраняются. Градиент строится в памяти, файлы обоев не нужны. Указатель мыши —
 белая стрелка с чёрным контуром. При движении обновляются только старое и новое
-места указателя. Поиск Wi-Fi, DHCP, проверка интернета и вычисление хеша пароля
-root выполняются вне цикла обработки нажатий.
+места указателя. Поиск Wi-Fi, DHCP и проверка интернета выполняются вне
+цикла обработки нажатий.
 
 При первой сборке с GitHub загружаются исходники GLFW, BusyBox 1.38.0,
 Lua 5.4.8, wpa_supplicant 2.12.2, libnl-tiny, TinyCC, wibo, mimalloc, winedll,
@@ -933,18 +925,18 @@ PTY и очистку задач при выходе.
 наложение указателя, кэш на паузе и отсутствие повторной передачи вершин.
 Это проверка корректности, а не тест скорости физической видеокарты.
 
-Для su и F6 проверяются отмена, несовпадение паролей, отказ при ошибке,
-реальные UID/GID, запись в /etc из обоих приложений, изоляция последовательной
+Для su и F6 проверяется прямое переключение в root без пароля, реальные
+UID/GID, запись в /etc из обоих приложений, изоляция последовательной
 консоли, очистка буфера и завершение фоновой задачи при возврате к guest.
 Также проверяются вход из «Файлов» без терминала, быстрая перезагрузка
-с записью в /etc, сохранение гостевой роли и повторный вход по паролю.
+с записью в /etc, сохранение гостевой роли и повторное переключение в root.
 В одноразовой ВМ тест переименовывает /bin/fileops и проверяет, что старый
 процесс продолжает работать. Новый запуск выдаёт разные ошибки для отсутствующего
 и повреждённого файла. После полной перезагрузки «Файлы» снова работают.
-Для root и WPA2 сравниваются сообщения при неверных паролях разной длины.
-После полной перезагрузки без выделенной памяти пароль задаётся заново.
+Для WPA2 сравниваются сообщения при неверных паролях разной длины.
+После полной перезагрузки без выделенной памяти права возвращаются к guest.
 При загрузке ISO с CD-ROM через BIOS проверяется и вариант ./run: после
-полной перезагрузки файлы сброшены, а текущие права и пароль сохранены.
+полной перезагрузки файлы сброшены, а текущие права сохранены.
 
 Третья команда собирает отдельный образ в .cache/mini/wifi-test/ с двумя
 радиоинтерфейсами mac80211_hwsim. Точка доступа hostapd на wlan1 соединена
