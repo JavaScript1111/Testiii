@@ -619,6 +619,9 @@ def check_broken(vm, stream, ppm, password):
             # that separates a blind panel from a flag that never appeared.
             flag_seen = flag_seen or b'/run/system-broken' in console(
                 vm, b'ls -d /run/system-broken 2>/dev/null; echo FQ')
+        # Belt and suspenders: real input wakes the panel even if its
+        # own sleep runs long. The click lands on empty wallpaper.
+        click(stream, 60, 500)
         sleep(0.3)
     # Wait for the repair to clear the flag, then leave the terminal the
     # way the following checks expect to find the desktop.
