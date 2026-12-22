@@ -697,10 +697,13 @@ def check_broken(vm, stream, ppm, password):
     key(stream, 'esc')
     key(stream, 'esc')
     desktop(stream, ppm)
+    # The script's /tmp/ir belongs to the root shell and /tmp is
+    # sticky: the unprivileged serial console cannot remove it, and
+    # nothing after this check reads it.
     output = console(vm, b'test ! -f /run/system-broken && '
                          b'[ "$(sha256sum < /bin/lua)" = '
                          b'"$(sha256sum < /tmp/lua.good)" ] && '
-                         b'rm -f /tmp/lua.good /tmp/ir; echo rc=$?')
+                         b'rm -f /tmp/lua.good; echo rc=$?')
     if b'\nrc=0\n' not in output:
         raise diagnosed(output.decode(errors='replace')[:180])
     print('OK: damaged system fails into the red screen and recovers')
