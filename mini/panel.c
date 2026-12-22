@@ -1086,8 +1086,17 @@ int main(void)
 
 		/* A failed integrity check owns the screen until it passes again. */
 		if (!access("/run/system-broken", F_OK)) {
+			/* Probes for the smoke test: saw = the flag was noticed,
+			 * drew = broken_screen returned (a hang separates the two).
+			 */
+			FILE *probe = fopen("/run/panel-saw", "w");
+			if (probe)
+				fclose(probe);
 			broken_seen = true;
 			broken_screen();
+			probe = fopen("/run/panel-drew", "w");
+			if (probe)
+				fclose(probe);
 			glfwWaitEventsTimeout(1);
 			continue;
 		}

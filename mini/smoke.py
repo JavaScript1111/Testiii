@@ -546,7 +546,8 @@ def check_broken(vm, stream, ppm, password):
     # with the panel process, which has not restarted yet).
     def diagnosed(text):
         extra = console(vm, b'cat /tmp/idg /tmp/ir 2>/dev/null; '
-                            b'ls -d /run/system-broken* 2>/dev/null; '
+                            b'ls -d /run/system-broken* /run/panel-saw '
+                            b'/run/panel-drew 2>/dev/null; '
                             b'touch /tmp/probe; echo T=$?; '
                             b'ps | grep -c panel; echo DUMPED')
         with Image.open(ppm) as image:
