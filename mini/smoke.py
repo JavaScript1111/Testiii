@@ -551,9 +551,8 @@ def check_broken(vm, stream, ppm, password):
                             b'/tmp/panel-named 2>/dev/null; '
                             b'for p in /proc/[0-9]*; do '
                             b'grep -qx panel $p/comm 2>/dev/null && '
-                            b'echo WCHAN=$(cat $p/wchan) '
-                            b'STACK=$(head -3 $p/stack 2>/dev/null | '
-                            b'tr "\\n" ";"); done; '
+                            b'echo PID=${p#/proc/} FDs=$(ls $p/fd 2>/dev/null | '
+                            b'wc -l) WCHAN=$(cat $p/wchan); done; '
                             b'ls -d /run/system-broken* 2>/dev/null; '
                             b'echo DUMPED')
         with Image.open(ppm) as image:
