@@ -592,7 +592,7 @@ def check_broken(vm, stream, ppm, password):
     # Truncate and rewrite: busybox has no dd, and appending hit ENOSPC
     # on the 31MB rootfs (gw=1). printf is an ash builtin; stderr goes
     # to a file so the serial side can read the exact redirect error.
-    type_keys(stream, 'printf X > /bin/fileops 2>/tmp/ge\n')
+    type_keys(stream, 'printf X 2>/tmp/ge > /bin/fileops\n')
     sleep(1)
     type_keys(stream, 'chmod 644 /tmp/ge\n')
     sleep(1)
