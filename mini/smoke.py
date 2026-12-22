@@ -1735,7 +1735,7 @@ def check_recovery(vm, stream, ppm):
     key(stream, 'f7')
     wait_for_screen(stream, ppm, 'back from offline mode',
                     lambda im: im.getpixel((760, 105)) == BLACK and
-                    risk_face(im.getpixel((663, 33))))
+                    risk_face(im.getpixel((560, 30))))
     desktop_client(vm, 'Network', False)
     # The PE exists and is valid but belongs to a different application.
     taskbar(stream, 'computer')
