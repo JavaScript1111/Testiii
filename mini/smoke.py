@@ -586,36 +586,27 @@ def check_broken(vm, stream, ppm, password):
         raise RuntimeError('The elevated shell is not root: ' +
                            output.decode(errors='replace')[:160])
     # lua, not fileops: the worker process makes fileops ETXTBSY for
-    # any write-open, and printf/echo exit 1 on a running executable.
+    # any write-open (the captured error was "Text file busy").
     console(vm, b'cp /bin/lua /tmp/lua.good')
-    # Short segments with pauses: type_keys fires the keys back to back,
-    # and long or back-to-back lines lose characters under TCG load (the
-    # shell then runs a truncated command). The shell queues each line
-    # while integrity blocks it.
-    # Truncate and rewrite: printf is an ash builtin; stderr goes to a
-    # file so the serial side can read any redirect error verbatim.
-    type_keys(stream, 'printf X 2>/tmp/ge > /bin/lua\n')
-    sleep(1)
-    type_keys(stream, 'chmod 644 /tmp/ge\n')
-    sleep(1)
-    type_keys(stream, 'echo $? > /tmp/gw; chmod 644 /tmp/gw\n')
-    sleep(1)
-    type_keys(stream, '/etc/integrity\n')
-    sleep(1)
-    # Runs right after the first check: the root shell's own view of the
-    # flag, recorded for the serial side (chmod for the guest's umask).
-    type_keys(stream, 'test -e /run/system-broken\n')
-    sleep(1)
-    type_keys(stream, 'echo $? > /tmp/gs; chmod 644 /tmp/gs\n')
-    # Queued behind the running integrity call: a long repair window, the
-    # re-check, and a marker for the diagnostics.
-    type_keys(stream, 'sleep 8; cp /tmp/lua.good /bin/lua\n')
-    sleep(1)
-    type_keys(stream, 'chmod 755 /bin/lua\n')
-    sleep(1)
-    type_keys(stream, '/etc/integrity\n')
-    sleep(1)
-    type_keys(stream, 'echo ok > /tmp/ir; chmod 644 /tmp/ir\n')
+    # The whole scenario runs from a script written over the serial
+    # console: typed GUI lines lose their tails under load (a truncated
+    # printf silently exited 0 without touching the file), so the root
+    # shell only has to start one short command.
+    script = [
+        'printf X > /bin/lua',
+        '/etc/integrity',
+        'test -e /run/system-broken',
+        'echo $? > /tmp/gs; chmod 644 /tmp/gs',
+        'sleep 8',
+        'cp /tmp/lua.good /bin/lua',
+        'chmod 755 /bin/lua',
+        '/etc/integrity',
+        'echo ok > /tmp/ir; chmod 644 /tmp/ir',
+    ]
+    console(vm, ('printf "%s\\n" ' +
+                 ' '.join("'%s'" % line for line in script) +
+                 ' > /tmp/dmg.sh').encode())
+    type_keys(stream, 'sh /tmp/dmg.sh\n')
     corners = ((15, 15), (785, 15), (15, 585), (785, 585))
     deadline = time() + 60  # sha256 over the whole manifest is slow on TCG.
     flag_seen = False
