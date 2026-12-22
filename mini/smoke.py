@@ -548,7 +548,8 @@ def check_broken(vm, stream, ppm, password):
     def diagnosed(text, polls=''):
         extra = console(vm, b'cat /tmp/ge /tmp/gw /tmp/gs /tmp/panel-flag '
                             b'/tmp/idg /tmp/ir /tmp/panel-saw /tmp/panel-drew '
-                            b'2>/dev/null; ls -l /bin/lua; '
+                            b'/tmp/panel-named /tmp/runls 2>/dev/null; '
+                            b'ls -l /bin/lua; '
                             b"grep ' / ' /proc/mounts; grep ' /bin ' "
                             b'/proc/mounts; '
                             b'ls -d /run/system-broken* 2>/dev/null; '
@@ -597,7 +598,8 @@ def check_broken(vm, stream, ppm, password):
         '/etc/integrity',
         'test -e /run/system-broken',
         'echo $? > /tmp/gs; chmod 644 /tmp/gs',
-        'sleep 8',
+        'ls -la /run > /tmp/runls; chmod 644 /tmp/runls',
+        'sleep 25',
         'cp /tmp/lua.good /bin/lua',
         'chmod 755 /bin/lua',
         '/etc/integrity',
