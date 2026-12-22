@@ -546,7 +546,7 @@ def check_broken(vm, stream, ppm, password):
     # fresh Terminal reopens the root shell it used (the verifier lives
     # with the panel process, which has not restarted yet).
     def diagnosed(text, polls=''):
-        extra = console(vm, b'cat /tmp/df1 /tmp/gw /tmp/gs /tmp/panel-flag '
+        extra = console(vm, b'cat /tmp/gw /tmp/gs /tmp/panel-flag '
                             b'/tmp/idg /tmp/ir /tmp/panel-saw /tmp/panel-drew '
                             b'2>/dev/null; '
                             b"grep ' / ' /proc/mounts; grep ' /bin ' "
@@ -589,12 +589,10 @@ def check_broken(vm, stream, ppm, password):
     # and long or back-to-back lines lose characters under TCG load (the
     # shell then runs a truncated command). The shell queues each line
     # while integrity blocks it.
-    type_keys(stream, 'df / > /tmp/df1; chmod 644 /tmp/df1\n')
-    sleep(1)
-    # Overwrite a byte in place: appending can hit ENOSPC on the 31MB
-    # rootfs (the append probe returned 1), while an in-place write
-    # changes the hash without growing the filesystem.
-    type_keys(stream, 'printf X | dd of=/bin/fileops bs=1 conv=notrunc\n')
+    # Truncate and rewrite: busybox has no dd, and appending hit ENOSPC
+    # on the 31MB rootfs (gw=1). printf is an ash builtin, so one short
+    # line replaces the file with a single byte — the hash must fail.
+    type_keys(stream, 'printf X > /bin/fileops\n')
     sleep(1)
     type_keys(stream, 'echo $? > /tmp/gw; chmod 644 /tmp/gw\n')
     sleep(1)
