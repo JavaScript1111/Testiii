@@ -546,9 +546,10 @@ def check_broken(vm, stream, ppm, password):
     # fresh Terminal reopens the root shell it used (the verifier lives
     # with the panel process, which has not restarted yet).
     def diagnosed(text, polls=''):
-        extra = console(vm, b'cat /tmp/ge /tmp/gw /tmp/gs /tmp/panel-flag '
-                            b'/tmp/idg /tmp/ir /tmp/panel-saw /tmp/panel-drew '
-                            b'/tmp/panel-named 2>/dev/null; '
+        extra = console(vm, b'cat /tmp/ge /tmp/gw /tmp/gs /tmp/panel-saw '
+                            b'/tmp/panel-drew 2>/dev/null; '
+                            b'tail -n 5 /tmp/panel-hb 2>/dev/null; '
+                            b'grep -c " 0 " /tmp/panel-hb 2>/dev/null; '
                             b'for p in /proc/[0-9]*; do '
                             b'grep -qx panel $p/comm 2>/dev/null && '
                             b'echo PID=${p#/proc/} FDs=$(ls $p/fd 2>/dev/null | '

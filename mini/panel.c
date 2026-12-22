@@ -1092,42 +1092,27 @@ int main(void)
 		 */
 		{
 			static unsigned long loop;
+			static FILE *history;
 			int flag = access("/run/system-broken", F_OK);
-			/* Rewritten every iteration: a frozen counter means the
-			 * loop itself stopped, a live flag=-1 means the check
-			 * really cannot see the file.
+			/* One fd held open for the panel's lifetime: appending
+			 * keeps working even if later fopens fail with EMFILE,
+			 * and every loop's flag value survives as history for
+			 * the smoke test to read after the window closes.
 			 */
-			FILE *state = fopen("/tmp/panel-flag", "w");
-			if (state) {
-				/* readdir: what the panel's own /run contains —
-				 * separates a blind access() from a namespace
-				 * where the flag simply is not present.
-				 */
-				DIR *dir = opendir("/run");
-				int named = 0;
-				struct dirent *entry;
+			if (!history)
+				history = fopen("/tmp/panel-hb", "a");
+			if (history) {
+				int fds = -1;
+				DIR *dir = opendir("/proc/self/fd");
 				if (dir) {
-					while ((entry = readdir(dir))) {
-						if (strstr(entry->d_name,
-							   "system-broken"))
-							named = 1;
-					}
+					fds = 0;
+					while (readdir(dir))
+						fds++;
 					closedir(dir);
 				}
-				if (named) {
-					/* Sticky: survives the flag being cleared
-					 * before the dump runs.
-					 */
-					FILE *seen = fopen("/tmp/panel-named", "w");
-					if (seen)
-						fclose(seen);
-				}
-				fprintf(state,
-					"loop=%lu flag=%d errno=%d uid=%d "
-					"run=%d named=%d\n",
-					loop++, flag, errno, (int)getuid(),
-					access("/run", F_OK), named);
-				fclose(state);
+				fprintf(history, "%lu %d %d %d\n",
+					loop++, flag, errno, fds);
+				fflush(history);
 			}
 			if (!flag) {
 				FILE *probe = fopen("/tmp/panel-saw", "w");
