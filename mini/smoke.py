@@ -579,8 +579,8 @@ def check_broken(vm, stream, ppm, password):
                           b'head -n 2 /tmp/panel-saw /tmp/panel-drew '
                           b'2>/dev/null; '
                           b"for p in /proc/[0-9]*;do grep -qx panel "
-                          b"$p/comm 2>/dev/null&&echo P=$p:$(cut -d' ' "
-                          b"-f3,4 $p/stat);done; "
+                          b"$p/comm 2>/dev/null&&{ echo P=$p; grep -E "
+                          b"'^(State|PPid)' $p/status; };done; "
                           b'ls -d /run/system-broken* 2>/dev/null; '
                           b'echo DUMPED')
         # The serial echo of this long command would swallow the whole
@@ -676,8 +676,8 @@ def check_broken(vm, stream, ppm, password):
                 qmp(stream, 'screendump', filename=ppm)
                 psnap = console(vm, b"for p in /proc/[0-9]*;do "
                                     b"grep -qx panel $p/comm 2>/dev/null&&"
-                                    b"echo P=$p:$(cut -d' ' -f3,4 "
-                                    b"$p/stat);done")
+                                    b"{ echo P=$p; grep -E '^(State|PPid)' "
+                                    b"$p/status; };done")
                 mark = psnap.rfind(b'done')
                 psnap = psnap[mark + 4:] if mark >= 0 else psnap
                 mid = (f't{ticks} ' +
@@ -698,7 +698,8 @@ def check_broken(vm, stream, ppm, password):
     key(stream, 'esc')
     desktop(stream, ppm)
     output = console(vm, b'test ! -f /run/system-broken && '
-                         b'cmp /bin/lua /tmp/lua.good && '
+                         b'[ "$(sha256sum < /bin/lua)" = '
+                         b'"$(sha256sum < /tmp/lua.good)" ] && '
                          b'rm -f /tmp/lua.good /tmp/ir; echo rc=$?')
     if b'\nrc=0\n' not in output:
         raise diagnosed(output.decode(errors='replace')[:180])
