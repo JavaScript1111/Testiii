@@ -584,15 +584,16 @@ def check_broken(vm, stream, ppm, password):
     if b'\n0\n' not in output:
         raise RuntimeError('The elevated shell is not root: ' +
                            output.decode(errors='replace')[:160])
-    console(vm, b'cp /bin/fileops /tmp/fileops.good')
+    # lua, not fileops: the worker process makes fileops ETXTBSY for
+    # any write-open, and printf/echo exit 1 on a running executable.
+    console(vm, b'cp /bin/lua /tmp/lua.good')
     # Short segments with pauses: type_keys fires the keys back to back,
     # and long or back-to-back lines lose characters under TCG load (the
     # shell then runs a truncated command). The shell queues each line
     # while integrity blocks it.
-    # Truncate and rewrite: busybox has no dd, and appending hit ENOSPC
-    # on the 31MB rootfs (gw=1). printf is an ash builtin; stderr goes
-    # to a file so the serial side can read the exact redirect error.
-    type_keys(stream, 'printf X 2>/tmp/ge > /bin/fileops\n')
+    # Truncate and rewrite: printf is an ash builtin; stderr goes to a
+    # file so the serial side can read any redirect error verbatim.
+    type_keys(stream, 'printf X 2>/tmp/ge > /bin/lua\n')
     sleep(1)
     type_keys(stream, 'chmod 644 /tmp/ge\n')
     sleep(1)
@@ -607,7 +608,9 @@ def check_broken(vm, stream, ppm, password):
     type_keys(stream, 'chmod 644 /tmp/gs\n')
     # Queued behind the running integrity call: a long repair window, the
     # re-check, and a marker for the diagnostics.
-    type_keys(stream, 'sleep 8; cp /tmp/fileops.good /bin/fileops\n')
+    type_keys(stream, 'sleep 8; cp /tmp/lua.good /bin/lua\n')
+    sleep(1)
+    type_keys(stream, 'chmod 755 /bin/lua\n')
     sleep(1)
     type_keys(stream, '/etc/integrity\n')
     sleep(1)
@@ -653,8 +656,8 @@ def check_broken(vm, stream, ppm, password):
     key(stream, 'esc')
     desktop(stream, ppm)
     output = console(vm, b'test ! -f /run/system-broken && '
-                         b'cmp /bin/fileops /tmp/fileops.good && '
-                         b'rm -f /tmp/fileops.good /tmp/ir; echo rc=$?')
+                         b'cmp /bin/lua /tmp/lua.good && '
+                         b'rm -f /tmp/lua.good /tmp/ir; echo rc=$?')
     if b'\nrc=0\n' not in output:
         raise diagnosed(output.decode(errors='replace')[:180])
     print('OK: damaged system fails into the red screen and recovers')
