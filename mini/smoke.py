@@ -236,7 +236,7 @@ def key(stream, *codes):
 def type_keys(stream, text):
     keys = {'>': ('shift', 'dot'), ';': ('semicolon',), ' ': ('spc',), '\n': ('ret',),
             '&': ('shift', '7'), '/': ('slash',), '!': ('shift', '1'), '$': ('shift', '4'),
-            '?': ('shift', 'slash'),
+            '?': ('shift', 'slash'), '|': ('shift', 'backslash'),
             '.': ('dot',), '(': ('shift', '9'), ')': ('shift', '0'), '*': ('shift', '8'),
             '"': ('shift', 'apostrophe'), '=': ('equal',), '-': ('minus',),
             '{': ('shift', 'bracket_left'), '}': ('shift', 'bracket_right'),
