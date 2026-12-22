@@ -1050,6 +1050,12 @@ static void broken_screen(void)
 		fclose(log);
 	}
 	present(RECT(0, 0, WIDTH, HEIGHT));
+	/* present() only queues the damage: the scene-to-front blit and
+	 * the dirty ioctl live in fb_flush, which the normal frame path
+	 * reaches through cursor(). Without it the red frame never
+	 * reaches the scanout.
+	 */
+	fb_flush();
 }
 
 int main(void)
@@ -1110,19 +1116,29 @@ int main(void)
 						fds++;
 					closedir(dir);
 				}
-				fprintf(history, "%lu %d %d %d\n",
-					loop++, flag, errno, fds);
+				fprintf(history, "%lu %d %d %d %d\n",
+					loop++, flag, errno, fds, (int)getpid());
 				fflush(history);
 			}
 			if (!flag) {
-				FILE *probe = fopen("/tmp/panel-saw", "w");
-				if (probe)
+				/* Two panel processes have been observed; the
+				 * probes record which one saw the flag and how
+				 * often it painted.
+				 */
+				FILE *probe = fopen("/tmp/panel-saw", "a");
+				if (probe) {
+					fprintf(probe, "%d %lu\n",
+						(int)getpid(), loop);
 					fclose(probe);
+				}
 				broken_seen = true;
 				broken_screen();
-				probe = fopen("/tmp/panel-drew", "w");
-				if (probe)
+				probe = fopen("/tmp/panel-drew", "a");
+				if (probe) {
+					fprintf(probe, "%d %lu\n",
+						(int)getpid(), loop);
 					fclose(probe);
+				}
 				glfwWaitEventsTimeout(1);
 				continue;
 			}

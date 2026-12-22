@@ -539,18 +539,48 @@ def check_browser(vm, stream, ppm, *, native=False, net=False):
     print('OK: Browser window, address entry, failed load, grid shortcut')
 
 
+def red_grid(ppm):
+    """Cell map of the panel crop: R red, W white, K black, . other."""
+    cells = ''
+    with Image.open(ppm) as image:
+        w, h = (1024, 768) if image.width >= 1024 and image.height >= 768 \
+            else (800, 600)
+        x, y = (image.width - w) // 2, (image.height - h) // 2
+        grid = image.crop((x, y, x + w, y + h))
+        grid = grid.resize((800, 600), Image.Resampling.NEAREST)
+        for row in range(18):
+            line = ''
+            for col in range(16):
+                px = grid.getpixel(((col + .5) * 50, (row + .5) * 33))
+                r, g, b = px[0], px[1], px[2]
+                if r > g + 40 and r > b + 40:
+                    line += 'R'
+                elif r > 240 and g > 240 and b > 240:
+                    line += 'W'
+                elif r < 25 and g < 25 and b < 25:
+                    line += 'K'
+                else:
+                    line += '.'
+            cells += line + '|'
+    return cells
+
+
 def check_broken(vm, stream, ppm, password):
     # A damaged system file must fail into the full red screen, not a
     # desktop that only looks alive; repairing it brings the panel back.
     # check_access stored the root password, so the Files elevate plus a
     # fresh Terminal reopens the root shell it used (the verifier lives
     # with the panel process, which has not restarted yet).
-    def diagnosed(text, polls=''):
+    def diagnosed(text, polls='', mid=''):
         extra = console(vm, b'grep -cE "^[0-9]+ 0 " /tmp/panel-hb; '
-                            b'grep -E "^[0-9]+ 0 " /tmp/panel-hb | head -n 2; '
+                            b'grep -E "^[0-9]+ 0 " /tmp/panel-hb|head -n 2; '
                             b'tail -n 3 /tmp/panel-hb; '
-                            b'cat /tmp/ge /tmp/gw /tmp/gs /tmp/panel-saw '
-                            b'/tmp/panel-drew 2>/dev/null; '
+                            b'cat /tmp/gs 2>/dev/null; '
+                            b'head -n 2 /tmp/panel-saw /tmp/panel-drew '
+                            b'2>/dev/null; '
+                            b"for p in /proc/[0-9]*;do grep -qx panel "
+                            b"$p/comm 2>/dev/null&&echo P=$p:$(cut -d' ' "
+                            b"-f3,4 $p/stat);done; "
                             b'ls -d /run/system-broken* 2>/dev/null; '
                             b'echo DUMPED')
         with Image.open(ppm) as image:
@@ -562,10 +592,10 @@ def check_broken(vm, stream, ppm, password):
             spots = [panel.getpixel(p) for p in
                      ((15, 15), (785, 15), (15, 585), (785, 585), (400, 300))]
         return RuntimeError(
-            'dump=' + extra.decode(errors='replace')[:350] +
+            'dump=' + extra.decode(errors='replace')[:600] +
             ' | ' + text.split(' grid=')[0] +
             ' | log=' + boot_log[-150:].decode(errors='replace') +
-            f' | pixels={spots} polls={polls[-80:]}')
+            f' | mid={mid} pixels={spots} polls={polls[-80:]}')
 
     # Elevate through Files — the path check_access itself proves — then
     # open the Terminal while the panel is in root mode: the new shell
@@ -613,6 +643,7 @@ def check_broken(vm, stream, ppm, password):
     deadline = time() + 60  # sha256 over the whole manifest is slow on TCG.
     flag_seen = False
     polls = ''
+    mid = ''
     ticks = 0
     while True:
         qmp(stream, 'screendump', filename=ppm)
@@ -625,35 +656,27 @@ def check_broken(vm, stream, ppm, password):
             if all(panel.getpixel(xy) == BUTTON_RED for xy in corners):
                 break
         if time() > deadline:
-            cells = ''
-            with Image.open(ppm) as image:
-                w, h = (1024, 768) if (image.width >= 1024 and
-                                       image.height >= 768) else (800, 600)
-                x, y = (image.width - w) // 2, (image.height - h) // 2
-                grid = image.crop((x, y, x + w, y + h))
-                grid = grid.resize((800, 600), Image.Resampling.NEAREST)
-                for row in range(18):
-                    line = ''
-                    for col in range(16):
-                        px = grid.getpixel(((col + .5) * 50, (row + .5) * 33))
-                        r, g, b = px[0], px[1], px[2]
-                        if r > g + 40 and r > b + 40:
-                            line += 'R'
-                        elif r > 240 and g > 240 and b > 240:
-                            line += 'W'
-                        elif r < 25 and g < 25 and b < 25:
-                            line += 'K'
-                        else:
-                            line += '.'
-                    cells += line + '|'
             raise diagnosed('no red screen within 60s; flag on serial=' +
-                            str(flag_seen) + ' grid=' + cells, polls)
+                            str(flag_seen) + ' grid=' + red_grid(ppm),
+                            polls, mid)
         ticks += 1
         if ticks % 7 == 0:
             # test -e output, not the echoed command, decides: YES\n only
             # appears when the flag really exists right now.
             out = console(vm, b'test -e /run/system-broken && echo YES '
                               b'|| echo NO')
+            if b'YES\n' in out and not flag_seen:
+                # First sighting: give the panel a beat to paint, then
+                # snapshot screen and processes while the flag is up.
+                sleep(1.5)
+                qmp(stream, 'screendump', filename=ppm)
+                psnap = console(vm, b"for p in /proc/[0-9]*;do "
+                                    b"grep -qx panel $p/comm 2>/dev/null&&"
+                                    b"echo P=$p:$(cut -d' ' -f3,4 "
+                                    b"$p/stat);done")
+                mid = (f't{ticks} ' +
+                       psnap.decode(errors='replace')[-140:] + ' ' +
+                       red_grid(ppm))
             flag_seen = flag_seen or b'YES\n' in out
             polls += out.decode(errors='replace')[:120]
         sleep(0.3)
