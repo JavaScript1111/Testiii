@@ -530,10 +530,13 @@ enum desktop_action desktop_click(int x, int y, bool pressed)
 	turning = dragging = false;
 	if (!pressed)
 		return DESK_NONE;
-	/* A press lands on the settled window, never mid-slide. */
-	if (anim_kind == ANIM_WINDOW) {
+	/* A press lands on settled surfaces, never mid-slide: finish the
+	 * open animation before hit-testing so fast clicks aim at the
+	 * final geometry. */
+	if (anim_kind != ANIM_NONE) {
 		anim_kind = ANIM_NONE;
-		win_dy = 0;
+		menu_dy = win_dy = 0;
+		redraw = true;
 	}
 	if (auth_visible()) {
 		auth_click(x, y);
