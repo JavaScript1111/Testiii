@@ -818,7 +818,7 @@ def prompt(stream, ppm, y=131, root=False):
     wait_for_screen(stream, ppm, ('root' if root else 'guest') + ' PTY prompt',
                     lambda im: (im.getpixel((688, 550)) == badge if root
                                 else paper(im.getpixel((688, 550)))) and
-                    access(im.getpixel((663, 33))) and
+                    access(im.getpixel((560, 30))) and
                     im.getpixel((760, 105)) == BLACK and im.getpixel((cursor, y)) == WHITE)
 
 
@@ -1417,7 +1417,7 @@ def files_home(stream, ppm, root):
     access = risk_face if root else face
     badge = DANGER if root else PAPER
     wait_for_screen(stream, ppm, 'fresh home and empty clipboard',
-                    lambda im: access(im.getpixel((663, 33))) and
+                    lambda im: access(im.getpixel((560, 30))) and
                     (im.getpixel((688, 550)) == badge if root
                      else paper(im.getpixel((688, 550)))) and
                     off_face(im.getpixel((694, 105))) and im.getpixel((161, 156)) == BUTTON_MARK and
