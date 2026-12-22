@@ -544,13 +544,11 @@ def check_broken(vm, stream, ppm, password):
     # check_access stored the root password, so the Files elevate plus a
     # fresh Terminal reopens the root shell it used (the verifier lives
     # with the panel process, which has not restarted yet).
-    def diagnosed(text):
-        extra = console(vm, b'cat /tmp/panel-flag /tmp/idg /tmp/ir '
+    def diagnosed(text, polls=''):
+        extra = console(vm, b'cat /tmp/gs /tmp/panel-flag /tmp/idg /tmp/ir '
                             b'/tmp/panel-saw /tmp/panel-drew 2>/dev/null; '
                             b'ls -ld /run; ls -d /run/system-broken* '
                             b'2>/dev/null; '
-                            b"awk '/^Name:/{n=$2} /^Uid:/{if(n==\"panel\")"
-                            b'{print;n=""}}\' /proc/*/status; '
                             b'ps | grep -c panel; echo DUMPED')
         with Image.open(ppm) as image:
             w, h = (1024, 768) if image.width >= 1024 and image.height >= 768 \
@@ -560,7 +558,8 @@ def check_broken(vm, stream, ppm, password):
             panel = panel.resize((800, 600), Image.Resampling.NEAREST)
             spots = [panel.getpixel(p) for p in
                      ((15, 15), (785, 15), (15, 585), (785, 585), (400, 300))]
-        return RuntimeError(text + ' | ' + extra.decode(errors='replace')[:400] +
+        return RuntimeError(text + polls + ' | ' +
+                            extra.decode(errors='replace')[:400] +
                             f' | pixels={spots}')
 
     # Elevate through Files — the path check_access itself proves — then
@@ -591,6 +590,11 @@ def check_broken(vm, stream, ppm, password):
     sleep(1)
     type_keys(stream, '/etc/integrity\n')
     sleep(1)
+    # Runs right after the first check: the root shell's own view of the
+    # flag, recorded for the serial side (chmod for the guest's umask).
+    type_keys(stream, 'test -e /run/system-broken; echo $? > /tmp/gs\n')
+    sleep(1)
+    type_keys(stream, 'chmod 644 /tmp/gs\n')
     # Queued behind the running integrity call: a long repair window, the
     # re-check, and a marker for the diagnostics.
     type_keys(stream, 'sleep 8; cp /tmp/fileops.good /bin/fileops\n')
@@ -601,6 +605,7 @@ def check_broken(vm, stream, ppm, password):
     corners = ((15, 15), (785, 15), (15, 585), (785, 585))
     deadline = time() + 60  # sha256 over the whole manifest is slow on TCG.
     flag_seen = False
+    polls = ''
     ticks = 0
     while True:
         qmp(stream, 'screendump', filename=ppm)
@@ -614,13 +619,15 @@ def check_broken(vm, stream, ppm, password):
                 break
         if time() > deadline:
             raise diagnosed('no red screen within 60s; flag on serial=' +
-                            str(flag_seen))
+                            str(flag_seen), polls)
         ticks += 1
         if ticks % 7 == 0:
-            # Ask the serial side whether the flag really exists right now:
-            # that separates a blind panel from a flag that never appeared.
-            flag_seen = flag_seen or b'/run/system-broken' in console(
-                vm, b'ls -d /run/system-broken 2>/dev/null; echo FQ')
+            # test -e output, not the echoed command, decides: YES\n only
+            # appears when the flag really exists right now.
+            out = console(vm, b'test -e /run/system-broken && echo YES '
+                              b'|| echo NO')
+            flag_seen = flag_seen or b'YES\n' in out
+            polls += out.decode(errors='replace')[:120]
         # Belt and suspenders: real input wakes the panel even if its
         # own sleep runs long. The click lands on empty wallpaper.
         click(stream, 60, 500)
