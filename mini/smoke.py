@@ -548,8 +548,10 @@ def check_broken(vm, stream, ppm, password):
     def diagnosed(text, polls=''):
         extra = console(vm, b'cat /tmp/ge /tmp/gw /tmp/gs /tmp/panel-saw '
                             b'/tmp/panel-drew 2>/dev/null; '
-                            b'tail -n 5 /tmp/panel-hb 2>/dev/null; '
-                            b'grep -c " 0 " /tmp/panel-hb 2>/dev/null; '
+                            b'tail -n 3 /tmp/panel-hb 2>/dev/null; '
+                            b'grep -cE "^[0-9]+ 0 " /tmp/panel-hb 2>/dev/null; '
+                            b'grep -E "^[0-9]+ 0 " /tmp/panel-hb 2>/dev/null | '
+                            b'head -2; '
                             b'for p in /proc/[0-9]*; do '
                             b'grep -qx panel $p/comm 2>/dev/null && '
                             b'echo PID=${p#/proc/} FDs=$(ls $p/fd 2>/dev/null | '
@@ -627,8 +629,29 @@ def check_broken(vm, stream, ppm, password):
             if all(panel.getpixel(xy) == BUTTON_RED for xy in corners):
                 break
         if time() > deadline:
+            cells = ''
+            with Image.open(ppm) as image:
+                w, h = (1024, 768) if (image.width >= 1024 and
+                                       image.height >= 768) else (800, 600)
+                x, y = (image.width - w) // 2, (image.height - h) // 2
+                grid = image.crop((x, y, x + w, y + h))
+                grid = grid.resize((800, 600), Image.Resampling.NEAREST)
+                for row in range(18):
+                    line = ''
+                    for col in range(16):
+                        px = grid.getpixel(((col + .5) * 50, (row + .5) * 33))
+                        r, g, b = px[0], px[1], px[2]
+                        if r > g + 40 and r > b + 40:
+                            line += 'R'
+                        elif r > 240 and g > 240 and b > 240:
+                            line += 'W'
+                        elif r < 25 and g < 25 and b < 25:
+                            line += 'K'
+                        else:
+                            line += '.'
+                    cells += line + '|'
             raise diagnosed('no red screen within 60s; flag on serial=' +
-                            str(flag_seen), polls)
+                            str(flag_seen) + ' grid=' + cells, polls)
         ticks += 1
         if ticks % 7 == 0:
             # test -e output, not the echoed command, decides: YES\n only
