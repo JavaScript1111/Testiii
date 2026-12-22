@@ -59,6 +59,7 @@ static void keyboard(unsigned int code, int value)
 		[KEY_F8] = GLFW_KEY_F8,
 		[KEY_F9] = GLFW_KEY_F9,
 		[KEY_F10] = GLFW_KEY_F10,
+		[KEY_F11] = GLFW_KEY_F11,
 		[KEY_LEFTMETA] = GLFW_KEY_LEFT_SUPER,
 		[KEY_RIGHTMETA] = GLFW_KEY_RIGHT_SUPER,
 	};

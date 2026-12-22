@@ -50,14 +50,23 @@ static const enum message themes[] = { UI_OCEAN, UI_SUNSET, UI_GRAPHITE };
 _Static_assert(ARRAY_SIZE(themes) == THEME_COUNT, "Appearance.exe theme count");
 
 static const struct rect start = { 10, 546, 122, 48 }, tray = { 535, 540, 137, 60 };
-static const struct rect clock_box = { 674, 540, 126, 60 }, menu_box = { 10, 60, 288, 470 };
-static struct rect window;
+static const struct rect clock_box = { 674, 540, 126, 60 }, menu_box = { 10, 60, 288, 476 };
+static struct rect window, saved_window;
 static enum item opened = NONE, requested = NONE;
 static bool running[APP_COUNT], russian[APP_COUNT];
 static int focus = -1;
 static size_t theme;
 static bool menu, redraw, content, dragging, turning, admin, sliding, icons_dirty;
+static bool maximized;
 static int grab_x, grab_y;
+/* Open animations: a short slide driven by desktop_update frame steps. */
+#define ANIM_NONE 0
+#define ANIM_MENU 1
+#define ANIM_WINDOW 2
+#define ANIM_TIME 0.14
+#define ANIM_SLIDE 56
+static int menu_dy, win_dy, anim_kind;
+static double anim_at;
 
 /* Nine icons fill a3x3 grid; the taskbar keeps room for the tray. */
 _Static_assert(APP_COUNT == PER_COLUMN * PER_COLUMN, "desktop icon grid");
@@ -74,7 +83,9 @@ static struct rect pin(int i)
 
 static struct rect entry(int i)
 {
-	return RECT(menu_box.x + 10, menu_box.y + 65 + 36 * i, menu_box.w - 20, 34);
+	/* Six-pixel gaps keep the rows readable; menu_dy slides the open. */
+	return RECT(menu_box.x + 10, menu_box.y + menu_dy + 63 + 37 * i,
+		    menu_box.w - 20, 31);
 }
 
 static struct rect control(int i)
@@ -91,7 +102,7 @@ static struct rect access_button(void)
 {
 	int w = admin ? 208 : 140;
 
-	return RECT(control(1).x - w - 12, window.y + 8, w, 36);
+	return RECT(control(2).x - w - 12, window.y + 8, w, 36);
 }
 
 static struct rect sample(int i)
@@ -197,6 +208,11 @@ static void hide_window(bool close)
 	}
 	opened = NONE;
 	turning = dragging = false;
+	maximized = false;
+	if (anim_kind == ANIM_WINDOW) {
+		anim_kind = ANIM_NONE;
+		win_dy = 0;
+	}
 	redraw = true;
 }
 
@@ -205,6 +221,10 @@ static enum desktop_action launch(enum item item)
 	focus = -1;
 	menu = turning = dragging = false;
 	redraw = true;
+	if (anim_kind == ANIM_MENU) {
+		anim_kind = ANIM_NONE;
+		menu_dy = 0;
+	}
 	if (opened == SNAKE && item != SNAKE)
 		snake_pause();
 	if (item == NETWORK) {
@@ -237,6 +257,10 @@ static enum desktop_action launch(enum item item)
 	running[item] = true;
 	opened = item;
 	window = positions[item];
+	maximized = false;
+	anim_kind = ANIM_WINDOW;
+	anim_at = glfwGetTime();
+	win_dy = ANIM_SLIDE;
 	return DESK_NONE;
 }
 
@@ -279,6 +303,36 @@ static void toggle_menu(bool keyboard)
 	dragging = false;
 	focus = menu && keyboard ? 0 : -1;
 	redraw = true;
+	if (menu) {
+		anim_kind = ANIM_MENU;
+		anim_at = glfwGetTime();
+		menu_dy = ANIM_SLIDE;
+	} else if (anim_kind == ANIM_MENU) {
+		anim_kind = ANIM_NONE;
+		menu_dy = 0;
+	}
+}
+
+/* Grow the window over the desktop and give it back on the second press. */
+static void toggle_fullscreen(void)
+{
+	if (opened == NONE)
+		return;
+	if (anim_kind == ANIM_WINDOW) {
+		anim_kind = ANIM_NONE;
+		win_dy = 0;
+	}
+	if (maximized) {
+		window = saved_window;
+		maximized = false;
+	} else {
+		saved_window = window;
+		window = RECT(0, 0, WIDTH, BAR_Y);
+		maximized = true;
+	}
+	dragging = false;
+	redraw = true;
+	content = true;
 }
 
 enum desktop_action desktop_key(int key, int mods)
@@ -311,7 +365,9 @@ enum desktop_action desktop_key(int key, int mods)
 				return launch(opened);
 			return DESK_NONE;
 		}
-		if (key == GLFW_KEY_F8 && has_access_button()) {
+		if (key == GLFW_KEY_F11) {
+			toggle_fullscreen();
+		} else if (key == GLFW_KEY_F8 && has_access_button()) {
 			russian[opened] = !russian[opened];
 		} else if (opened == SNAKE) {
 			snake_key(key);
@@ -425,6 +481,8 @@ static void click_window(int x, int y)
 		hide_window(true);
 	} else if (contains(control(1), x, y)) {
 		hide_window(false);
+	} else if (contains(control(2), x, y)) {
+		toggle_fullscreen();
 	} else if (!client_active(opened)) {
 		if (contains(client(), x, y))
 			launch(opened);
@@ -432,9 +490,11 @@ static void click_window(int x, int y)
 	} else if (has_access_button() && contains(access_button(), x, y)) {
 		toggle_access();
 	} else if (y < window.y + TITLE_H) {
-		dragging = true;
-		grab_x = x - window.x;
-		grab_y = y - window.y;
+		if (!maximized) {
+			dragging = true;
+			grab_x = x - window.x;
+			grab_y = y - window.y;
+		}
 	} else if (opened == STUDIO) {
 		turning = studio_click(x - client().x, y - client().y);
 		grab_x = x;
@@ -470,6 +530,11 @@ enum desktop_action desktop_click(int x, int y, bool pressed)
 	turning = dragging = false;
 	if (!pressed)
 		return DESK_NONE;
+	/* A press lands on the settled window, never mid-slide. */
+	if (anim_kind == ANIM_WINDOW) {
+		anim_kind = ANIM_NONE;
+		win_dy = 0;
+	}
 	if (auth_visible()) {
 		auth_click(x, y);
 		redraw |= !auth_visible();
@@ -610,11 +675,19 @@ static void draw_window(const struct utsname *system)
 		r.w -= 42;
 		center(DETAIL, r, fg, tr(admin ? UI_ROOT_OFF : UI_ROOT_ON));
 	}
-	for (int i = 0; i < 2; i++) {
+	for (int i = 0; i < 3; i++) {
 		int cx = control(i).x + 23;
 
 		button_box(RECT(cx - 18, y + 8, 36, 36), 9, NORMAL_BUTTON);
-		icon(i ? MINIMIZE : CLOSE, cx, y + 26, BUTTON_TEXT);
+		if (i == 2) {
+			/* Hollow square: the fullscreen control. */
+			box(RECT(cx - 7, y + 18, 14, 2), 0, BUTTON_TEXT);
+			box(RECT(cx - 7, y + 32, 14, 2), 0, BUTTON_TEXT);
+			box(RECT(cx - 7, y + 18, 2, 16), 0, BUTTON_TEXT);
+			box(RECT(cx + 5, y + 18, 2, 16), 0, BUTTON_TEXT);
+		} else {
+			icon(i ? MINIMIZE : CLOSE, cx, y + 26, BUTTON_TEXT);
+		}
 	}
 	box(RECT(x + 1, y + TITLE_H, w - 2, 1), 0, EDGE);
 	if (!client_active(opened)) {
@@ -651,10 +724,12 @@ static void draw_entry(int i)
 
 static void draw_menu(void)
 {
-	border(menu_box, 16, 1, EDGE, CARD);
-	icon(MARK, 47, menu_box.y + 32, BLUE);
-	text(BOLD, 80, menu_box.y + 32, INK, L"Mini Linux");
-	box(RECT(28, menu_box.y + 59, 250, 1), 0, EDGE);
+	int y = menu_box.y + menu_dy;
+
+	border(RECT(menu_box.x, y, menu_box.w, menu_box.h), 16, 1, EDGE, CARD);
+	icon(MARK, 47, y + 32, BLUE);
+	text(BOLD, 80, y + 32, INK, L"Mini Linux");
+	box(RECT(28, y + 59, 250, 1), 0, EDGE);
 	for (int i = 0; i < NONE; i++)
 		draw_entry(i);
 }
@@ -702,6 +777,18 @@ double desktop_update(bool visible)
 	bool granted;
 	double delay = 0;
 
+	/* Open animations own a fixed frame step so the slide never waits
+	 * on the minute clock, then hand the last frame back to redraw. */
+	if (anim_kind != ANIM_NONE) {
+		if (glfwGetTime() - anim_at >= ANIM_TIME) {
+			anim_kind = ANIM_NONE;
+			menu_dy = win_dy = 0;
+			redraw = true;
+		} else {
+			redraw = true;
+			return 0.016;
+		}
+	}
 	/* Drain changes even behind the network and password pages; load the
 	 * images only when the desktop actually becomes visible again.
 	 */
@@ -833,16 +920,22 @@ void desktop_draw(const struct network *net, const struct utsname *system, bool 
 		sliding = true;
 		old = window;
 	} else if (full || moved) {
+		int save_y = window.y;
+
 		sliding = false;
 		if (cached != theme) {
 			cache_wallpaper(draw_shortcuts);
 			cached = theme;
 		}
+		/* Slide the window up from the taskbar while it opens; the
+		 * bar is painted afterwards and hides the offset edge. */
+		window.y += win_dy;
 		restore_wallpaper(BAR_Y, window);
 		if (!menu && focus >= 0)
 			draw_shortcut(focus, true);
 		if (opened != NONE)
 			draw_window(system);
+		window.y = save_y;
 		if (menu)
 			draw_menu();
 		if (full) {

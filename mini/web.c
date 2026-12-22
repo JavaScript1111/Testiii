@@ -55,6 +55,10 @@ static struct timespec started;
 static wchar_t word[LINE_W], cur[LINE_W], trial[2 * LINE_W];
 static int word_len, cur_len;
 static bool title_used, skip;
+/* Per-line style: -1 plain text, otherwise the offset where a link
+ * (anchor text or its bracketed target) begins. */
+static int line_from[LINE_CAP];
+static int cur_from = -1, link_depth;
 
 /* Structure while parsing: heading level of the current line, list
  * nesting with ordered counters, table cells, one pending meta refresh
@@ -111,11 +115,23 @@ static void emit_line(void)
 	if (used < LINE_CAP) {
 		memcpy(page[used], cur, (size_t)cur_len * sizeof(wchar_t));
 		page[used][cur_len] = 0;
+		line_from[used] = cur_from >= 0 && cur_from < cur_len ? cur_from : -1;
 		used++;
 	} else {
 		clipped = true;
 	}
 	cur_len = 0;
+	cur_from = -1;
+}
+
+/* One empty line between blocks keeps paragraphs apart on the fixed grid. */
+static void blank(void)
+{
+	if (!used || !page[used - 1][0] || used >= LINE_CAP)
+		return;
+	page[used][0] = 0;
+	line_from[used] = -1;
+	used++;
 }
 
 /* Append the pending word to the line, wrapping on the layout width.
@@ -135,6 +151,8 @@ static void join_word(void)
 		memcpy(trial + n + 1, word, (size_t)word_len * sizeof(wchar_t));
 		n += 1 + word_len;
 		if (n < LINE_W && text_width(SMALL, trial) <= TEXT_W) {
+			if (link_depth > 0 && cur_from < 0)
+				cur_from = cur_len;
 			memcpy(cur, trial, (size_t)n * sizeof(wchar_t));
 			cur_len = n;
 			cur[cur_len] = 0;
@@ -159,6 +177,8 @@ static void join_word(void)
 	}
 	if (!n)
 		n = 1;
+	if (link_depth > 0 && cur_from < 0)
+		cur_from = 0;
 	memcpy(cur, word, (size_t)n * sizeof(wchar_t));
 	cur_len = n;
 	cur[cur_len] = 0;
@@ -336,6 +356,8 @@ static void link_target(const char *href)
 	if (cur_len && (text_width(SMALL, cur) + text_width(SMALL, target) > TEXT_W ||
 	                cur_len + n > LINE_W - 1))
 		emit_line();
+	if (cur_from < 0)
+		cur_from = cur_len;
 	if (!cur_len && n > 1) {
 		memcpy(cur, target + 1, (size_t)(n - 1) * sizeof(wchar_t));
 		cur_len = n - 1;
@@ -549,6 +571,8 @@ static void parse(void)
 	skip = false;
 	word_len = cur_len = 0;
 	cur_kind = 0;
+	cur_from = -1;
+	link_depth = 0;
 	list_depth = 0;
 	cells = 0;
 	while (i < n && used < LINE_CAP) {
@@ -654,6 +678,7 @@ static void parse(void)
 
 				if (!closing) {
 					flush_block();
+					blank();
 					cur_kind = level;
 					if (level <= 2 && cur_len < LINE_W - 2) {
 						cur[0] = L'\u00bb';
@@ -664,6 +689,7 @@ static void parse(void)
 					if (cur_len == 1 && cur[0] == L'\u00bb' && !word_len)
 						cur_len = 0;
 					flush_block();
+					blank();
 					cur_kind = 0;
 				}
 				while (i < n && raw[i] != '>')
@@ -675,6 +701,7 @@ static void parse(void)
 			if (!strcmp(t, "a") && !closing) {
 				size_t tag_start = i;
 
+				link_depth++;
 				while (i < n && raw[i] != '>')
 					i++;
 				attr_href(raw + tag_start, i - tag_start, href,
@@ -689,6 +716,8 @@ static void parse(void)
 				if (href[0] && resolve(current, href, abs, sizeof(abs)))
 					snprintf(href, sizeof(href), "%s", abs);
 				link_target(href);
+				if (link_depth)
+					link_depth--;
 				href[0] = 0;
 				while (i < n && raw[i] != '>')
 					i++;
@@ -703,6 +732,7 @@ static void parse(void)
 						title_used = true;
 						if (used < LINE_CAP) {
 							page[used][0] = 0;
+							line_from[used] = -1;
 							used++;
 						}
 					}
@@ -748,6 +778,7 @@ static void parse(void)
 					if (!strcmp(t, "tr"))
 						cells = 0;
 					flush_block();
+					blank();
 				}
 			}
 			while (i < n && raw[i] != '>')
@@ -1183,9 +1214,24 @@ void web_draw(struct rect area)
 	box(view, 8, PAGE_BG);
 	first = top;
 	last = top + VISIBLE < used ? top + VISIBLE : used;
-	for (int i = first; i < last; i++)
-		text(SMALL, view.x + 8, view.y + 14 + LINE_H * (i - top), INK,
-		     L"%ls", page[i]);
+	for (int i = first; i < last; i++) {
+		int vy = view.y + 14 + LINE_H * (i - top);
+
+		if (line_from[i] > 0) {
+			wchar_t head[LINE_W];
+			int cut = line_from[i];
+
+			wcsncpy(head, page[i], (size_t)cut);
+			head[cut] = 0;
+			text(SMALL, view.x + 8, vy, INK, L"%ls", head);
+			text(SMALL, view.x + 8 + text_width(SMALL, head), vy, BLUE,
+			     L"%ls", page[i] + cut);
+		} else if (line_from[i] == 0) {
+			text(SMALL, view.x + 8, vy, BLUE, L"%ls", page[i]);
+		} else {
+			text(SMALL, view.x + 8, vy, INK, L"%ls", page[i]);
+		}
+	}
 	if (used > VISIBLE) {
 		struct rect track = RECT(view.x + view.w - 10, view.y + 4, 6,
 					 view.h - 8);
@@ -1212,6 +1258,10 @@ void web_draw(struct rect area)
 		color = RED;
 	} else if (clipped) {
 		status = tr(UI_PAGE_LONG);
+	} else if (state == WEB_OK && used) {
+		/* Loaded: leave the status bar quiet instead of a standing
+		 * hint under the page. */
+		status = L"";
 	} else {
 		status = tr(UI_PAGE_HINT);
 	}
