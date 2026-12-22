@@ -8,7 +8,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/sysinfo.h>
-#include <time.h>
 #include <unistd.h>
 
 #define ROWS 5
@@ -1125,19 +1124,10 @@ int main(void)
 			/* Never sleep past the next broken-flag check: the clock
 			 * may want a whole minute, but a damaged system must own
 			 * the screen within a second of the flag appearing.
-			 * glfwWaitEventsTimeout does not wake on this build —
-			 * only real input does — so poll and sleep instead.
 			 */
 			if (timeout > 1)
 				timeout = 1;
-			glfwPollEvents();
-			if (timeout > 0) {
-				struct timespec ts = {
-					.tv_sec = (time_t)timeout,
-					.tv_nsec = (long)((timeout - (time_t)timeout) * 1e9)
-				};
-				nanosleep(&ts, NULL);
-			}
+			glfwWaitEventsTimeout(timeout > 0 ? timeout : 0);
 		}
 	}
 	desktop_shutdown();
