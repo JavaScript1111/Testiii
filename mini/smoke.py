@@ -1497,9 +1497,15 @@ def check_access(vm, stream, ppm):
            lambda im: WHITE in im.crop((265, 164, 300, 180)).getdata())
     key(stream, 'backspace')
     type_keys(stream, 'su\n')
-    screen('root consent question',
-           lambda im: WHITE in im.crop((175, 187, 782, 447)).getdata() and
-           im.getpixel((688, 550)) == PAPER)
+    try:
+        screen('root consent question',
+               lambda im: WHITE in im.crop((175, 187, 782, 447)).getdata() and
+               im.getpixel((688, 550)) == PAPER)
+    except Exception as error:
+        # The serial shell sees every process: show what the graphical
+        # shell is blocked on when the consent question never appears.
+        state = console(vm, b'ps')
+        raise RuntimeError(f'{error}; ps={state!r}')
     type_keys(stream, 'n\n')
     type_keys(stream, 'on\n')
     screen('root consent question again',
