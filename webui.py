@@ -543,8 +543,8 @@ main{max-width:1140px;margin:0 auto;padding:18px 20px 48px;
 display:grid;gap:16px}
 section{background:var(--panel);border:1px solid var(--line);
 border-radius:10px;padding:14px 16px;overflow-x:auto}
-.pill{padding:3px 11px;border-radius:999px;font-size:13px;background:#263f5b;
-color:var(--blue);white-space:nowrap}
+.pill{padding:3px 11px;border-radius:999px;font-size:13px;background:var(--line);
+color:var(--ink);white-space:nowrap}
 .pill.p-ok{background:#153b32;color:var(--ok)}
 .pill.p-warn{background:#4a3a1a;color:var(--warn)}
 table{width:100%;border-collapse:collapse;font-size:14px}
@@ -555,9 +555,9 @@ tbody tr:first-child td{border-top:0}
 .mut{color:var(--mut)}
 .st{white-space:nowrap;font-weight:600}
 .ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}.idle{color:var(--mut)}
-button{background:#263f5b;color:var(--blue);border:1px solid var(--edge);
+button{background:#2d2d2d;color:var(--ink);border:1px solid #3a3a3a;
 border-radius:8px;padding:6px 15px;font:inherit;cursor:pointer}
-button:hover{background:#2f5a80}
+button:hover{background:#3a3a3a}
 button:disabled{opacity:.5;cursor:wait}
 #upd{font-size:12.5px;color:var(--mut);margin-left:auto}
 pre{margin:0;white-space:pre-wrap;word-break:break-word;font-size:13.5px;
