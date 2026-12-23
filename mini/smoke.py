@@ -1506,19 +1506,22 @@ def check_access(vm, stream, ppm):
         # shell is blocked on when the consent question never appears,
         # and locate every near-white pixel where the question should be.
         qmp(stream, 'screendump', filename=ppm)
-        spots = []
+        bands = {}
         with Image.open(ppm) as image:
             w, h = (1024, 768) if image.width >= 1024 and image.height >= 768 else (800, 600)
             x0, y0 = (image.width - w) // 2, (image.height - h) // 2
             frame = image.crop((x0, y0, x0 + w, y0 + h)).resize(
                 (800, 600), Image.Resampling.NEAREST)
-            for yy in range(150, 260):
+            for yy in range(140, 300):
                 for xx in range(161, 782):
                     px = frame.getpixel((xx, yy))
                     if max(px) >= 240:
-                        spots.append((xx, yy, px))
+                        slot = bands.setdefault(yy // 10 * 10, [0, 0])
+                        slot[0] += 1
+                        if px == (255, 255, 255):
+                            slot[1] += 1
         state = console(vm, b'ps | grep guest')
-        raise RuntimeError(f'{str(error)[:300]}; spots={spots[:25]}; ps={state!r}')
+        raise RuntimeError(f'{str(error)[:200]}; bands={bands}; ps={state!r}')
     type_keys(stream, 'n\n')
     type_keys(stream, 'on\n')
     screen('root consent question again',
