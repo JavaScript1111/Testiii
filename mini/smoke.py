@@ -553,6 +553,30 @@ def check_browser(vm, stream, ppm, *, native=False, net=False):
             click(stream, 741, 66)
             desktop(stream, ppm)
             desktop_client(vm, 'Browser', False)
+        # Stage 2: an inline <script> drives the DOM. The background, the
+        # paragraph text and its colour must all come from JavaScript; a
+        # script that never runs leaves the page white and uncoloured.
+        with gateway(b'<html><body style="background:#ffffff">'
+                     b'<p id="t">placeholder</p>'
+                     b"<script>"
+                     b"document.body.style.background='#123456';"
+                     b"var t=document.getElementById('t');"
+                     b"t.textContent='scripted';"
+                     b"t.style.color='#ffcc00';"
+                     b"t.style.fontSize='28px';"
+                     b"</script></body></html>") as host:
+            click(stream, 350, 305)
+            desktop_client(vm, 'Browser', native=native)
+            type_keys(stream, 'http://' + host.decode() + '/\n')
+            screen('browser scripted page',
+                   lambda im: RED not in im.crop((146, 489, 640, 506)).getdata() and
+                   sum(1 for px in im.crop((146, 149, 640, 489)).getdata()
+                       if px == (0x12, 0x34, 0x56)) > 500 and
+                   sum(1 for px in im.crop((146, 149, 640, 489)).getdata()
+                       if px == (255, 204, 0)) > 200)
+            click(stream, 741, 66)
+            desktop(stream, ppm)
+            desktop_client(vm, 'Browser', False)
     print('OK: Browser window, address entry, failed load, grid shortcut')
 
 

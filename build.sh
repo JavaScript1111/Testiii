@@ -146,6 +146,8 @@ fetch mini-mi https://codeload.github.com/microsoft/mimalloc/tar.gz/69c5c5c402bf
 	fd7e9e0dc1c067e1eb2eb9492f730be270ccf89a53d1ca0d63c573a3ab3d2cb9
 fetch winedll https://codeload.github.com/encounter/winedll/tar.gz/refs/tags/2026-07-10 \
 	c24a0a2a7a26c96e29fd2e0005fe3aa1f507c956a9b26c17075a1336c9b32874
+fetch quickjs https://codeload.github.com/bellard/quickjs/tar.gz/6daaa0f12ac4614ffe81376f6f86cc962d4693e7 \
+	6a06cf206edd4cd8c2913021d98f8b1e2e25ec41823643e9bb68149ba183ebea
 fetch compiler-rt https://codeload.github.com/llvm-mirror/compiler-rt/tar.gz/69445f095c22aac2388f939bedebf224a6efcdaf \
 	c09c6522bb3d998c3eab09eae8cbf1bc17c99f1b1fc4173ffd436a22b9c575f7
 nl=$work/libnl-tiny

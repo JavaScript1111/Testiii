@@ -20,7 +20,20 @@ gccinc := $(shell gcc -print-file-name=include)
 compile = musl-gcc -MD -MP -ffunction-sections -fdata-sections $(UAPI) -isystem $(gccinc) -c $< -o $@
 panel_flags := -O3 -flto -DNDEBUG -pthread -I$(GLFW)/include -I$(GLFW)/src -I$(WORK) -I$(HOSTAP)/src
 
-$(WORK)/panel: $(panel_objs) $(HOSTAP)/wpa_supplicant/libwpa_client.a
+# QuickJS core for the browser's scripts: five translation units, no
+# Intl/Temporal extensions and no quickjs-libc (the page owns its I/O).
+qjs := $(WORK)/quickjs
+qjs_src := quickjs dtoa libregexp libunicode cutils
+qjs_objs := $(patsubst %,$(obj)/qjs-%.o,$(qjs_src))
+
+$(obj)/qjs-%.o: $(qjs)/%.c $(rules) | $(obj)
+	$(compile) -O2 -flto -DNDEBUG -D_GNU_SOURCE \
+		-DCONFIG_VERSION=\"$(shell cat $(qjs)/VERSION 2>/dev/null || echo dev)\" \
+		-I$(qjs) -c $< -o $@
+
+$(obj)/web.o: panel_flags += -I$(qjs)
+
+$(WORK)/panel: $(panel_objs) $(qjs_objs) $(HOSTAP)/wpa_supplicant/libwpa_client.a
 	musl-gcc -static -s -flto -Wl,--gc-sections $^ -pthread -lm -ldl -o $@
 
 $(obj)/gpu.o: panel_flags += -I$(WORK)/linux/usr/include
