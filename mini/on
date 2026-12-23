@@ -1,0 +1,34 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Ask for an explicit yes, then request root from the panel. This script
+# has no special privileges, never reads a password and does not execute
+# a caller-supplied command.
+set -eu
+if [ "$(id -u)" = 0 ]; then
+	case "${LANG:-}" in
+		ru*) echo 'Уже root. Для выхода введите exit.' ;;
+		*) echo 'Already root. Type exit to return to guest.' ;;
+	esac
+	exit 0
+fi
+case "$(tty)" in
+	/dev/pts/*) ;;
+	*)
+		echo 'Root access is only available in the graphical Terminal (F6) or Files.' >&2
+		exit 1 ;;
+esac
+case "${LANG:-}" in
+	ru*) printf 'Включить root? (да/нет): ' ;;
+	*) printf 'Enable root? (y/n): ' ;;
+esac
+IFS= read -r answer
+case "$answer" in
+	y|Y|yes|Yes|YES|д|Д|да|Да|ДА) ;;
+	*)
+		case "${LANG:-}" in
+			ru*) echo 'Отменено.' ;;
+			*) echo 'Cancelled.' ;;
+		esac
+		exit 0 ;;
+esac
+printf o >&3

@@ -167,11 +167,18 @@ static void switch_user(bool root)
 	redraw = true;
 }
 
-static void toggle_access(void)
+/* F6 and the lock toggle; a terminal command states its own direction.
+ * The guest script asked for consent before 'o' reaches here.
+ */
+static void request_access(char request)
 {
+	bool enable = request == 'o';
+
+	if (enable == admin)
+		return;
 	dragging = false;
-	/* F6 or su in Terminal must not silently discard an edit in a
-	 * minimized window. An actual root shell exit still revokes access.
+	/* A switch must not silently discard an edit in a minimized
+	 * window. An actual root shell exit still revokes access.
 	 */
 	if (!files_may_close()) {
 		opened = FILES;
@@ -179,11 +186,13 @@ static void toggle_access(void)
 		redraw = true;
 		return;
 	}
-	if (admin)
-		switch_user(false);
-	else
-		switch_user(true);
+	switch_user(enable);
 	redraw = true;
+}
+
+static void toggle_access(void)
+{
+	request_access(admin ? 'f' : 'o');
 }
 
 static void hide_window_now(bool close);
@@ -853,9 +862,13 @@ double desktop_update(bool visible)
 			redraw = true;
 		}
 	}
-	if (fb_ready(WATCH_REQUEST) && terminal_requested() && visible &&
-	    opened == TERMINAL && !menu && !auth_visible() && !restart_visible())
-		toggle_access();
+	if (fb_ready(WATCH_REQUEST)) {
+		char request = terminal_requested();
+
+		if (request && visible && opened == TERMINAL && !menu &&
+		    !auth_visible() && !restart_visible())
+			request_access(request);
+	}
 	if (fb_ready(WATCH_AUTH) && auth_update(&granted)) {
 		content = true;
 		if (granted)

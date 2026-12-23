@@ -1478,12 +1478,22 @@ def check_access(vm, stream, ppm):
         key(stream, 'ctrl', 'x')
         screen('file clipboard', lambda im: face(im.getpixel((694, 105))))
 
-    # Root is a direct switch: su and F6 grant it with no password page.
+    # The terminal asks for consent before granting: su declines first,
+    # then on accepts. The question prints on the row below the prompt.
     taskbar(stream, 'terminal')
     prompt(stream, ppm)
     files(False)
     taskbar(stream, 'terminal')
     type_keys(stream, 'su\n')
+    screen('root consent question',
+           lambda im: WHITE in im.crop((200, 135, 440, 161)).getdata() and
+           im.getpixel((688, 550)) == PAPER)
+    type_keys(stream, 'n\n')
+    type_keys(stream, 'on\n')
+    screen('root consent question again',
+           lambda im: WHITE in im.crop((300, 196, 440, 214)).getdata() and
+           im.getpixel((688, 550)) == PAPER)
+    type_keys(stream, 'y\n')
     prompt(stream, ppm, root=True)
     files(True)
     click(stream, 194, 328)  # /etc was not writable with the old worker.
@@ -1507,7 +1517,7 @@ def check_access(vm, stream, ppm):
     key(stream, 'f6')
     prompt(stream, ppm, root=True)
     processes(vm, True)
-    key(stream, 'f6')
+    type_keys(stream, 'off\n')
     prompt(stream, ppm)
     processes(vm, False)
     key(stream, 'esc')
@@ -1516,7 +1526,7 @@ def check_access(vm, stream, ppm):
     desktop(stream, ppm)
     no_ptys(vm)
     require(vm, b'[ ! -w /etc ]')
-    print('OK: su/F6 root switch without password, root Files and PTY, guest logout')
+    print('OK: root consent (su/on), off command, F6 switch, root Files and PTY, guest logout')
 
 
 def check_restarts(vm, stream, ppm, args):

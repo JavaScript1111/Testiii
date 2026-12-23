@@ -290,6 +290,8 @@ file /etc/inittab $root/mini/inittab 0644 0 0
 file /etc/boot $root/mini/boot 0755 0 0
 file /etc/console $root/mini/console 0755 0 0
 file /bin/su $root/mini/su 0755 0 0
+file /bin/on $root/mini/on 0755 0 0
+file /bin/off $root/mini/off 0755 0 0
 file /usr/lib/ssl/cert.pem $work/cert.pem 0644 0 0
 file /bin/openssl /usr/bin/openssl 0755 0 0
 file /lib64/ld-linux-x86-64.so.2 /lib64/ld-linux-x86-64.so.2 0755 0 0

@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Return to guest immediately. This script has no special privileges,
+# never reads a password and does not execute a caller-supplied command.
+set -eu
+if [ "$(id -u)" != 0 ]; then
+	case "${LANG:-}" in
+		ru*) echo 'Сейчас guest. Для root введите on.' ;;
+		*) echo 'Already guest. Type on to switch to root.' ;;
+	esac
+	exit 0
+fi
+case "$(tty)" in
+	/dev/pts/*) printf f >&3 ;;
+	*)
+		echo 'Root access is only available in the graphical Terminal (F6) or Files.' >&2
+		exit 1 ;;
+esac

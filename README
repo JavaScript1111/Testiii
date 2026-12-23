@@ -63,12 +63,13 @@ uses the CPU and firmware framebuffer.
 Order: video option, --import <file or folder>, then --offline or --wifi.
 
 You start as guest. For full access inside Mini Linux, click the lock or
-press F6 in Files or Terminal. You can also type su in Terminal. The
-switch is immediate: there is no password screen and nothing to set up.
-Both apps share the role. F6 in either app returns to guest. Closing
-Terminal, typing exit in its root shell or closing Files when Terminal
-is not open also ends root access. Switching roles stops terminal jobs.
-Minimizing is not logout. The serial console stays guest.
+press F6 in Files or Terminal: those switch immediately, with no
+password screen. In Terminal the commands on (and its legacy spelling
+su) print "Enable root? (y/n): " and grant root only after y; off ends
+root at once. Both apps share the role. F6 in either app returns to
+guest. Closing Terminal, typing exit in its root shell or closing Files
+when Terminal is not open also ends root access. Switching roles stops
+terminal jobs. Minimizing is not logout. The serial console stays guest.
 
 In Files, Delete removes a folder and all its contents after confirmation,
 including hidden files. Esc cancels. Links are removed, not followed. There
@@ -593,9 +594,10 @@ TinyCC и запускает получившийся PE32. Справа от Wi
 1. Откройте «Файлы» и нажмите кнопку с замком «Root» в заголовке или F6.
    Открывать терминал для этого не нужно. В «Терминале» работают тот же
    замок, F6 и команда su. На экране настройки сети F6 обновляет DHCP.
-2. Переключение происходит сразу: отдельного экрана «Права root» и пароля
-   нет, придумывать и запоминать ничего не нужно. F6 или замок в любой
-   момент возвращают к guest.
+2. Замок и F6 переключают сразу, без пароля. В «Терминале» команды on
+   (и старое имя su) печатают «Включить root? (да/нет): » и включают
+   root только после да; команда off выключает root сразу. F6 или замок
+   в любой момент возвращают к guest.
 3. Права общие для «Файлов» и «Терминала». Открытые сеансы перезапускаются
    с оболочкой и файловым обработчиком от root (UID и GID 0). Это относится
    и к новым сеансам. Проверьте в терминале командами id, whoami и pwd.
@@ -925,9 +927,10 @@ PTY и очистку задач при выходе.
 наложение указателя, кэш на паузе и отсутствие повторной передачи вершин.
 Это проверка корректности, а не тест скорости физической видеокарты.
 
-Для su и F6 проверяется прямое переключение в root без пароля, реальные
-UID/GID, запись в /etc из обоих приложений, изоляция последовательной
-консоли, очистка буфера и завершение фоновой задачи при возврате к guest.
+Для on/su проверяется вопрос-согласие и отказ, для off — мгновенный
+выход, для F6 — прямое переключение, реальные UID/GID, запись в /etc
+из обоих приложений, изоляция последовательной консоли, очистка буфера
+и завершение фоновой задачи при возврате к guest.
 Также проверяются вход из «Файлов» без терминала, быстрая перезагрузка
 с записью в /etc, сохранение гостевой роли и повторное переключение в root.
 В одноразовой ВМ тест переименовывает /bin/fileops и проверяет, что старый
