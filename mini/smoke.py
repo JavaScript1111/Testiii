@@ -1504,7 +1504,7 @@ def check_access(vm, stream, ppm):
     except Exception as error:
         # The serial shell sees every process: show what the graphical
         # shell is blocked on when the consent question never appears.
-        state = console(vm, b'ps')
+        state = console(vm, b'ps | grep guest')
         raise RuntimeError(f'{error}; ps={state!r}')
     type_keys(stream, 'n\n')
     type_keys(stream, 'on\n')
