@@ -64,6 +64,8 @@ void present_cells(int x, int cy, int start, int end, int rows);
 void cell(int x, int cy, int column, wchar_t ch, uint32_t color, bool caret);
 void text(enum face face, int x, int cy, uint32_t color, const wchar_t *fmt, ...);
 int text_width(enum face face, const wchar_t *s);
+/* Line box height of a face, used by the browser layout. */
+int face_height(enum face face);
 void center(enum face face, struct rect r, uint32_t color, const wchar_t *label);
 void value(enum face face, int x, int cy, int width, uint32_t color, const char *s, bool editing);
 struct mesh;

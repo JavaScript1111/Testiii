@@ -422,6 +422,32 @@ int text_width(enum face face, const wchar_t *s)
 	return (measure(face, s) * WIDTH + fb_width / 2) / fb_width;
 }
 
+/* Tallest glyph of the face: the browser layout sizes its lines from this. */
+int face_height(enum face face)
+{
+	int h = 0;
+
+	for (wchar_t c = 32; c < 127; c++) {
+		const struct glyph *g = letter(face, c);
+
+		if (g->height > h)
+			h = g->height;
+	}
+	for (wchar_t c = L'А'; c <= L'я'; c++) {
+		const struct glyph *g = letter(face, c);
+
+		if (g->height > h)
+			h = g->height;
+	}
+	for (const wchar_t *e = extras; *e; e++) {
+		const struct glyph *g = letter(face, *e);
+
+		if (g->height > h)
+			h = g->height;
+	}
+	return h;
+}
+
 static int line(enum face face, int x, int cy, uint32_t color, const wchar_t *s)
 {
 	for (; *s; s++) {

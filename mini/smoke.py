@@ -528,14 +528,28 @@ def check_browser(vm, stream, ppm, *, native=False, net=False):
     desktop_client(vm, 'Browser', False)
     if net:
         # One real page over the real network path: the gateway serves it.
-        with gateway(b'<html><body><p>MINI-LOCAL-PAGE</p></body></html>') as host:
+        # The page carries real CSS: body background, per-element colours
+        # and a sized centred heading must all reach the framebuffer.
+        # Colours are chromatic so glyph antialiasing stays far from the
+        # near-neutral band that wait_for_screen rejects.
+        with gateway(b'<html><head><style>'
+                     b'body{background:#123456;color:#ff0000}'
+                     b'h1{color:#00ff00;font-size:28px;text-align:center}'
+                     b'p{color:#ffcc00}'
+                     b'</style></head><body>'
+                     b'<h1>STYLED-HEADING</h1>'
+                     b'<p>MINI-LOCAL-PAGE</p></body></html>') as host:
             click(stream, 350, 305)
             desktop_client(vm, 'Browser', native=native)
             type_keys(stream, 'http://' + host.decode() + '/\n')
             screen('browser local page',
                    lambda im: RED not in im.crop((146, 489, 640, 506)).getdata() and
                    sum(1 for px in im.crop((146, 149, 640, 489)).getdata()
-                       if min(px) >= 200) > 30)
+                       if px == (0x12, 0x34, 0x56)) > 500 and
+                   any(px == (0, 255, 0)
+                       for px in im.crop((146, 149, 640, 300)).getdata()) and
+                   any(px == (255, 204, 0)
+                       for px in im.crop((146, 149, 640, 489)).getdata()))
             click(stream, 741, 66)
             desktop(stream, ppm)
             desktop_client(vm, 'Browser', False)
