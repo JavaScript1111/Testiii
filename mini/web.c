@@ -383,6 +383,51 @@ static bool block_tag(const char *t)
 	return false;
 }
 
+/* HTML requires &amp; style references inside attribute values to be
+ * decoded; the raw form must never reach the address bar or a request.
+ */
+static void decode_attr(char *s)
+{
+	size_t o = 0;
+
+	for (size_t i = 0; s[i]; ) {
+		size_t start;
+		wchar_t ch;
+
+		if (s[i] != '&') {
+			s[o++] = s[i++];
+			continue;
+		}
+		start = ++i;
+		while (s[i] && s[i] != ';' && i - start < 12)
+			i++;
+		ch = s[i] == ';' && i > start ? entity(s + start, i - start) : 0;
+		if (!ch) {
+			s[o++] = '&';
+			i = start;
+			continue;
+		}
+		if (ch < 0x80)
+			s[o++] = (char)ch;
+		else if (ch < 0x800) {
+			s[o++] = (char)(0xc0 | (ch >> 6));
+			s[o++] = (char)(0x80 | (ch & 0x3f));
+		} else if (ch < 0x10000) {
+			s[o++] = (char)(0xe0 | (ch >> 12));
+			s[o++] = (char)(0x80 | ((ch >> 6) & 0x3f));
+			s[o++] = (char)(0x80 | (ch & 0x3f));
+		} else {
+			s[o++] = (char)(0xf0 | (ch >> 18));
+			s[o++] = (char)(0x80 | ((ch >> 12) & 0x3f));
+			s[o++] = (char)(0x80 | ((ch >> 6) & 0x3f));
+			s[o++] = (char)(0x80 | (ch & 0x3f));
+		}
+		if (s[i] == ';')
+			i++;
+	}
+	s[o] = 0;
+}
+
 /* Read one attribute from a single tag, never past its closing '>'. */
 static void attr_value(const char *tag, size_t len, const char *key,
 		       char *out, size_t cap)
@@ -424,6 +469,7 @@ static void attr_value(const char *tag, size_t len, const char *key,
 				strcat(out, buf);
 			}
 		}
+		decode_attr(out);
 		return;
 	}
 }
@@ -1211,7 +1257,7 @@ void web_draw(struct rect area)
 	value(SMALL, area.x + 12, area.y + 23, up.x - area.x - 20, INK,
 	      address, true);
 
-	box(view, 8, PAGE_BG);
+	box(view, 8, PAPER);
 	first = top;
 	last = top + VISIBLE < used ? top + VISIBLE : used;
 	for (int i = first; i < last; i++) {
