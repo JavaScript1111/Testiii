@@ -1479,26 +1479,31 @@ def check_access(vm, stream, ppm):
         screen('file clipboard', lambda im: face(im.getpixel((694, 105))))
 
     # The terminal asks for consent before granting: su declines first,
-    # then on accepts. The question prints on the row below the prompt.
-    # A probe key with its own echo check proves the keystrokes reach the
-    # shell before the consent predicate is allowed to blame the script.
+    # then on accepts. Rows: banner 0-1, prompt 2 (command echo),
+    # marker 3, prompt 4 (probe and su echo), question 5 (cy 191),
+    # Cancelled 6, prompt 7 (on echo), question 8 (cy 251).
+    # A probe key and a marker line prove keystrokes and rendering before
+    # the consent predicate is allowed to blame the su/on scripts.
     taskbar(stream, 'terminal')
     prompt(stream, ppm)
     files(False)
     taskbar(stream, 'terminal')
     prompt(stream, ppm)
+    type_keys(stream, 'echo ZZZZZZZZZZ\n')
+    screen('row below prompt prints',
+           lambda im: WHITE in im.crop((175, 146, 500, 168)).getdata())
     type_keys(stream, 'x')
     screen('key echo before su',
-           lambda im: WHITE in im.crop((270, 124, 300, 140)).getdata())
+           lambda im: WHITE in im.crop((265, 164, 300, 180)).getdata())
     key(stream, 'backspace')
     type_keys(stream, 'su\n')
     screen('root consent question',
-           lambda im: WHITE in im.crop((175, 146, 500, 168)).getdata() and
+           lambda im: WHITE in im.crop((175, 186, 500, 208)).getdata() and
            im.getpixel((688, 550)) == PAPER)
     type_keys(stream, 'n\n')
     type_keys(stream, 'on\n')
     screen('root consent question again',
-           lambda im: WHITE in im.crop((300, 208, 500, 232)).getdata() and
+           lambda im: WHITE in im.crop((300, 246, 500, 268)).getdata() and
            im.getpixel((688, 550)) == PAPER)
     type_keys(stream, 'y\n')
     prompt(stream, ppm, root=True)
