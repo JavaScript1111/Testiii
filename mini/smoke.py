@@ -1592,18 +1592,17 @@ def check_restarts(vm, stream, ppm, args):
         files_home(stream, ppm, root)
         processes(vm, root, terminal=False)
 
-    # Enter root from the terminal command, then close the shell so no
-    # terminal is left running. Cancel once.
+    # Enter root from the terminal command; the role reaches Files while
+    # the shell stays open. Cancel once.
     taskbar(stream, 'files')
     files_home(stream, ppm, False)
     taskbar(stream, 'terminal')
     prompt(stream, ppm)
     type_keys(stream, 'on\ny\n')
     prompt(stream, ppm, root=True)
-    key(stream, 'esc')
     taskbar(stream, 'files')
     files_home(stream, ppm, True)
-    processes(vm, True, terminal=False)
+    processes(vm, True)
     menu()
     click(stream, 210, 318)
     key(stream, 'esc')
@@ -1626,7 +1625,6 @@ def check_restarts(vm, stream, ppm, args):
     prompt(stream, ppm)
     type_keys(stream, 'on\ny\n')
     prompt(stream, ppm, root=True)
-    key(stream, 'esc')
     taskbar(stream, 'files')
     files_home(stream, ppm, True)
     taskbar(stream, 'terminal')
@@ -1691,7 +1689,6 @@ def check_restarts(vm, stream, ppm, args):
         prompt(stream, ppm)
         type_keys(stream, 'on\ny\n')
         prompt(stream, ppm, root=True)
-        key(stream, 'esc')
         taskbar(stream, 'files')
         files_home(stream, ppm, True)
     taskbar(stream, 'terminal')
