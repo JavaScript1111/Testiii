@@ -29,7 +29,7 @@ qjs_objs := $(patsubst %,$(obj)/qjs-%.o,$(qjs_src))
 $(obj)/qjs-%.o: $(qjs)/%.c $(rules) | $(obj)
 	$(compile) -O2 -flto -DNDEBUG -D_GNU_SOURCE \
 		-DCONFIG_VERSION=\"$(shell cat $(qjs)/VERSION 2>/dev/null || echo dev)\" \
-		-I$(qjs) -c $< -o $@
+		-I$(qjs)
 
 $(obj)/web.o: panel_flags += -I$(qjs)
 
