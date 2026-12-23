@@ -1498,12 +1498,12 @@ def check_access(vm, stream, ppm):
     key(stream, 'backspace')
     type_keys(stream, 'su\n')
     screen('root consent question',
-           lambda im: WHITE in im.crop((175, 186, 500, 208)).getdata() and
+           lambda im: WHITE in im.crop((175, 187, 782, 447)).getdata() and
            im.getpixel((688, 550)) == PAPER)
     type_keys(stream, 'n\n')
     type_keys(stream, 'on\n')
     screen('root consent question again',
-           lambda im: WHITE in im.crop((300, 246, 500, 268)).getdata() and
+           lambda im: WHITE in im.crop((300, 246, 782, 447)).getdata() and
            im.getpixel((688, 550)) == PAPER)
     type_keys(stream, 'y\n')
     prompt(stream, ppm, root=True)
