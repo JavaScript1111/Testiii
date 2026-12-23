@@ -62,14 +62,14 @@ software GL and fallback. ./run --virtio selects KMS without 3D. ./run --vga
 uses the CPU and firmware framebuffer.
 Order: video option, --import <file or folder>, then --offline or --wifi.
 
-You start as guest. For full access inside Mini Linux, click the lock or
-press F6 in Files or Terminal: those switch immediately, with no
-password screen. In Terminal the commands on (and its legacy spelling
-su) print "Enable root? (y/n): " and grant root only after y; off ends
-root at once. Both apps share the role. F6 in either app returns to
-guest. Closing Terminal, typing exit in its root shell or closing Files
-when Terminal is not open also ends root access. Switching roles stops
-terminal jobs. Minimizing is not logout. The serial console stays guest.
+You start as guest. For full access inside Mini Linux, run the command
+on in Terminal (its legacy spelling is su): it prints
+"Enable root? (y/n): " and grants root only after y; off ends root at
+once. There is no other switch: no lock button and no F6 key. Both apps
+share the role, and off returns to guest. Closing Terminal, typing exit
+in its root shell or closing Files when Terminal is not open also ends
+root access. Switching roles stops terminal jobs. Minimizing is not
+logout. The serial console stays guest.
 
 In Files, Delete removes a folder and all its contents after confirmation,
 including hidden files. Esc cancels. Links are removed, not followed. There
@@ -80,7 +80,7 @@ Restore the file and retry, or use Full reboot to reload the original image.
 Start > Restart > Quick restart restarts all services and apps, not the
 kernel. It keeps files and your role in RAM. Full reboot reloads the
 kernel and discards files. Only the bundled ./run with compatible QEMU
-can retain the role across a full reboot. Read the lock message before
+can retain the role across a full reboot. Read the role message before
 confirming. Log out before handing the VM to anyone else. To reset
 everything, power off and start a new VM process. Use only on a trusted
 local console.
@@ -526,7 +526,7 @@ ui.show рисует один кадр на поле 600×280 и ждёт вво
 
        cp Apps/Calc.exe Downloads/demo.exe
 
-2. Выйдите из root (F6 в «Файлах» или терминале). Откройте «Импорт EXE».
+2. Выйдите из root (команда off в «Терминале»). Откройте «Импорт EXE».
    Вкладки «С компьютера» и «Загрузки» переключаются мышью или Tab. F5
    перечитывает список. Выберите файл мышью, стрелками или PgUp/PgDn.
    Для неподдерживаемого формата выводится причина, импорт недоступен.
@@ -591,30 +591,27 @@ TinyCC и запускает получившийся PE32. Справа от Wi
 Права root в Mini Linux
 -----------------------
 
-1. Откройте «Файлы» и нажмите кнопку с замком «Root» в заголовке или F6.
-   Открывать терминал для этого не нужно. В «Терминале» работают тот же
-   замок, F6 и команда su. На экране настройки сети F6 обновляет DHCP.
-2. Замок и F6 переключают сразу, без пароля. В «Терминале» команды on
-   (и старое имя su) печатают «Включить root? (да/нет): » и включают
-   root только после да; команда off выключает root сразу. F6 или замок
-   в любой момент возвращают к guest.
-3. Права общие для «Файлов» и «Терминала». Открытые сеансы перезапускаются
+1. Переключение прав — только командой в «Терминале»: on (и старое имя
+   su) печатает «Включить root? (да/нет): » и включает root только после
+   да; команда off выключает root сразу. Кнопки-замка и F6 для прав нет;
+   F6 на экране настройки сети по-прежнему обновляет DHCP.
+2. Права общие для «Файлов» и «Терминала». Открытые сеансы перезапускаются
    с оболочкой и файловым обработчиком от root (UID и GID 0). Это относится
    и к новым сеансам. Проверьте в терминале командами id, whoami и pwd.
    Домашняя папка теперь /root. Красная метка root возле часов остаётся и
    при свёрнутом окне. Это полные права внутри Mini Linux, не на хосте.
    Системные файлы можно повредить. Ограничения «Файлов» на ссылки,
    служебные тома и размер копий остаются в силе.
-4. Для возврата к guest нажмите «Выйти из root» или F6 в любом из двух
-   приложений. Выход из основной оболочки (exit) или закрытие «Терминала»
-   тоже отключает root. Если «Терминал» не запущен, достаточно закрыть
-   «Файлы». Сворачивание и переход в другую программу не отключают root.
+3. Для возврата к guest выполните off в «Терминале». Выход из основной
+   оболочки (exit) или закрытие «Терминала» тоже отключает root. Если
+   «Терминал» не запущен, достаточно закрыть «Файлы». Сворачивание и
+   переход в другую программу не отключают root.
    Смена прав в обе стороны завершает запущенную программу, прежнюю оболочку
    и их фоновые задачи, очищает историю терминала и буфер «Файлов». Сохраните
    правки заранее: выход из оболочки root сбрасывает и редактор, даже если
    он свёрнут. Сохранённые файлы не откатываются.
 
-В образе нет пароля root: доступ включается замком или F6 без ввода.
+В образе нет пароля root: доступ включается командой on без ввода.
 Не оставляйте графическую консоль доступной посторонним. Это локальная
 Live-система, не защита от владельца ВМ или от изменений, сделанных root.
 Права хранятся в ОЗУ и не записываются на диски образа.
@@ -928,9 +925,9 @@ PTY и очистку задач при выходе.
 Это проверка корректности, а не тест скорости физической видеокарты.
 
 Для on/su проверяется вопрос-согласие и отказ, для off — мгновенный
-выход, для F6 — прямое переключение, реальные UID/GID, запись в /etc
-из обоих приложений, изоляция последовательной консоли, очистка буфера
-и завершение фоновой задачи при возврате к guest.
+выход, реальные UID/GID, запись в /etc из обоих приложений, изоляция
+последовательной консоли, очистка буфера и завершение фоновой задачи
+при возврате к guest.
 Также проверяются вход из «Файлов» без терминала, быстрая перезагрузка
 с записью в /etc, сохранение гостевой роли и повторное переключение в root.
 В одноразовой ВМ тест переименовывает /bin/fileops и проверяет, что старый

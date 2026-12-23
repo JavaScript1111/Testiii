@@ -14,7 +14,7 @@ fi
 case "$(tty)" in
 	/dev/pts/*) ;;
 	*)
-		echo 'Root access is only available in the graphical Terminal (F6) or Files.' >&2
+		echo 'Root access is only available in the graphical Terminal.' >&2
 		exit 1 ;;
 esac
 case "${LANG:-}" in

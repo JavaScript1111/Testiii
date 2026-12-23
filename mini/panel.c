@@ -704,10 +704,7 @@ static void draw_home(void)
 		icon(MARK, 42, 38, BLUE);
 		text(BOLD, 74, 38, INK, L"Mini Linux");
 		box(RECT(207, 27, 1, 22), 0, EDGE);
-		if (desktop_root())
-			badge(RECT(224, 23, 70, 30), L"root", WHITE, DANGER);
-		else
-			value(SMALL, 224, 39, 172, GRAY, system_name.release, false);
+		value(SMALL, 224, 39, 172, GRAY, system_name.release, false);
 		button(power, POWER, tr(UI_SHUTDOWN), NULL, NORMAL_BUTTON);
 	}
 	if ((dirty & PAGE) || last != t) {

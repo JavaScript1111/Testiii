@@ -571,8 +571,8 @@ def red_grid(ppm):
 def check_broken(vm, stream, ppm):
     # A damaged system file must fail into the full red screen, not a
     # desktop that only looks alive; repairing it brings the panel back.
-    # The Files elevate plus a fresh Terminal reopens the root shell it
-    # used (the role lives with the panel process, which has not
+    # The root command grants the role, so a fresh Terminal reopens the
+    # root shell (the role lives with the panel process, which has not
     # restarted yet).
     def diagnosed(text, polls='', mid=''):
         out = console(vm, b'grep -cE "^[0-9]+ 0 " /tmp/panel-hb; '
@@ -604,12 +604,15 @@ def check_broken(vm, stream, ppm):
             ' | log=' + boot_log[-150:].decode(errors='replace') +
             f' | mid={mid} pixels={spots} polls={polls[-80:]}')
 
-    # Elevate through Files — the path check_access itself proves — then
-    # open the Terminal while the panel is in root mode: the new shell
-    # starts as root with no second prompt.
+    # The root command grants the role, Files follows it, and the next
+    # Terminal opens straight into the root shell with no second prompt.
     taskbar(stream, 'files')
     files_home(stream, ppm, False)
-    click(stream, 594, 40)
+    taskbar(stream, 'terminal')
+    prompt(stream, ppm)
+    type_keys(stream, 'on\ny\n')
+    prompt(stream, ppm, root=True)
+    taskbar(stream, 'files')
     files_home(stream, ppm, True)
     taskbar(stream, 'terminal')
     prompt(stream, ppm, root=True)
@@ -813,13 +816,11 @@ def check_studio(vm, stream, ppm, *, native=False):
 
 
 def prompt(stream, ppm, y=131, root=False):
-    access = risk_face if root else face
     badge = DANGER if root else PAPER
     cursor = 245 if root else 255
     wait_for_screen(stream, ppm, ('root' if root else 'guest') + ' PTY prompt',
                     lambda im: (im.getpixel((688, 550)) == badge if root
                                 else paper(im.getpixel((688, 550)))) and
-                    access(im.getpixel((560, 30))) and
                     im.getpixel((760, 105)) == BLACK and im.getpixel((cursor, y)) == WHITE)
 
 
@@ -1409,12 +1410,10 @@ def processes(vm, root, background=False, terminal=True, app=False, *, native=Fa
 
 
 def files_home(stream, ppm, root):
-    access = risk_face if root else face
     badge = DANGER if root else PAPER
     wait_for_screen(stream, ppm, 'fresh home and empty clipboard',
-                    lambda im: access(im.getpixel((560, 30))) and
-                    (im.getpixel((688, 550)) == badge if root
-                     else paper(im.getpixel((688, 550)))) and
+                    lambda im: (im.getpixel((688, 550)) == badge if root
+                                else paper(im.getpixel((688, 550)))) and
                     off_face(im.getpixel((694, 105))) and im.getpixel((161, 156)) == BUTTON_MARK and
                     im.getpixel((580, 177)) == HIGHLIGHT)
 
@@ -1526,7 +1525,8 @@ def check_access(vm, stream, ppm):
     prompt(stream, ppm)
     files(False)  # Neither the root worker, app, clipboard nor either job may survive.
     taskbar(stream, 'terminal')
-    key(stream, 'f6')
+    prompt(stream, ppm)
+    type_keys(stream, 'on\ny\n')
     prompt(stream, ppm, root=True)
     processes(vm, True)
     type_keys(stream, 'off\n')
@@ -1538,7 +1538,7 @@ def check_access(vm, stream, ppm):
     desktop(stream, ppm)
     no_ptys(vm)
     require(vm, b'[ ! -w /etc ]')
-    print('OK: root consent (su/on), off command, F6 switch, root Files and PTY, guest logout')
+    print('OK: root consent (su/on), on and off commands, root Files and PTY, guest logout')
 
 
 def check_restarts(vm, stream, ppm, args):
@@ -1592,10 +1592,16 @@ def check_restarts(vm, stream, ppm, args):
         files_home(stream, ppm, root)
         processes(vm, root, terminal=False)
 
-    # Enter root directly from Files, with no shell open. Cancel once.
+    # Enter root from the terminal command, then close the shell so no
+    # terminal is left running. Cancel once.
     taskbar(stream, 'files')
     files_home(stream, ppm, False)
-    click(stream, 594, 40)
+    taskbar(stream, 'terminal')
+    prompt(stream, ppm)
+    type_keys(stream, 'on\ny\n')
+    prompt(stream, ppm, root=True)
+    key(stream, 'esc')
+    taskbar(stream, 'files')
     files_home(stream, ppm, True)
     processes(vm, True, terminal=False)
     menu()
@@ -1616,7 +1622,12 @@ def check_restarts(vm, stream, ppm, args):
     click(stream, 765, 45)
     desktop(stream, ppm)
     restart(full=retained, root=False)
-    key(stream, 'f6')
+    taskbar(stream, 'terminal')
+    prompt(stream, ppm)
+    type_keys(stream, 'on\ny\n')
+    prompt(stream, ppm, root=True)
+    key(stream, 'esc')
+    taskbar(stream, 'files')
     files_home(stream, ppm, True)
     taskbar(stream, 'terminal')
     prompt(stream, ppm, root=True)
@@ -1676,17 +1687,22 @@ def check_restarts(vm, stream, ppm, args):
     require(vm, b'[ ! -e /etc/admin ] && [ ! -e /etc/again ]')
     if not retained:
         # On a fresh, diskless boot the root switch works immediately.
-        key(stream, 'f6')
+        taskbar(stream, 'terminal')
+        prompt(stream, ppm)
+        type_keys(stream, 'on\ny\n')
+        prompt(stream, ppm, root=True)
+        key(stream, 'esc')
+        taskbar(stream, 'files')
         files_home(stream, ppm, True)
     taskbar(stream, 'terminal')
     prompt(stream, ppm, root=True)
     processes(vm, True)
-    key(stream, 'f6')
+    type_keys(stream, 'off\n')
     prompt(stream, ppm)
     processes(vm, False)
     print('OK: Files login, live restart, guest logout, full reboot, VM RAM:', retained)
     if not retained:
-        key(stream, 'f6')
+        type_keys(stream, 'on\ny\n')
         prompt(stream, ppm, root=True)
         processes(vm, True)
         check_recovery(vm, stream, ppm)
@@ -1703,7 +1719,7 @@ def check_recovery(vm, stream, ppm):
     key(stream, 'f7')
     wait_for_screen(stream, ppm, 'back from offline mode',
                     lambda im: im.getpixel((760, 105)) == BLACK and
-                    risk_face(im.getpixel((560, 30))))
+                    im.getpixel((688, 550)) == DANGER)
     desktop_client(vm, 'Network', False)
     # The PE exists and is valid but belongs to a different application.
     taskbar(stream, 'computer')
@@ -1715,7 +1731,7 @@ def check_recovery(vm, stream, ppm):
     require(vm, b'[ -s /Apps/Computer.exe ] && [ ! -e /Apps/c ]')
     # Switching users must close both old PE controllers and recreate the
     # PTY and file worker without relying on wibo, even for the next login.
-    key(stream, 'f6')
+    type_keys(stream, 'off\n')
     prompt(stream, ppm)
     processes(vm, False, native=True)
     type_keys(stream, 'echo alive >ok\n')

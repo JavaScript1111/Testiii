@@ -95,16 +95,9 @@ static struct rect control(int i)
 	return RECT(window.x + window.w - 54 - 46 * i, window.y + 4, 46, 44);
 }
 
-static bool has_access_button(void)
+static bool is_files_or_terminal(void)
 {
 	return opened == FILES || opened == TERMINAL;
-}
-
-static struct rect access_button(void)
-{
-	int w = admin ? 208 : 140;
-
-	return RECT(control(2).x - w - 12, window.y + 8, w, 36);
 }
 
 static struct rect sample(int i)
@@ -167,8 +160,8 @@ static void switch_user(bool root)
 	redraw = true;
 }
 
-/* F6 and the lock toggle; a terminal command states its own direction.
- * The guest script asked for consent before 'o' reaches here.
+/* Only the terminal command reaches here; the guest script asked for
+ * consent before 'o'. No key or button toggles the role any more.
  */
 static void request_access(char request)
 {
@@ -188,11 +181,6 @@ static void request_access(char request)
 	}
 	switch_user(enable);
 	redraw = true;
-}
-
-static void toggle_access(void)
-{
-	request_access(admin ? 'f' : 'o');
 }
 
 static void hide_window_now(bool close);
@@ -401,14 +389,12 @@ enum desktop_action desktop_key(int key, int mods)
 		}
 		if (key == GLFW_KEY_F11) {
 			toggle_fullscreen();
-		} else if (key == GLFW_KEY_F8 && has_access_button()) {
+		} else if (key == GLFW_KEY_F8 && is_files_or_terminal()) {
 			russian[opened] = !russian[opened];
 		} else if (opened == SNAKE) {
 			snake_key(key);
 		} else if (opened == STUDIO) {
 			studio_key(key);
-		} else if (has_access_button() && key == GLFW_KEY_F6) {
-			toggle_access();
 		} else if (opened == TERMINAL) {
 			terminal_key(key, mods);
 		} else if (opened == FILES) {
@@ -521,8 +507,6 @@ static void click_window(int x, int y)
 		if (contains(client(), x, y))
 			launch(opened);
 		return;
-	} else if (has_access_button() && contains(access_button(), x, y)) {
-		toggle_access();
 	} else if (y < window.y + TITLE_H) {
 		if (!maximized) {
 			dragging = true;
@@ -708,15 +692,6 @@ static void draw_window(const struct utsname *system)
 	border(window, 14, 1, EDGE, CARD);
 	artwork(items[opened].image, x + 30, y + 26, SMALL_ICON);
 	text(BOLD, x + 56, y + 26, INK, L"%ls", tr(items[opened].label));
-	if (client_active(opened) && has_access_button()) {
-		struct rect r = access_button();
-		uint32_t fg = button_box(r, 9, admin ? DANGER_BUTTON : NORMAL_BUTTON);
-
-		icon(LOCK, r.x + 24, y + 26, fg);
-		r.x += 36;
-		r.w -= 42;
-		center(DETAIL, r, fg, tr(admin ? UI_ROOT_OFF : UI_ROOT_ON));
-	}
 	for (int i = 0; i < 3; i++) {
 		int cx = control(i).x + 23;
 
@@ -905,7 +880,7 @@ double desktop_update(bool visible)
 	}
 	if (dragging || (opened != NONE && !client_active(opened)))
 		goto idle;
-	if (output && has_access_button()) {
+	if (output && is_files_or_terminal()) {
 		double now = glfwGetTime();
 
 		if (!content && !redraw && next_output > now)

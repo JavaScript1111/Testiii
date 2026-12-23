@@ -54,10 +54,10 @@ Delete removes a folder and all its contents.
 Enter confirms, Esc cancels. There is no trash folder.
 The left arrow goes back. Space pauses Snake.
 
-For root, click the lock or press F6: instant, no
-password. In Terminal, on asks "y/n" first and off
-ends root; su is an old spelling of on.
-Save before switching users. F6 returns to guest.
+For root, run on in Terminal: it asks "y/n" first,
+off ends root; su is an old spelling of on. There is
+no other switch: no lock button, no F6 key.
+Save before switching users. off returns to guest.
 Open Computer to check which display backend is active.
 
 Be careful with root: changing system files can stop
@@ -66,5 +66,5 @@ A full reboot restores the files from the boot image.
 
 Start > Restart: Quick keeps your files and root access.
 Full reloads the kernel and discards files. Check the
-lock message before confirming: it tells you whether
+role message before confirming: it tells you whether
 root will stay active. Powering off clears everything.
