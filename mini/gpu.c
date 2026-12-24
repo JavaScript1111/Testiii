@@ -44,7 +44,7 @@ static bool submit(unsigned long cmd, void *arg)
 }
 
 /* The VirtIO driver creates one connector, encoder and CRTC per output.
- * Use the first connected one that offers a native Mini Linux size.
+ * Use the first connected one that offers a native Corex size.
  */
 static bool find_mode(struct drm_mode_crtc *crtc, uint32_t *output)
 {
@@ -239,7 +239,7 @@ bool gpu_mesh(const struct mesh *mesh, int w, int h, const struct pointer_shape 
 			mesh_error = true;
 			return false;
 		}
-		fputs("Mini Linux | 3D: VirGL transform, lighting and depth OK\n", stderr);
+		fputs("Corex | 3D: VirGL transform, lighting and depth OK\n", stderr);
 	}
 	if (virgl_draw(vertices.resource, mesh))
 		return true;
@@ -307,7 +307,7 @@ static void identify_host(void)
 	if (submit(DRM_IOCTL_VIRTGPU_GET_CAPS, &get))
 		device = virgl_device(&caps, renderer);
 	if (renderer[0])
-		fprintf(stderr, "Mini Linux | host OpenGL: %s\n", renderer);
+		fprintf(stderr, "Corex | host OpenGL: %s\n", renderer);
 }
 
 void gpu_close(void)

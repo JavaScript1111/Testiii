@@ -633,7 +633,7 @@ static void draw_system(const struct utsname *system)
 	const struct app_reply *r;
 
 	icon(MARK, x + 18, window.y + 98, BLUE);
-	text(TITLE, x + 53, window.y + 98, INK, L"Mini Linux");
+	text(TITLE, x + 53, window.y + 98, INK, L"Corex");
 	for (size_t i = 0; i < ARRAY_SIZE(names); i++)
 		text(BODY, x, y + i * 42, GRAY, L"%ls", tr(names[i]));
 	x += 181;
@@ -745,7 +745,7 @@ static void draw_menu(void)
 
 	border(RECT(menu_box.x, y, menu_box.w, menu_box.h), 16, 1, EDGE, CARD);
 	icon(MARK, 47, y + 32, BLUE);
-	text(BOLD, 80, y + 32, INK, L"Mini Linux");
+	text(BOLD, 80, y + 32, INK, L"Corex");
 	box(RECT(28, y + 59, 250, 1), 0, EDGE);
 	for (int i = 0; i < NONE; i++)
 		draw_entry(i);

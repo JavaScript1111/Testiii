@@ -25,13 +25,13 @@ grep -Fxq "Git base: https://github.com/$repo/tree/$revision" "$tmp/package/BUIL
 grep -Fq 'UEFI: operator-signed EFI stub.' "$tmp/package/BUILD.txt"
 
 cd build
-zip=MiniLinux-WiFi-x86_64.zip
-notes=MiniLinux-Release.txt
-public=MiniLinux-Publisher.pem
-sums=MiniLinux-SHA256SUMS
+zip=Corex-WiFi-x86_64.zip
+notes=Corex-Release.txt
+public=Corex-Publisher.pem
+sums=Corex-SHA256SUMS
 
 checksums() {
-	sha256sum "$zip" MiniLinux.iso "$notes" "$public"
+	sha256sum "$zip" Corex.iso "$notes" "$public"
 }
 
 if [[ $mode == sign ]]; then
@@ -45,7 +45,7 @@ if [[ $mode == sign ]]; then
 		exit 1
 	fi
 	cat > "$notes" <<EOF
-Mini Linux x86-64 — $tag
+Corex x86-64 — $tag
 
 Издатель: $MINI_PUBLISHER
 Контакт по исходникам: $MINI_CONTACT
@@ -69,6 +69,6 @@ else
 		exit 1
 	fi
 	gh release create "$tag" --repo "$repo" --draft --target "$revision" \
-		--title "Mini Linux x86-64 ${revision:0:12}" --notes-file "$notes" \
+		--title "Corex x86-64 ${revision:0:12}" --notes-file "$notes" \
 		"$zip" "$notes" "$public" "$sums" "$sums.sig"
 fi

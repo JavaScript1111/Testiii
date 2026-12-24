@@ -351,14 +351,14 @@ bool fb_attach(GLFWwindow *window, int wake_fd)
 {
 	backend = gpu_open(true);
 	if (gpu_required() && gpu_device() != GL_GPU)
-		fputs("Mini Linux | GPU required: hardware OpenGL not confirmed; 3D disabled\n", stderr);
+		fputs("Corex | GPU required: hardware OpenGL not confirmed; 3D disabled\n", stderr);
 	if (backend != NO_DRM) {
 		xres = fb_width;
 		yres = fb_height;
 	} else if (!map_framebuffer()) {
 		return false;
 	}
-	fprintf(stderr, "Mini Linux | renderer: %s, %dx%d\n", fb_renderer(), fb_width, fb_height);
+	fprintf(stderr, "Corex | renderer: %s, %dx%d\n", fb_renderer(), fb_width, fb_height);
 	screen = (_GLFWwindow *)window;
 	glfwSetWindowSize(window, fb_width, fb_height);
 	cursor_x = fb_width / 2;

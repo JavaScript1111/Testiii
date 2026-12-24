@@ -3751,7 +3751,7 @@ static void js_setup_context(JSContext *ctx)
 	JS_SetPropertyStr(ctx, g, "location", loc);
 	nav = JS_NewObject(ctx);
 	JS_SetPropertyStr(ctx, nav, "userAgent",
-			  JS_NewString(ctx, "Mozilla/5.0 MiniLinux/1.0"));
+			  JS_NewString(ctx, "Mozilla/5.0 Corex/1.0"));
 	JS_SetPropertyStr(ctx, g, "navigator", nav);
 	JS_FreeValue(ctx, g);
 }
@@ -4105,7 +4105,7 @@ static void start(const char *url)
 		if (setgroups(1, &id) || setgid(id) || setuid(id))
 			_exit(126);
 		execle("/bin/wget", "wget", "-q", "-T", "15",
-		       "-U", "Mozilla/5.0 (X11; Linux x86_64) MiniLinux/1.0",
+		       "-U", "Mozilla/5.0 (X11; Linux x86_64) Corex/1.0",
 		       "-O", "-", url, (char *)NULL, env);
 		_exit(127);
 	}

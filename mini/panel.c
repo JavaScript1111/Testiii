@@ -702,7 +702,7 @@ static void draw_home(void)
 
 	if (dirty & PAGE) {
 		icon(MARK, 42, 38, BLUE);
-		text(BOLD, 74, 38, INK, L"Mini Linux");
+		text(BOLD, 74, 38, INK, L"Corex");
 		box(RECT(207, 27, 1, 22), 0, EDGE);
 		value(SMALL, 224, 39, 172, GRAY, system_name.release, false);
 		button(power, POWER, tr(UI_SHUTDOWN), NULL, NORMAL_BUTTON);
@@ -971,7 +971,7 @@ static void draw_language(void)
 	desktop_background();
 	border(RECT(144, 87, 512, 426), 24, 1, EDGE, CARD);
 	icon(MARK, 198, 136, BLUE);
-	text(BOLD, 229, 136, INK, L"Mini Linux");
+	text(BOLD, 229, 136, INK, L"Corex");
 	if (desktop_root())
 		badge(RECT(550, 121, 74, 30), L"root", WHITE, DANGER);
 	text(TITLE, 176, 191, INK, L"Choose your language");
@@ -1072,7 +1072,7 @@ int main(void)
 	if (!glfwInit())
 		return 1;
 	glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-	window = glfwCreateWindow(WIDTH, HEIGHT, "Mini Linux", NULL, NULL);
+	window = glfwCreateWindow(WIDTH, HEIGHT, "Corex", NULL, NULL);
 	if (!window || !fb_attach(window, channel)) {
 		glfwTerminate();
 		return 1;

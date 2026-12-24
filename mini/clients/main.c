@@ -15,7 +15,7 @@ int main(int argc, char **argv)
 	DWORD bytes;
 
 	if (argc != 2 || strcmp(argv[1], "--desktop")) {
-		puts("This application needs the Mini Linux desktop. Open /Apps in Files.");
+		puts("This application needs the Corex desktop. Open /Apps in Files.");
 		fflush(stdout);
 		return 1;
 	}

@@ -40,10 +40,10 @@ else
 	broken=1
 	touch /run/system-broken
 	echo 'missing: /etc/integrity' > /run/system-broken.log
-	echo 'Mini Linux: /etc/integrity is missing' > /dev/console
+	echo 'Corex: /etc/integrity is missing' > /dev/console
 fi
 if [ "$broken" = 1 ] && [ ! -x /bin/panel ]; then
-	echo 'Mini Linux: system files damaged' > /dev/console
+	echo 'Corex: system files damaged' > /dev/console
 	cat /etc/broken.raw > /dev/fb0 2>/dev/null
 	while :; do
 		sleep 60
@@ -57,6 +57,6 @@ fi
 # The panel's network worker owns the only DHCP client and the Wi-Fi radio.
 
 if dmesg | grep -Fq 'Secure boot enabled'; then
-	echo 'Mini Linux | UEFI Secure Boot enabled'
+	echo 'Corex | UEFI Secure Boot enabled'
 fi
-echo 'Mini Linux | guest console: ip addr, ip route, nslookup, wget | F10: power off'
+echo 'Corex | guest console: ip addr, ip route, nslookup, wget | F10: power off'

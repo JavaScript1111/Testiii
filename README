@@ -1,10 +1,10 @@
-Mini Linux (x86-64) — загрузочный ISO
+Corex (x86-64) — загрузочный ISO
 ======================================
 
 Quick start (English)
 ---------------------
 
-Extract MiniLinux-WiFi-x86_64.zip once. Boot MiniLinux.iso in an x86-64 VM
+Extract Corex-WiFi-x86_64.zip once. Boot Corex.iso in an x86-64 VM
 or run ./run with QEMU. Choose English (Enter or 1) or Русский (2). Use F7
 to work offline or press Enter after DHCP. Click a desktop icon, use the
 arrows and Enter, or open Start with Super. F8 changes the keyboard layout,
@@ -30,8 +30,8 @@ the built-in software rasterizer.
 
 The nine desktop apps, including Terminal, have separate PE32 clients
 in /Apps. In Files click EXE, pick Terminal.exe and press Enter, then
-Ctrl+Enter. They use the Mini Linux window service, not the Windows GUI.
-If wibo cannot start a desktop client, Mini Linux automatically tries a
+Ctrl+Enter. They use the Corex window service, not the Windows GUI.
+If wibo cannot start a desktop client, Corex automatically tries a
 native x86-64 build of the same controller. This works only for the exact
 bundled files in /Apps. Other Windows programs still require working Win32
 support in the VM.
@@ -62,7 +62,7 @@ software GL and fallback. ./run --virtio selects KMS without 3D. ./run --vga
 uses the CPU and firmware framebuffer.
 Order: video option, --import <file or folder>, then --offline or --wifi.
 
-You start as guest. For full access inside Mini Linux, run the command
+You start as guest. For full access inside Corex, run the command
 on in Terminal (its legacy spelling is su): it prints
 "Enable root? (y/n): " and grants root only after y; off ends root at
 once. There is no other switch: no lock button and no F6 key. Both apps
@@ -91,12 +91,12 @@ The CI Secure Boot certificate is for a disposable test VM, not a real PC.
 
 https://github.com/JavaScript1111/Testiii/actions/workflows/build.yml
 
-Войдите в GitHub, откройте успешный запуск Mini Linux и скачайте
-MiniLinux-WiFi-x86_64.zip в разделе Artifacts. Распакуйте ZIP один раз:
-в корне лежит MiniLinux.iso. Программа run нужна только для запуска QEMU.
+Войдите в GitHub, откройте успешный запуск Corex и скачайте
+Corex-WiFi-x86_64.zip в разделе Artifacts. Распакуйте ZIP один раз:
+в корне лежит Corex.iso. Программа run нужна только для запуска QEMU.
 Если вы распространяете систему, см. «Публикация».
 
-* В виртуальной машине x86-64 подключите MiniLinux.iso как CD/DVD и
+* В виртуальной машине x86-64 подключите Corex.iso как CD/DVD и
   загрузитесь с него. Подойдут BIOS или UEFI x64, 256 МиБ ОЗУ, видео
   1024×768×32 (запасной режим 800×600×32) и сеть NAT. Для Secure Boot нужна
   своя запись доверия в db (см. ниже); ZIP из Actions подписан для теста
@@ -113,16 +113,16 @@ MiniLinux-WiFi-x86_64.zip в разделе Artifacts. Распакуйте ZIP 
 arch-independent ELF magic», это ошибка GRUB до запуска Linux. Выключите
 ВМ, проверьте ISO по SHA256SUMS из того же ZIP и подключите новый образ
 до включения ВМ. Не восстанавливайте снимок с предыдущим диском. В режиме
-BIOS на экране и на COM1 (115200) должна появиться строка «Mini Linux |
-BIOS: loading x86-64 kernel». Если вместо неё видно «Mini Linux requires
+BIOS на экране и на COM1 (115200) должна появиться строка «Corex |
+BIOS: loading x86-64 kernel». Если вместо неё видно «Corex requires
 an x86-64 CPU (long mode)», выберите эмулятор с поддержкой x86-64.
 Увеличение ОЗУ не добавляет процессору этот режим.
 
 Запуск распакованного образа на Debian/Ubuntu:
 
     sudo apt install qemu-system-x86 qemu-system-gui usbutils unzip
-    unzip MiniLinux-WiFi-x86_64.zip -d MiniLinux
-    cd MiniLinux
+    unzip Corex-WiFi-x86_64.zip -d Corex
+    cd Corex
     sha256sum -c SHA256SUMS
     ./run
 
@@ -134,7 +134,7 @@ Wi-Fi — ./run --wifi (или VID:PID). Если доступны /dev/kvm и K
 Как посмотреть содержимое ISO без загрузки
 ------------------------------------------
 
-Откройте MiniLinux.iso в файловом менеджере или архиваторе. Содержимое
+Откройте Corex.iso в файловом менеджере или архиваторе. Содержимое
 системы доступно прямо на диске, без распаковки ядра и efi.img:
 
 * System/ — дерево файлов из встроенного initramfs. Например, в System/Apps
@@ -163,7 +163,7 @@ Wi-Fi — ./run --wifi (или VID:PID). Если доступны /dev/kvm и K
 ./run используйте ./build/run. Видеорежим указывайте первым, перед --import,
 --offline или --wifi. Откройте «Компьютер»: в строке «Рендеринг» виден
 текущий режим. Если драйвер передал своё имя, оно показано ниже и в COM1
-в строке «Mini Linux | host OpenGL». В «3D-студии» смотрите под сценой:
+в строке «Corex | host OpenGL». В «3D-студии» смотрите под сценой:
 
 * VirGL · GPU — OpenGL хоста сообщил имя распознанной видеокарты.
 * VirGL · CPU — используется программный OpenGL, например llvmpipe или
@@ -261,7 +261,7 @@ python3 с соответствующим python3-clang. Вместо пути �
 
     ./build.sh --iso
 
-Результат: build/MiniLinux.iso и build/MiniLinux-WiFi-x86_64.zip.
+Результат: build/Corex.iso и build/Corex-WiFi-x86_64.zip.
 Для запуска через QEMU без создания ISO по-прежнему достаточно ./build.sh
 и ./build/run. Этот вариант загружает build/bzImage напрямую. Оба варианта
 run дают ВМ 96 МиБ ОЗУ по умолчанию. Для программ можно добавить -m 256M.
@@ -365,7 +365,7 @@ Browser.exe загружает страницы по http и https и показ
 повторит запуск в отдельном процессе deskapp. В нём работает тот же код
 приложения, собранный для Linux x86-64. После первого успешного перехода
 новые окна откроются сразу через deskapp до перезапуска рабочего стола.
-В COM1 появится строка «Mini Linux | desktop: native controllers active».
+В COM1 появится строка «Corex | desktop: native controllers active».
 Уже отправленные команды работающим приложениям не повторяются.
 
 Резервный запуск требует точного совпадения имени и содержимого файла
@@ -375,7 +375,7 @@ Browser.exe загружает страницы по http и https и показ
 восстановите файл и нажмите Enter для повтора. На странице сети остаётся
 выход на рабочий стол по F7.
 
-Эти .exe работают с оконной службой Mini Linux по отдельным каналам. Они не
+Эти .exe работают с оконной службой Corex по отдельным каналам. Они не
 открывают окна Windows сами по себе. Запускать их нужно через рабочий стол
 или из /Apps в «Файлах». Панель рисует окна и хранит права отдельно от
 приложений. Ядро, драйверы, системные службы и командная оболочка BusyBox —
@@ -399,7 +399,7 @@ Browser.exe загружает страницы по http и https и показ
 * Стрелки или колесо мыши — прокрутка. Enter или синяя стрелка справа —
   открыть. Кнопка со стрелкой слева — назад. Backspace — на уровень выше.
   Esc — закрыть просмотр или диалог.
-* «Система /» открывает корень настоящей файловой системы Mini Linux, не
+* «Система /» открывает корень настоящей файловой системы Corex, не
   диск хоста. Щёлкните путь вверху или нажмите Ctrl+L. Например, введите
   /bin, /etc/passwd, /proc/version, /sys или /dev. Видны и скрытые имена.
   Работают Home, End, PgUp и PgDn. Слева — отдельные кнопки папок.
@@ -588,7 +588,7 @@ TinyCC и запускает получившийся PE32. Справа от Wi
   или tcc от root. Импортированный файл даже с именем Terminal.exe не заменит
   системный /Apps/Terminal.exe и не получит его канал связи с панелью.
 
-Права root в Mini Linux
+Права root в Corex
 -----------------------
 
 1. Переключение прав — только командой в «Терминале»: on (и старое имя
@@ -599,7 +599,7 @@ TinyCC и запускает получившийся PE32. Справа от Wi
    с оболочкой и файловым обработчиком от root (UID и GID 0). Это относится
    и к новым сеансам. Проверьте в терминале командами id, whoami и pwd.
    Домашняя папка теперь /root. Красная метка root возле часов остаётся и
-   при свёрнутом окне. Это полные права внутри Mini Linux, не на хосте.
+   при свёрнутом окне. Это полные права внутри Corex, не на хосте.
    Системные файлы можно повредить. Ограничения «Файлов» на ссылки,
    служебные тома и размер копий остаются в силе.
 3. Для возврата к guest выполните off в «Терминале». Выход из основной
@@ -857,7 +857,7 @@ BIOS, UEFI, UEFI Secure Boot. Дополнительно с CD через BIOS �
 для ZIP, ISO и исходников. Для PR она отключена. После слияния проверьте
 аттестацию сборки master актуальной версией GitHub CLI:
 
-    gh attestation verify MiniLinux-WiFi-x86_64.zip --repo JavaScript1111/Testiii \
+    gh attestation verify Corex-WiFi-x86_64.zip --repo JavaScript1111/Testiii \
         --source-ref refs/heads/master --signer-workflow JavaScript1111/Testiii/.github/workflows/build.yml
 
 Для повторения тестов с UEFI установите ovmf. Для Secure Boot нужны подписанный
@@ -865,7 +865,7 @@ ISO и virt-fw-vars из virt-firmware 25.12 в PATH (например, в от�
 Python с Pillow). Полная проверка после подписанной --release: ./mini/check-release.sh.
 Отдельные проверки после распаковки в новый каталог:
 
-    unzip build/MiniLinux-WiFi-x86_64.zip -d build/check
+    unzip build/Corex-WiFi-x86_64.zip -d build/check
     python3 mini/smoke.py --package build/check
     python3 mini/smoke.py --package build/check --uefi
     python3 mini/smoke.py --package build/check --usb
@@ -961,7 +961,7 @@ Linux. Оригинальные уведомления об авторстве �
 в целом поставляется по GPL версии 2 с оговоркой Linux-syscall-note. Это
 не даёт оснований приписывать авторам ядра независимые части дистрибутива.
 
-Mini Linux — независимая сборка. К исходному дереву добавлены mini/, build.sh,
+Corex — независимая сборка. К исходному дереву добавлены mini/, build.sh,
 процесс сборки GitHub Actions, эта часть инструкции и правила в .gitignore.
 Ревизия и дата коммита для --release указаны в BUILD.txt. Собственный код
 сборки имеет метки GPL-2.0-only. У прошивок, загрузчика, шрифтов и
@@ -977,7 +977,7 @@ Mini Linux — независимая сборка. К исходному дер
     sudo apt update
     ./build.sh --release
     cd build
-    unzip -o MiniLinux-WiFi-x86_64.zip
+    unzip -o Corex-WiFi-x86_64.zip
     sha256sum -c SHA256SUMS
 
 Режим --release требует чистого Git и собирает публикуемый набор; обычный

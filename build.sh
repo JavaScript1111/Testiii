@@ -375,7 +375,7 @@ if [ "$rc" != 0 ]; then
 fi
 if [ "$bad" = 1 ]; then
 	touch /run/system-broken
-	echo 'Mini Linux: system integrity check failed' > /dev/console
+	echo 'Corex: system integrity check failed' > /dev/console
 	exit 1
 fi
 exit 0

@@ -1,11 +1,11 @@
 SPDX-License-Identifier: GPL-2.0-only
 
-Mini Linux: require end-to-end HTTPS and verify the IP without the port.
+Corex: require end-to-end HTTPS and verify the IP without the port.
 
 --- a/networking/wget.c
 +++ b/networking/wget.c
 @@ -3,0 +4 @@
-+ * Mini Linux, 2026-12-12: verify the bare IP and prevent TLS downgrades.
++ * Corex, 2026-12-12: verify the bare IP and prevent TLS downgrades.
 @@ -738 +739 @@
 -				*argp++ = (char*)host;         //[11]
 +				*argp++ = (char*)servername;   //[11]

@@ -116,8 +116,8 @@ install -C -m 0644 mini/Calc.c "$work/Calc.c"
 	sed -n '1,/^ \*\//p' "$wine/dlls/msvcrt/math.c"
 	printf '\n=== LLVM compiler-rt (i386 builtins) ===\n'
 	cat "$work/compiler-rt/LICENSE.TXT"
-	printf '\n=== Mini Linux changes, 2026-12-12 ===\n'
-	sed -n '/^Mini Linux,/p' mini/wibo.diff mini/wibo-fsgsbase.diff mini/winedll.diff
+	printf '\n=== Corex changes, 2026-12-12 ===\n'
+	sed -n '/^Corex,/p' mini/wibo.diff mini/wibo-fsgsbase.diff mini/winedll.diff
 } > "$work/Win32-LICENSE.new"
 install -C -m 0644 "$work/Win32-LICENSE.new" "$work/Win32-LICENSE"
 rm "$work/Win32-LICENSE.new"

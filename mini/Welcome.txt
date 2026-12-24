@@ -1,4 +1,4 @@
-Welcome to Mini Linux!
+Welcome to Corex!
 
 Click an icon or select it with arrows and press Enter.
 Super opens Start. F8 changes the keyboard layout.
@@ -13,7 +13,7 @@ VirGL · 3D alone means the host driver is unknown.
 
 Files > EXE opens /Apps. Select Terminal.exe and press
 Enter, then Ctrl+Enter. If wibo cannot start a desktop
-app, Mini Linux automatically tries a native version.
+app, Corex automatically tries a native version.
 Only the nine original files in /Apps qualify.
 
 To import a trusted .exe, start with ./run --import

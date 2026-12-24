@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Original Mini Linux artwork. Run with Pillow to regenerate icons/*.png.
+"""Original Corex artwork. Run with Pillow to regenerate icons/*.png.
 
 Draw in a 128-unit square with room for each silhouette's shadow. The PNGs,
 not this designer tool, are the inputs to the regular build.

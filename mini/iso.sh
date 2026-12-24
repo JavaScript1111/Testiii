@@ -23,7 +23,7 @@ work=$(mktemp -d "$PWD/build/.iso.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 cdroot=$work/cd
 pkg=$work/zip
-archive=MiniLinux-WiFi-x86_64.zip
+archive=Corex-WiFi-x86_64.zip
 docs=(README.txt NOTICE.txt LICENSES.txt BUILD.txt RELEASE.txt)
 mkdir -p "$cdroot/boot/grub" "$pkg"
 grub-script-check mini/grub.cfg
@@ -135,7 +135,7 @@ repo=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-JavaScript111
 	cat /usr/share/common-licenses/GPL-3
 } > "$pkg/LICENSES.txt"
 
-outputs=("$pkg/MiniLinux.iso" "$work/$archive" "$efi")
+outputs=("$pkg/Corex.iso" "$work/$archive" "$efi")
 # Keep notices available even when only the ISO is written to a USB drive.
 for doc in "${docs[@]}"; do
 	cp "$pkg/$doc" "$cdroot/"
@@ -164,15 +164,15 @@ cp "$efi" "$cdroot/boot/BOOTX64.EFI"
 # a virtual CD. mkrescue's early config also loads every partition map.
 modules='normal linux boot all_video configfile echo test iso9660 fat search loopback cpuid serial memrw read'
 parts=$(cat "$grubdir/partmap.lst")
-grub-mkrescue -d "$grubdir" -o "$pkg/MiniLinux.iso" --fonts='' --themes='' --locales='' \
+grub-mkrescue -d "$grubdir" -o "$pkg/Corex.iso" --fonts='' --themes='' --locales='' \
 	--modules="$modules $parts" --install-modules='' -volid MINI_LINUX \
 	-J --efi-boot efi.img -efi-boot-part --efi-boot-image "$cdroot"
 
 # The source kit has its own checksum. The boot ZIP can be verified on its own.
 (
 	cd "$pkg"
-	sha256sum MiniLinux.iso run "${docs[@]}" > SHA256SUMS
-	zip -q -X "$work/$archive" MiniLinux.iso run "${docs[@]}" SHA256SUMS
+	sha256sum Corex.iso run "${docs[@]}" > SHA256SUMS
+	zip -q -X "$work/$archive" Corex.iso run "${docs[@]}" SHA256SUMS
 )
 mv "${outputs[@]}" build/
-sha256sum build/MiniLinux.iso "build/$archive"
+sha256sum build/Corex.iso "build/$archive"

@@ -111,10 +111,10 @@ def guest_console(vm, args):
     global boot_log
     banner = read_until(vm, b'Please press Enter to activate this console.', 75)
     boot_log = banner
-    if args.secure_boot and b'Mini Linux | UEFI Secure Boot enabled' not in banner:
+    if args.secure_boot and b'Corex | UEFI Secure Boot enabled' not in banner:
         raise RuntimeError('Kernel did not confirm Secure Boot')
     if args.virtio:
-        renderer = b'Mini Linux | renderer: VirtIO / KMS 2D'
+        renderer = b'Corex | renderer: VirtIO / KMS 2D'
         boot_log += read_until(vm, renderer, 20, banner)[len(banner):]
         print('OK: VirtIO / KMS 2D scanout')
     console(vm, b'')
@@ -1217,8 +1217,8 @@ def check_workspace(vm, stream, ppm):
     # promotes it over the desktop gradient, and pressing it again gives
     # the background back to the theme.
     if b'rc=0' in console(vm, b'[ -f /home/guest/Documents/'
-                             b'minilinux-background-test.png ]; echo rc=$?'):
-        address('/home/guest/Documents/minilinux-background-test.png')
+                             b'corex-background-test.png ]; echo rc=$?'):
+        address('/home/guest/Documents/corex-background-test.png')
         screen('wallpaper staged', lambda im:
                im.getpixel((468, 260))[1] > im.getpixel((468, 260))[0] + 30 and
                BUTTON_TEXT in im.crop((666, 84, 756, 116)).getdata())
@@ -1229,7 +1229,7 @@ def check_workspace(vm, stream, ppm):
                         lambda im: im.getpixel((144, 544)) == (22, 35, 63))
         taskbar(stream, 'files')
         listing()
-        address('/home/guest/Documents/minilinux-background-test.png')
+        address('/home/guest/Documents/corex-background-test.png')
         click(stream, 722, 101)  # Same entry again: restore the theme.
         key(stream, 'esc')
         key(stream, 'esc')
@@ -1970,15 +1970,15 @@ def online(vm, stream, ppm, folder, args):
 def check_bios_cd(iso):
     # Cold-start a plain IDE CD at 2 GiB as well as testing the 96 MiB launcher.
     # A 32-bit-only emulator must explain the requirement before switching to VBE.
-    for cpu, expected in [('qemu64', b'Mini Linux | guest console:'),
-                          ('qemu32', b'Mini Linux requires an x86-64 CPU (long mode).')]:
+    for cpu, expected in [('qemu64', b'Corex | guest console:'),
+                          ('qemu32', b'Corex requires an x86-64 CPU (long mode).')]:
         cmd = ['qemu-system-x86_64', '-nodefaults', '-machine', 'pc', '-m', '2048M',
                '-cpu', cpu, '-device', 'VGA', '-display', 'none', '-serial', 'stdio',
                '-cdrom', iso, '-boot', 'order=d', '-no-reboot']
         with Popen(cmd, stdin=DEVNULL, stdout=PIPE, stderr=STDOUT) as vm:
             try:
                 banner = read_until(vm, expected, 75)
-                loading = b'Mini Linux | BIOS: loading x86-64 kernel' in banner
+                loading = b'Corex | BIOS: loading x86-64 kernel' in banner
                 if loading != (cpu == 'qemu64'):
                     raise RuntimeError(f'Wrong BIOS kernel selection for {cpu}')
             finally:
@@ -2015,9 +2015,9 @@ def check_no_acpi(iso):
 
 
 def media_command(tmp, package, uefi, usb, secure_boot):
-    iso = package / 'MiniLinux.iso'
+    iso = package / 'Corex.iso'
     if not iso.is_file() or (package / 'bzImage').exists():
-        raise RuntimeError('Expected the extracted ZIP with a standalone MiniLinux.iso')
+        raise RuntimeError('Expected the extracted ZIP with a standalone Corex.iso')
     if not uefi and not usb:
         # The shipped launcher must boot the optical disc without -kernel.
         return [package / 'run']
@@ -2033,7 +2033,7 @@ def media_command(tmp, package, uefi, usb, secure_boot):
             # goes into db. Never touch EFI variables on the build machine.
             code = firmware / 'OVMF_CODE_4M.secboot.fd'
             run(['virt-fw-vars', '--input', template, '--output', f'{tmp}/vars.fd',
-                 '--enroll-generate', 'Mini Linux OVMF test', '--microsoft-db', 'none',
+                 '--enroll-generate', 'Corex OVMF test', '--microsoft-db', 'none',
                  '--microsoft-kek', 'none', '--add-db', '0e367ca7-0027-492c-a988-d07a33bcdb18',
                  package / 'SECURE-BOOT.pem', '--secure-boot'], check=True)
             cmd += ['-machine', 'smm=on', '-global', 'driver=cfi.pflash01,property=secure,value=on']
@@ -2072,8 +2072,8 @@ def smoke(tmp, args):
     if args.package:
         cmd = media_command(tmp, args.package, args.uefi, args.usb, args.secure_boot)
         if not args.uefi and not args.usb:
-            check_bios_cd(args.package / 'MiniLinux.iso')
-            check_no_acpi(args.package / 'MiniLinux.iso')
+            check_bios_cd(args.package / 'Corex.iso')
+            check_no_acpi(args.package / 'Corex.iso')
         if args.virtio:
             cmd.append('--virtio')
     monitor = f'{tmp}/qmp'
