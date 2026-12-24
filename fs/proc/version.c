@@ -9,7 +9,7 @@
 
 static int version_proc_show(struct seq_file *m, void *v)
 {
-	seq_printf(m, linux_proc_banner,
+	seq_printf(m, corex_proc_banner,
 		utsname()->sysname,
 		utsname()->release,
 		utsname()->version);

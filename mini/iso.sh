@@ -72,7 +72,7 @@ repo=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-JavaScript111
 		echo 'UEFI: unsigned. Not for Secure Boot.'
 	fi
 	(cd "$work" && sha256sum BOOTX64.EFI)
-	printf 'Linux: %s\n' "$(<"$cache/linux/include/config/kernel.release")"
+	printf 'Corex: %s\n' "$(<"$cache/linux/include/config/kernel.release")"
 	grub-mkrescue --version
 	printf '\nBinary package / version / source package / source version:\n'
 	dpkg-query -W -f='${binary:Package}\t${Version}\t${source:Package}\t${source:Version}\n' \
@@ -80,8 +80,8 @@ repo=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-JavaScript111
 	printf '\nInputs, relative to .cache/mini/ (SHA-256):\n'
 	cat "$cache/inputs.sha256"
 	printf '\nOpenSSL runtime and Mozilla CA bundle (SHA-256):\n'
-	sha256sum /usr/bin/openssl /lib64/ld-linux-x86-64.so.2 \
-		/lib/x86_64-linux-gnu/{libc.so.6,libcrypto.so.3,libssl.so.3}
+	(cd "$cache/ossl" && sha256sum bin/openssl lib64/ld-corex-x86-64.so.2 \
+		lib/x86_64-corex-gnu/{libc.so.6,libcrypto.so.3,libssl.so.3})
 	(cd "$cache" && sha256sum cert.pem mozilla.list)
 } > "$pkg/BUILD.txt"
 
@@ -165,7 +165,7 @@ cp "$efi" "$cdroot/boot/BOOTX64.EFI"
 modules='normal linux boot all_video configfile echo test iso9660 fat search loopback cpuid serial memrw read'
 parts=$(cat "$grubdir/partmap.lst")
 grub-mkrescue -d "$grubdir" -o "$pkg/Corex.iso" --fonts='' --themes='' --locales='' \
-	--modules="$modules $parts" --install-modules='' -volid MINI_LINUX \
+	--modules="$modules $parts" --install-modules='' -volid COREX \
 	-J --efi-boot efi.img -efi-boot-part --efi-boot-image "$cdroot"
 
 # The source kit has its own checksum. The boot ZIP can be verified on its own.

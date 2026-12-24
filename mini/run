@@ -72,7 +72,7 @@ fi
 custom=
 accel=auto
 for arg in "$@"; do
-	# On x86 Linux discovers QEMU's fw_cfg through ACPI. Do not let a
+	# On x86 Corex discovers QEMU's fw_cfg through ACPI. Do not let a
 	# machine override silently discard Studio's hardware-only request.
 	if [ "$require_gpu" = yes ]; then
 		case ",$arg," in

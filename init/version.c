@@ -33,7 +33,7 @@ static int __init early_hostname(char *arg)
 }
 early_param("hostname", early_hostname);
 
-const char linux_proc_banner[] =
+const char corex_proc_banner[] =
 	"%s version %s"
 	" (" LINUX_COMPILE_BY "@" LINUX_COMPILE_HOST ")"
 	" (" LINUX_COMPILER ") %s\n";
@@ -42,13 +42,13 @@ BUILD_SALT;
 BUILD_LTO_INFO;
 
 /*
- * init_uts_ns and linux_banner contain the build version and timestamp,
+ * init_uts_ns and corex_banner contain the build version and timestamp,
  * which are really fixed at the very last step of build process.
  * They are compiled with __weak first, and without __weak later.
  */
 
 struct uts_namespace init_uts_ns __weak;
-const char linux_banner[] __weak;
+const char corex_banner[] __weak;
 
 #include "version-timestamp.c"
 

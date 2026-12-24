@@ -21,7 +21,7 @@ if [[ $(uname -sm) != 'Linux x86_64' ]]; then
 	exit 1
 fi
 tools=(gcc g++ ar make bc flex bison lz4 curl iconv musl-gcc python3 patch timeout dpkg-query openssl
-	cmake ninja clang ld.lld llvm-ar llvm-ranlib llvm-dlltool objdump readelf)
+	cmake ninja clang ld.lld llvm-ar llvm-ranlib llvm-dlltool objdump readelf ldconfig)
 if [[ -n $mode ]]; then
 	tools+=(grub-mkrescue grub-script-check xorriso mformat mmd mcopy zip)
 fi
@@ -178,7 +178,7 @@ if [[ ! -x $bb/busybox || $script -nt $bb/busybox || $bb/networking/wget.c -nt $
 		-e RM -e MV -e CP -e LN -e TOUCH -e MKDIR -e RMDIR -e CHMOD -e READLINK \
 		-e HEAD -e TAIL -e WC -e SEQ -e SORT -e ENV \
 		-e TTY -e CLEAR -e WHOAMI -e FALSE -e DATE -e SHA256SUM -e FEATURE_MD5_SHA1_SUM_CHECK -e ASH_HELP \
-		-e PS -e UNAME -e DMESG -e FREE -e SLEEP \
+		-e PS -e UNAME --set-str UNAME_OSNAME Corex -e DMESG -e FREE -e SLEEP \
 		-e IP -e FEATURE_IP_ADDRESS -e FEATURE_IP_LINK -e FEATURE_IP_ROUTE \
 		-e FEATURE_PIDFILE --set-str PID_FILE_PATH /run \
 		-e UDHCPC --set-val UDHCP_DEBUG 1 -e FEATURE_UDHCPC_SANITIZEOPT \
@@ -239,6 +239,29 @@ update_input "$work/cert.pem"
 # Kbuild generates the initramfs (including /dev/console) without root or cpio.
 # Give the user copies separate inodes and dependencies from the templates.
 install -C -m 0644 mini/Counter.lua mini/Hello.sh "$work/"
+
+# The only dynamically linked guest programs are OpenSSL and wibo. Ship
+# their runtime under Corex paths and rewrite the loader name in place
+# (same length, so no ELF offset moves). ld.so.cache makes the renamed
+# library directory searchable without host /etc/ld.so.conf.d entries.
+ossl=$work/ossl
+rm -rf "$ossl"
+mkdir -p "$ossl/bin" "$ossl/lib64" "$ossl/lib/x86_64-corex-gnu" "$ossl/etc"
+install -C -m 0755 /usr/bin/openssl "$ossl/bin/openssl"
+install -C -m 0755 /lib64/ld-linux-x86-64.so.2 "$ossl/lib64/ld-corex-x86-64.so.2"
+for lib in libc.so.6 libcrypto.so.3 libssl.so.3; do
+	install -C -m 0755 "/lib/x86_64-linux-gnu/$lib" "$ossl/lib/x86_64-corex-gnu/$lib"
+done
+printf '%s\n' '/lib/x86_64-corex-gnu' '/lib64' > "$ossl/etc/ld.so.conf"
+python3 - "$ossl/bin/openssl" <<'PYEOF'
+import sys
+path = sys.argv[1]
+data = open(path, 'rb').read()
+data = data.replace(b'ld-linux-x86-64', b'ld-corex-x86-64')
+open(path, 'wb').write(data)
+PYEOF
+ldconfig -r "$ossl"
+
 list=$kernel/rootfs.list.new
 cat > "$list" <<EOF
 dir /bin 0755 0 0
@@ -262,7 +285,7 @@ dir /usr/lib 0755 0 0
 dir /usr/lib/ssl 0755 0 0
 dir /lib64 0755 0 0
 dir /lib 0755 0 0
-dir /lib/x86_64-linux-gnu 0755 0 0
+dir /lib/x86_64-corex-gnu 0755 0 0
 dir /lib/firmware 0755 0 0
 dir /lib/firmware/ath9k_htc 0755 0 0
 dir /lib/firmware/rtlwifi 0755 0 0
@@ -295,8 +318,8 @@ file /bin/su $root/mini/su 0755 0 0
 file /bin/on $root/mini/on 0755 0 0
 file /bin/off $root/mini/off 0755 0 0
 file /usr/lib/ssl/cert.pem $work/cert.pem 0644 0 0
-file /bin/openssl /usr/bin/openssl 0755 0 0
-file /lib64/ld-linux-x86-64.so.2 /lib64/ld-linux-x86-64.so.2 0755 0 0
+file /bin/openssl $work/ossl/bin/openssl 0755 0 0
+file /lib64/ld-corex-x86-64.so.2 $work/ossl/lib64/ld-corex-x86-64.so.2 0755 0 0
 file /etc/dhcp $root/mini/dhcp 0755 0 0
 file /bin/panel $work/panel 0755 0 0
 file /bin/deskapp $work/deskapp 0755 0 0
@@ -310,9 +333,9 @@ cat "$work/win32.list" >> "$list"
 # Debian/Ubuntu OpenSSL 3 is a separate program, not linked into BusyBox.
 # Whitelist its runtime instead of copying arbitrary ldd output.
 for lib in libc.so.6 libcrypto.so.3 libssl.so.3; do
-	path=/lib/x86_64-linux-gnu/$lib
-	echo "file $path $path 0755 0 0" >> "$list"
+	echo "file /lib/x86_64-corex-gnu/$lib $ossl/lib/x86_64-corex-gnu/$lib 0755 0 0" >> "$list"
 done
+echo "file /etc/ld.so.cache $ossl/etc/ld.so.cache 0644 0 0" >> "$list"
 for icon in computer network appearance files terminal snake document studio importer browser; do
 	echo "file /usr/share/icons/mini/$icon.png $root/mini/icons/$icon.png 0644 0 0" >> "$list"
 done

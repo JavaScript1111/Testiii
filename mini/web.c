@@ -4105,7 +4105,7 @@ static void start(const char *url)
 		if (setgroups(1, &id) || setgid(id) || setuid(id))
 			_exit(126);
 		execle("/bin/wget", "wget", "-q", "-T", "15",
-		       "-U", "Mozilla/5.0 (X11; Linux x86_64) Corex/1.0",
+		       "-U", "Mozilla/5.0 (X11; Corex x86_64) Corex/1.0",
 		       "-O", "-", url, (char *)NULL, env);
 		_exit(127);
 	}

@@ -414,7 +414,7 @@ typedef struct elf64_shdr {
 #define NT_SIGINFO      0x53494749
 #define NN_FILE         "CORE"
 #define NT_FILE         0x46494c45
-#define NN_PRXFPREG     "LINUX"
+#define NN_PRXFPREG     "COREX"
 #define NT_PRXFPREG     0x46e62b7f      /* copied from gdb5.1/include/elf/common.h */
 #define NN_PPC_VMX	"LINUX"
 #define NT_PPC_VMX	0x100		/* PowerPC Altivec/VMX registers */
@@ -456,9 +456,9 @@ typedef struct elf64_shdr {
 #define NT_PPC_HASHKEYR	0x112		/* PowerPC HASHKEYR register */
 #define NN_386_TLS	"LINUX"
 #define NT_386_TLS	0x200		/* i386 TLS slots (struct user_desc) */
-#define NN_386_IOPERM	"LINUX"
+#define NN_386_IOPERM	"COREX"
 #define NT_386_IOPERM	0x201		/* x86 io permission bitmap (1=deny) */
-#define NN_X86_XSTATE	"LINUX"
+#define NN_X86_XSTATE	"COREX"
 #define NT_X86_XSTATE	0x202		/* x86 extended state using xsave */
 /* Old binutils treats 0x203 as a CET state */
 #define NN_X86_SHSTK	"LINUX"
