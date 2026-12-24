@@ -253,12 +253,16 @@ for lib in libc.so.6 libcrypto.so.3 libssl.so.3; do
 	install -C -m 0755 "/lib/x86_64-linux-gnu/$lib" "$ossl/lib/x86_64-corex-gnu/$lib"
 done
 printf '%s\n' '/lib/x86_64-corex-gnu' '/lib64' > "$ossl/etc/ld.so.conf"
-python3 - "$ossl/bin/openssl" <<'PYEOF'
+# Every ELF name reference must agree: openssl and wibo INTERP, the
+# loader SONAME, and libc's NEEDED on the loader. Same length, so no
+# offset moves; ldconfig then indexes the renamed SONAME.
+python3 - "$ossl/bin/openssl" "$ossl/lib64/ld-corex-x86-64.so.2" \
+	"$ossl"/lib/x86_64-corex-gnu/{libc.so.6,libcrypto.so.3,libssl.so.3} <<'PYEOF'
 import sys
-path = sys.argv[1]
-data = open(path, 'rb').read()
-data = data.replace(b'ld-linux-x86-64', b'ld-corex-x86-64')
-open(path, 'wb').write(data)
+for path in sys.argv[1:]:
+    data = open(path, 'rb').read()
+    data = data.replace(b'ld-linux-x86-64', b'ld-corex-x86-64')
+    open(path, 'wb').write(data)
 PYEOF
 ldconfig -r "$ossl"
 
