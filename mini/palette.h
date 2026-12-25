@@ -16,19 +16,19 @@
 #define EDGE        0x565656
 #define GRAY        0xd0d0d0
 #define GRAY_DEEP   0xb8b8b8
-#define PAGE_BG     0x16232c
-#define PAGE_BG_DEEP 0x101a21
+#define PAGE_BG     0x222222
+#define PAGE_BG_DEEP 0x191919
 #define INK         0xffffff
 #define WHITE       0xffffff
 
-/* Blue-charcoal shell surfaces: the taskbar, menus, window title bars
- * and sidebars of the reference desktop. Their slight blue tint stays
- * because the channel spread is large enough to survive neutral(). */
-#define BAR_BG      0x1b232b
-#define MENU_BG     0x1e262e
-#define TITLE_BG    0x232c35
-#define PANEL_BG    0x161d24
-#define EDGE_SOFT   0x39434d
+/* Shell surfaces: the taskbar, menus, window title bars and sidebars.
+ * Exactly grey, like every other background — only the accents below
+ * carry colour, so nothing in the chrome has a stray tint. */
+#define BAR_BG      0x232323
+#define MENU_BG     0x262626
+#define TITLE_BG    0x2c2c2c
+#define PANEL_BG    0x1d1d1d
+#define EDGE_SOFT   0x434343
 
 /* Buttons have their own foregrounds, independent of the window theme.
  * Every face is a vertical ramp between the two named stops and every

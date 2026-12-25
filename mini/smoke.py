@@ -36,10 +36,10 @@ BUTTON_RISK = (156, 58, 76)
 BUTTON_RED = (148, 21, 42)
 BUTTON_ON = (63, 116, 162)
 BUTTON_MARK = (79, 195, 232)
-BAR_BG = (27, 35, 43)
-MENU_BG = (30, 38, 46)
+BAR_BG = (35, 35, 35)
+MENU_BG = (38, 38, 38)
 HIGHLIGHT = (51, 81, 110)
-EDGE_SOFT = (57, 67, 77)
+EDGE_SOFT = (67, 67, 67)
 DANGER = (185, 39, 56)
 
 
@@ -1102,7 +1102,7 @@ def check_import(vm, stream, ppm, host):
     taskbar(stream, 'files')
     files_home(stream, ppm, False)
     click(stream, 688, 117)
-    screen('system clients', lambda im: im.getpixel((152, 177)) == HIGHLIGHT and
+    screen('system clients', lambda im: card(im.getpixel((152, 177))) and
            im.getpixel((330, 152)) == HIGHLIGHT)
     key(stream, 'end')
     key(stream, 'ret')  # /Apps/Terminal.exe
@@ -1199,7 +1199,7 @@ def check_workspace(vm, stream, ppm):
                and face(im.getpixel((668, 117))))
 
     def source():
-        screen('editable document', lambda im: im.getpixel((158, 391)) == (27, 42, 66))
+        screen('editable document', lambda im: im.getpixel((158, 391)) == (45, 45, 45))
 
     def program_button(im, match):
         return match(im.getpixel((675, 104)))
@@ -1302,7 +1302,7 @@ def check_workspace(vm, stream, ppm):
     # The tablet and PS/2 keyboard are separate devices. Don't let a click
     # overtake the final Enter on an emulated, heavily loaded display.
     screen('third line caret', lambda im: im.getpixel((224, 192)) == WHITE and
-           im.getpixel((158, 391)) == (27, 42, 66))
+           im.getpixel((158, 391)) == (45, 45, 45))
     click(stream, 604, 101)  # Save
     screen('Lua source saved', lambda im: BLUE in im.crop((391, 439, 540, 465)).getdata())
     require(vm, b'[ "$(head -n 1 Apps/demo.lua)" = "print(6*7)" ] && [ ! -e Apps/out ]')
@@ -1469,7 +1469,7 @@ def check_root_app(vm, stream, ppm):
         wait_for_screen(stream, ppm, state, matches, probes=probes)
 
     def source():
-        screen('root script editor', lambda im: im.getpixel((158, 391)) == (27, 42, 66))
+        screen('root script editor', lambda im: im.getpixel((158, 391)) == (45, 45, 45))
 
     def confirm():
         key(stream, 'ctrl', 'ret')

@@ -120,7 +120,7 @@ static const struct {
 	{ UI_INTERNET, GLOBE, 0x6db7e8, { BROWSER, NETWORK, NONE } },
 	{ UI_MULTIMEDIA, PLAY, 0xc79be8, { SNAKE, STUDIO, NONE } },
 	{ UI_SETTINGS, SLIDERS, 0x9ec7e8, { STYLE, NONE } },
-	{ UI_SYSTEM, CHIP, 0xb8c4cc, { COMPUTER, NONE } },
+	{ UI_SYSTEM, CHIP, 0xc3c3c3, { COMPUTER, NONE } },
 };
 
 static struct rect category_row(int i)
