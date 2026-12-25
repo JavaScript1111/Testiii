@@ -58,16 +58,23 @@ static int focus = -1;
 static size_t theme;
 static bool menu, redraw, content, dragging, turning, admin, sliding, icons_dirty;
 static bool maximized;
+/* Browser fullscreen: the window covers the whole screen. browser_full
+ * is the requested state, browser_full_on the applied one after the grow
+ * animation lands. */
+static bool browser_full, browser_full_on;
+static struct rect full_saved;
 static int grab_x, grab_y;
-/* Open animations: a short slide driven by desktop_update frame steps. */
+/* Animations: eased slides and a window grow, driven by frame steps. */
 #define ANIM_NONE 0
 #define ANIM_MENU 1
 #define ANIM_WINDOW 2
-#define ANIM_TIME 0.14
-#define ANIM_SLIDE 56
+#define ANIM_GROW 3
+#define ANIM_TIME 0.22
+#define ANIM_SLIDE 64
 static int menu_dy, win_dy, anim_kind;
 static int win_from;
-static double anim_at;
+static double anim_at, anim_time;
+static struct rect grow_from, grow_to;
 static bool closing, closing_close;
 
 /* Nine icons fill a3x3 grid; the taskbar keeps room for the tray. */
@@ -107,6 +114,8 @@ static struct rect sample(int i)
 
 static struct rect client(void)
 {
+	if (browser_full_on)
+		return window; /* fullscreen: the page takes the whole screen */
 	return RECT(window.x, window.y + TITLE_H, window.w, window.h - TITLE_H);
 }
 
@@ -201,6 +210,7 @@ static void hide_window(bool close)
 		menu_dy = 0;
 		anim_kind = ANIM_WINDOW;
 		anim_at = glfwGetTime();
+		anim_time = ANIM_TIME;
 		redraw = true;
 		return;
 	}
@@ -226,6 +236,8 @@ static void hide_window_now(bool close)
 	opened = NONE;
 	turning = dragging = false;
 	maximized = false;
+	browser_full = browser_full_on = false;
+	web_fullscreen(false);
 	closing = false;
 	if (anim_kind == ANIM_WINDOW) {
 		anim_kind = ANIM_NONE;
@@ -280,8 +292,11 @@ static enum desktop_action launch(enum item item)
 	opened = item;
 	window = positions[item];
 	maximized = false;
+	browser_full = browser_full_on = false;
+	web_fullscreen(false);
 	anim_kind = ANIM_WINDOW;
 	anim_at = glfwGetTime();
+	anim_time = ANIM_TIME;
 	win_dy = ANIM_SLIDE;
 	return DESK_NONE;
 }
@@ -328,6 +343,7 @@ static void toggle_menu(bool keyboard)
 	if (menu) {
 		anim_kind = ANIM_MENU;
 		anim_at = glfwGetTime();
+		anim_time = ANIM_TIME;
 		menu_dy = ANIM_SLIDE;
 	} else if (anim_kind == ANIM_MENU) {
 		anim_kind = ANIM_NONE;
@@ -338,23 +354,78 @@ static void toggle_menu(bool keyboard)
 /* Grow the window over the desktop and give it back on the second press. */
 static void toggle_fullscreen(void)
 {
-	if (opened == NONE || closing)
+	if (opened == NONE || closing || browser_full_on)
 		return;
 	if (anim_kind == ANIM_WINDOW) {
 		anim_kind = ANIM_NONE;
 		win_dy = 0;
 	}
+	if (anim_kind == ANIM_MENU) {
+		anim_kind = ANIM_NONE;
+		menu_dy = 0;
+	}
 	if (maximized) {
-		window = saved_window;
+		grow_to = saved_window;
 		maximized = false;
 	} else {
 		saved_window = window;
-		window = RECT(0, 0, WIDTH, BAR_Y);
+		grow_to = RECT(0, 0, WIDTH, BAR_Y);
 		maximized = true;
 	}
+	grow_from = window;
+	anim_kind = ANIM_GROW;
+	anim_at = glfwGetTime();
+	anim_time = ANIM_TIME;
 	dragging = false;
 	redraw = true;
 	content = true;
+}
+
+/* The browser takes the whole screen; the second press gives it back.
+ * Only the browser has the fullscreen control, so nothing else changes. */
+void desktop_browser_fullscreen(void)
+{
+	if (opened != BROWSER || closing)
+		return;
+	if (anim_kind == ANIM_WINDOW) {
+		anim_kind = ANIM_NONE;
+		win_dy = 0;
+	}
+	if (anim_kind == ANIM_MENU) {
+		anim_kind = ANIM_NONE;
+		menu_dy = 0;
+	}
+	menu = false;
+	dragging = false;
+	if (browser_full) {
+		grow_to = full_saved;
+		browser_full = false;
+		/* Leaving: the desktop comes back at once, so the window
+		 * shrinks into a normal frame instead of a bare screen. */
+		browser_full_on = false;
+		web_fullscreen(false);
+	} else {
+		full_saved = window;
+		grow_to = RECT(0, 0, WIDTH, HEIGHT);
+		browser_full = true;
+	}
+	grow_from = window;
+	anim_kind = ANIM_GROW;
+	anim_at = glfwGetTime();
+	anim_time = ANIM_TIME;
+	redraw = true;
+	content = true;
+}
+
+/* The grow landed: apply the requested fullscreen state to the browser. */
+static void finish_grow(void)
+{
+	window = grow_to;
+	if (browser_full_on != browser_full) {
+		browser_full_on = browser_full;
+		web_fullscreen(browser_full_on);
+	}
+	redraw = true;
 }
 
 enum desktop_action desktop_key(int key, int mods)
@@ -372,9 +443,14 @@ enum desktop_action desktop_key(int key, int mods)
 		return restart_key(key);
 	}
 	if (key == GLFW_KEY_LEFT_SUPER || key == GLFW_KEY_RIGHT_SUPER) {
-		toggle_menu(true);
+		if (browser_full_on || browser_full)
+			desktop_browser_fullscreen();
+		else
+			toggle_menu(true);
 	} else if (key == GLFW_KEY_ESCAPE) {
-		if (menu)
+		if (browser_full_on || browser_full)
+			desktop_browser_fullscreen();
+		else if (menu)
 			toggle_menu(false);
 		else if (opened == FILES && client_active(FILES) && files_key(key, mods))
 			content = true;
@@ -388,7 +464,10 @@ enum desktop_action desktop_key(int key, int mods)
 			return DESK_NONE;
 		}
 		if (key == GLFW_KEY_F11) {
-			toggle_fullscreen();
+			if (opened == BROWSER)
+				desktop_browser_fullscreen();
+			else
+				toggle_fullscreen();
 		} else if (key == GLFW_KEY_F8 && is_files_or_terminal()) {
 			russian[opened] = !russian[opened];
 		} else if (opened == SNAKE) {
@@ -497,6 +576,17 @@ void desktop_move(int x, int y)
 
 static void click_window(int x, int y)
 {
+	if (browser_full_on) {
+		/* The fullscreen browser owns the screen: no title bar. */
+		if (client_active(opened)) {
+			x -= client().x;
+			y -= client().y;
+			if (opened == BROWSER)
+				web_click(x, y);
+			content = true;
+		}
+		return;
+	}
 	if (contains(control(0), x, y)) {
 		hide_window(true);
 	} else if (contains(control(1), x, y)) {
@@ -552,10 +642,14 @@ enum desktop_action desktop_click(int x, int y, bool pressed)
 	 * running animation before hit-testing so fast clicks aim at the
 	 * final geometry. */
 	if (anim_kind != ANIM_NONE) {
+		int was = anim_kind;
+
 		anim_kind = ANIM_NONE;
 		if (closing) {
 			closing = false;
 			hide_window_now(closing_close);
+		} else if (was == ANIM_GROW) {
+			finish_grow();
 		} else {
 			menu_dy = win_dy = 0;
 			redraw = true;
@@ -570,6 +664,11 @@ enum desktop_action desktop_click(int x, int y, bool pressed)
 	if (restart_visible()) {
 		redraw = true;
 		return restart_click(x, y);
+	}
+	if (browser_full_on) {
+		/* The fullscreen browser owns every click on the screen. */
+		click_window(x, y);
+		return DESK_NONE;
 	}
 	if (contains(start, x, y)) {
 		toggle_menu(false);
@@ -689,6 +788,15 @@ static void draw_window(const struct utsname *system)
 {
 	int x = window.x, y = window.y, w = window.w;
 
+	if (browser_full_on) {
+		/* The page fills the screen; the browser keeps only its own
+		 * exit button in the top-right corner. */
+		if (client_active(opened))
+			draw_client();
+		else
+			center(BOLD, RECT(0, 200, WIDTH, 42), RED, tr(UI_CLIENT_FAILED));
+		return;
+	}
 	border(window, 14, 1, EDGE, CARD);
 	artwork(items[opened].image, x + 30, y + 26, SMALL_ICON);
 	text(BOLD, x + 56, y + 26, INK, L"%ls", tr(items[opened].label));
@@ -798,24 +906,36 @@ double desktop_update(bool visible)
 	 * waits on the minute clock, then hands the last frame back to
 	 * redraw; a closing window runs its teardown on the final frame. */
 	if (anim_kind != ANIM_NONE) {
-		double p = (glfwGetTime() - anim_at) / ANIM_TIME;
+		double p = (glfwGetTime() - anim_at) / anim_time;
 
 		if (p >= 1) {
+			int was = anim_kind;
+
 			anim_kind = ANIM_NONE;
 			if (closing) {
 				closing = false;
 				hide_window_now(closing_close);
+			} else if (was == ANIM_GROW) {
+				finish_grow();
 			} else {
 				menu_dy = win_dy = 0;
 				redraw = true;
 			}
 		} else {
-			if (anim_kind == ANIM_MENU)
-				menu_dy = (int)(ANIM_SLIDE * (1.0 - p) + 0.5);
+			/* Ease-out: every animation decelerates into its end. */
+			double e = 1.0 - (1.0 - p) * (1.0 - p) * (1.0 - p);
+
+			if (anim_kind == ANIM_GROW) {
+				window.x = grow_from.x + (int)((grow_to.x - grow_from.x) * e + 0.5);
+				window.y = grow_from.y + (int)((grow_to.y - grow_from.y) * e + 0.5);
+				window.w = grow_from.w + (int)((grow_to.w - grow_from.w) * e + 0.5);
+				window.h = grow_from.h + (int)((grow_to.h - grow_from.h) * e + 0.5);
+			} else if (anim_kind == ANIM_MENU)
+				menu_dy = (int)(ANIM_SLIDE * (1.0 - e) + 0.5);
 			else if (closing)
-				win_dy = win_from + (int)((ANIM_SLIDE - win_from) * p + 0.5);
+				win_dy = win_from + (int)((ANIM_SLIDE - win_from) * e + 0.5);
 			else
-				win_dy = (int)(ANIM_SLIDE * (1.0 - p) + 0.5);
+				win_dy = (int)(ANIM_SLIDE * (1.0 - e) + 0.5);
 			redraw = true;
 			return 0.016;
 		}
@@ -966,14 +1086,14 @@ void desktop_draw(const struct network *net, const struct utsname *system, bool 
 		 * bar is painted afterwards and hides the offset edge. */
 		window.y += win_dy;
 		restore_wallpaper(BAR_Y, window);
-		if (!menu && focus >= 0)
+		if (!menu && focus >= 0 && !browser_full_on)
 			draw_shortcut(focus, true);
 		if (opened != NONE)
 			draw_window(system);
 		window.y = save_y;
 		if (menu)
 			draw_menu();
-		if (full) {
+		if (full && !browser_full_on) {
 			draw_bar();
 		} else {
 			/* Send the overlap only once when moving a window. */
@@ -1004,14 +1124,14 @@ void desktop_draw(const struct network *net, const struct utsname *system, bool 
 		present(entry(focus));
 	}
 	last_focus = focus;
-	if (full || leased != net->leased || mode != net->mode) {
+	if (!browser_full_on && (full || leased != net->leased || mode != net->mode)) {
 		leased = net->leased;
 		mode = net->mode;
 		draw_tray(mode, leased);
 		if (!full)
 			present(tray);
 	}
-	if (full || minute != now / 60) {
+	if (!browser_full_on && (full || minute != now / 60)) {
 		struct tm tm;
 
 		minute = now / 60;

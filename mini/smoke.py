@@ -284,10 +284,10 @@ def desktop_client(vm, name, running=True, *, native=False):
 
 def taskbar(stream, app):
     click(stream, 171 + 42 * APPS.index(app), 570)
-    # A freshly launched window slides for 140ms; screen predicates can
+    # A freshly launched window slides for 220ms; screen predicates can
     # match its content mid-flight, and keys sent before the client is
     # up are dropped. Let the open settle before the caller looks.
-    sleep(0.2)
+    sleep(0.3)
 
 
 def wait_for_screen(stream, ppm, state, matches, probes=()):

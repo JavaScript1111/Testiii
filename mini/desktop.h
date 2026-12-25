@@ -15,6 +15,8 @@ int desktop_icon(enum item app);
 enum desktop_action desktop_key(int key, int mods);
 bool desktop_russian(void);
 bool desktop_root(void);
+/* Browser fullscreen: the whole screen, exit button in the corner. */
+void desktop_browser_fullscreen(void);
 void desktop_init(void);
 void desktop_background(void);
 void desktop_char(wchar_t code);

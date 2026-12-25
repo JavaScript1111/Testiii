@@ -13,6 +13,8 @@ void web_char(wchar_t ch);
 void web_scroll(int steps);
 void web_click(int x, int y);
 void web_draw(struct rect area);
+/* Fullscreen: page only, no address bar or status line. */
+void web_fullscreen(bool on);
 /* Drain the fetch pipe; true when the page state changed. */
 bool web_read(void);
 int web_fd(void);
