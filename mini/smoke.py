@@ -876,7 +876,7 @@ def check_apps(vm, stream, ppm, lang):
 
     # Both consoles and Files must see exactly the same bytes, not simulated
     # output. Type into the graphical terminal, verify via the serial shell.
-    click(stream, 212, 174)
+    click(stream, 81, 279)  # The Terminal shortcut in the left column.
     prompt(stream, ppm)
     screen('flat black terminal', lambda im: not im.crop((265, 145, 782, 447)).getbbox())
     type_keys(stream, 'id>u;tty>>u;echo $LANG>>u\necho ')
