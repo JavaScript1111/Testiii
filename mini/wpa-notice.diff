@@ -1,6 +1,6 @@
 SPDX-License-Identifier: BSD-3-Clause
 
-Mini Linux: identify the statically linked library where wpa_supplicant
+Corex: identify the statically linked library where wpa_supplicant
 prints its copyright notice (LGPL 2.1, section 6). Keep VERSION_STR intact.
 
 --- a/wpa_supplicant.c

@@ -1,6 +1,6 @@
 SPDX-License-Identifier: MIT
 
-Mini Linux, 2026-12-12: GNU ld image base and GCC 12 dependent assertion.
+Corex, 2026-12-12: GNU ld image base and GCC 12 dependent assertion.
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -283,7 +283,7 @@

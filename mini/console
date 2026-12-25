@@ -8,7 +8,7 @@ device=$(tty)
 case "$device" in
 	/dev/pts/*)
 		export TERM=vt100 LANG="${LANG:-en_US.UTF-8}"
-		printf 'Mini Linux   /   BusyBox ash   /   %s\n\n' "$(uname -r)"
+		printf 'Corex   /   BusyBox ash   /   %s\n\n' "$(uname -r)"
 		uid=$(id -u)
 		if [ "$uid" = 0 ]; then
 			export HOME=/root USER=root LOGNAME=root

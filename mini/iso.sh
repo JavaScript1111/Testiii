@@ -23,7 +23,7 @@ work=$(mktemp -d "$PWD/build/.iso.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 cdroot=$work/cd
 pkg=$work/zip
-archive=MiniLinux-WiFi-x86_64.zip
+archive=Corex-WiFi-x86_64.zip
 docs=(README.txt NOTICE.txt LICENSES.txt BUILD.txt RELEASE.txt)
 mkdir -p "$cdroot/boot/grub" "$pkg"
 grub-script-check mini/grub.cfg
@@ -61,11 +61,6 @@ repo=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-JavaScript111
 	if [[ -n ${GITHUB_RUN_ID:-} ]]; then
 		echo "Build: $repo/actions/runs/$GITHUB_RUN_ID"
 	fi
-	if [[ $mode == --release ]]; then
-		echo 'Sources: MiniLinux-Sources.tar.gz alongside the ZIP (see SOURCES.sha256).'
-	else
-		echo 'Local build without source archive; retain the tree and dependencies.'
-	fi
 	if [[ -s $pkg/SECURE-BOOT.pem ]]; then
 		if [[ ${GITHUB_ACTIONS:-} == true ]]; then
 			echo 'UEFI: disposable CI test signature. Do NOT enroll on real machines.'
@@ -77,7 +72,7 @@ repo=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-JavaScript111
 		echo 'UEFI: unsigned. Not for Secure Boot.'
 	fi
 	(cd "$work" && sha256sum BOOTX64.EFI)
-	printf 'Linux: %s\n' "$(<"$cache/linux/include/config/kernel.release")"
+	printf 'Corex: %s\n' "$(<"$cache/linux/include/config/kernel.release")"
 	grub-mkrescue --version
 	printf '\nBinary package / version / source package / source version:\n'
 	dpkg-query -W -f='${binary:Package}\t${Version}\t${source:Package}\t${source:Version}\n' \
@@ -85,8 +80,8 @@ repo=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-JavaScript111
 	printf '\nInputs, relative to .cache/mini/ (SHA-256):\n'
 	cat "$cache/inputs.sha256"
 	printf '\nOpenSSL runtime and Mozilla CA bundle (SHA-256):\n'
-	sha256sum /usr/bin/openssl /lib64/ld-linux-x86-64.so.2 \
-		/lib/x86_64-linux-gnu/{libc.so.6,libcrypto.so.3,libssl.so.3}
+	(cd "$cache/ossl" && sha256sum bin/openssl lib64/ld-corex-x86-64.so.2 \
+		lib/x86_64-corex-gnu/{libc.so.6,libcrypto.so.3,libssl.so.3})
 	(cd "$cache" && sha256sum cert.pem mozilla.list)
 } > "$pkg/BUILD.txt"
 
@@ -140,13 +135,7 @@ repo=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-JavaScript111
 	cat /usr/share/common-licenses/GPL-3
 } > "$pkg/LICENSES.txt"
 
-outputs=("$pkg/MiniLinux.iso" "$work/$archive" "$efi")
-if [[ $mode == --release ]]; then
-	./mini/sources.sh "$work" "$bb" "$hostap" "${packages[@]}"
-	(cd "$work" && sha256sum MiniLinux-Sources.tar.gz) > "$pkg/SOURCES.sha256"
-	docs+=(SOURCES.sha256)
-	outputs+=("$work/MiniLinux-Sources.tar.gz")
-fi
+outputs=("$pkg/Corex.iso" "$work/$archive" "$efi")
 # Keep notices available even when only the ISO is written to a USB drive.
 for doc in "${docs[@]}"; do
 	cp "$pkg/$doc" "$cdroot/"
@@ -175,15 +164,15 @@ cp "$efi" "$cdroot/boot/BOOTX64.EFI"
 # a virtual CD. mkrescue's early config also loads every partition map.
 modules='normal linux boot all_video configfile echo test iso9660 fat search loopback cpuid serial memrw read'
 parts=$(cat "$grubdir/partmap.lst")
-grub-mkrescue -d "$grubdir" -o "$pkg/MiniLinux.iso" --fonts='' --themes='' --locales='' \
-	--modules="$modules $parts" --install-modules='' -volid MINI_LINUX \
+grub-mkrescue -d "$grubdir" -o "$pkg/Corex.iso" --fonts='' --themes='' --locales='' \
+	--modules="$modules $parts" --install-modules='' -volid COREX \
 	-J --efi-boot efi.img -efi-boot-part --efi-boot-image "$cdroot"
 
 # The source kit has its own checksum. The boot ZIP can be verified on its own.
 (
 	cd "$pkg"
-	sha256sum MiniLinux.iso run "${docs[@]}" > SHA256SUMS
-	zip -q -X "$work/$archive" MiniLinux.iso run "${docs[@]}" SHA256SUMS
+	sha256sum Corex.iso run "${docs[@]}" > SHA256SUMS
+	zip -q -X "$work/$archive" Corex.iso run "${docs[@]}" SHA256SUMS
 )
 mv "${outputs[@]}" build/
-sha256sum build/MiniLinux.iso "build/$archive"
+sha256sum build/Corex.iso "build/$archive"

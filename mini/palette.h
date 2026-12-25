@@ -6,16 +6,16 @@
  * pointer outline and caret. Every background colour carries a deeper
  * stop for the shared vertical gradient; box() picks the pair up. */
 #define BLACK       0x000000
-#define PAPER       0x2d2d2d
-#define PAPER_DEEP  0x1e1e1e
-#define CARD        0x414141
-#define CARD_DEEP   0x333333
-#define MIST        0x555555
-#define EDGE        0x757575
+#define PAPER       0x353535
+#define PAPER_DEEP  0x262626
+#define CARD        0x494949
+#define CARD_DEEP   0x3b3b3b
+#define MIST        0x5d5d5d
+#define EDGE        0x7d7d7d
 #define GRAY        0xdadada
 #define GRAY_DEEP   0xc2c2c2
-#define PAGE_BG     0x16233f
-#define PAGE_BG_DEEP 0x101a2f
+#define PAGE_BG     0x1e2b47
+#define PAGE_BG_DEEP 0x182237
 #define INK         0xffffff
 #define WHITE       0xffffff
 

@@ -159,7 +159,7 @@ static void run_program(const struct program *app, bool root)
 static void launch(bool tty, bool root, int channel, int report, const struct program *app)
 {
 	gid_t id = root ? 0 : 1000;
-	int keep = app ? 5 : tty && !root ? 4 : 3;
+	int keep = app ? 5 : tty ? 4 : 3;
 	int error;
 
 	if (!tty) {
@@ -171,8 +171,8 @@ static void launch(bool tty, bool root, int channel, int report, const struct pr
 		if (dup2(channel, 4) < 0 || fcntl(4, F_SETFD, 0))
 			goto failed;
 		close(3);
-	} else if (!root) {
-		/* FD 3 can only request the trusted password dialog. */
+	} else {
+		/* FD 3 asks the panel to switch this session's role. */
 		if (dup2(channel, 3) < 0 || fcntl(3, F_SETFD, 0))
 			goto failed;
 	}
@@ -206,7 +206,7 @@ bool session_start(struct session *child, const struct winsize *tty, bool root,
 	ssize_t n;
 
 	if (tty && !app) {
-		if (!root && pipe2(pair, O_CLOEXEC | O_NONBLOCK))
+		if (pipe2(pair, O_CLOEXEC | O_NONBLOCK))
 			return false;
 	} else if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair)) {
 		return false;

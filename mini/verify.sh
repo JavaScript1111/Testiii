@@ -10,12 +10,10 @@ tmp=$(mktemp -d)
 # successful verification would fail to remove the extracted files as non-root.
 trap 'find "$tmp" -type d -exec chmod u+w {} +; rm -rf "$tmp"' EXIT
 echo "verify: unzip"
-unzip -q build/MiniLinux-WiFi-x86_64.zip -d "$package"
+unzip -q build/Corex-WiFi-x86_64.zip -d "$package"
 (cd "$package" && sha256sum -c SHA256SUMS)
-echo "verify: sources-cmp"
-(cd build && sha256sum MiniLinux-Sources.tar.gz) | cmp - "$package/SOURCES.sha256"
 echo "verify: iso-cmp"
-cmp build/MiniLinux.iso "$package/MiniLinux.iso"
+cmp build/Corex.iso "$package/Corex.iso"
 cmp mini/NOTICE.txt "$package/NOTICE.txt"
 cmp mini/RELEASE.txt "$package/RELEASE.txt"
 
@@ -24,10 +22,10 @@ extract=(-extract /boot/grub "$tmp/grub" -extract /efi.img "$tmp/efi.img"
 	-extract /boot/BOOTX64.EFI "$tmp/boot-bios.efi"
 	-extract /System "$tmp/System" -extract /System.tsv "$tmp/System.tsv"
 	-extract /Pictures "$tmp/Pictures")
-docs=(README.txt NOTICE.txt RELEASE.txt LICENSES.txt BUILD.txt SOURCES.sha256 SECURE-BOOT.pem)
+docs=(README.txt NOTICE.txt RELEASE.txt LICENSES.txt BUILD.txt SECURE-BOOT.pem)
 for doc in "${docs[@]}"; do extract+=(-extract "/$doc" "$tmp/$doc"); done
 echo "verify: xorriso"
-xorriso -osirrox on -indev "$package/MiniLinux.iso" "${extract[@]}"
+xorriso -osirrox on -indev "$package/Corex.iso" "${extract[@]}"
 echo "verify: grub-cmp"
 cmp mini/grub.cfg "$tmp/grub/grub.cfg"
 echo "verify: eltorito"

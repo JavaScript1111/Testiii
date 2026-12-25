@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "draw.h"
 #include "desktop.h"
+#include <dirent.h>
+#include <errno.h>
 #include <limits.h>
 #include <locale.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/sysinfo.h>
 #include <unistd.h>
@@ -642,7 +645,7 @@ static void draw_link(void)
 	choice(offline, DISCONNECTED, tr(UI_OFFLINE), tr(UI_OFFLINE_MODE), L"F7",
 	       net.mode == NET_OFFLINE);
 
-	box(RECT(24, 206, 752, 184), 18, 0x263f5b);
+	box(RECT(24, 206, 752, 184), 18, 0x2e4763);
 	icon(GLOBE, 664, wireless ? 267 : 297, BLUE);
 	if (net.mode == NET_WIFI && net.radio.current.ssid[0]) {
 		text(SMALL, 47, 234, GRAY, L"Wi-Fi   /");
@@ -699,12 +702,9 @@ static void draw_home(void)
 
 	if (dirty & PAGE) {
 		icon(MARK, 42, 38, BLUE);
-		text(BOLD, 74, 38, INK, L"Mini Linux");
+		text(BOLD, 74, 38, INK, L"Corex");
 		box(RECT(207, 27, 1, 22), 0, EDGE);
-		if (desktop_root())
-			badge(RECT(224, 23, 70, 30), L"root", WHITE, DANGER);
-		else
-			value(SMALL, 224, 39, 172, GRAY, system_name.release, false);
+		value(SMALL, 224, 39, 172, GRAY, system_name.release, false);
 		button(power, POWER, tr(UI_SHUTDOWN), NULL, NORMAL_BUTTON);
 	}
 	if ((dirty & PAGE) || last != t) {
@@ -971,7 +971,7 @@ static void draw_language(void)
 	desktop_background();
 	border(RECT(144, 87, 512, 426), 24, 1, EDGE, CARD);
 	icon(MARK, 198, 136, BLUE);
-	text(BOLD, 229, 136, INK, L"Mini Linux");
+	text(BOLD, 229, 136, INK, L"Corex");
 	if (desktop_root())
 		badge(RECT(550, 121, 74, 30), L"root", WHITE, DANGER);
 	text(TITLE, 176, 191, INK, L"Choose your language");
@@ -1021,10 +1021,46 @@ static void draw(void)
 		dirty |= PAGE;
 }
 
+/* A damaged system fails here instead of drawing a half-working desktop.
+ * /etc/integrity leaves /run/system-broken behind, so repairing the files
+ * from the root shell clears the flag and the desktop comes back.
+ */
+static int broken_screen(void)
+{
+	char line[200];
+	wchar_t wide[200];
+	FILE *log = fopen("/run/system-broken.log", "r");
+	int y = 300;
+
+	box(RECT(0, 0, WIDTH, HEIGHT), 0, BUTTON_RED);
+	center(TITLE, RECT(0, 150, WIDTH, 48), WHITE, tr(UI_BROKEN_TITLE));
+	center(BODY, RECT(0, 210, WIDTH, 32), WHITE, tr(UI_BROKEN_HELP));
+	if (log) {
+		center(DETAIL, RECT(0, 262, WIDTH, 24), WHITE, tr(UI_BROKEN_DETAIL));
+		while (y < HEIGHT - 40 && fgets(line, sizeof(line), log)) {
+			line[strcspn(line, "\n")] = '\0';
+			if (mbstowcs(wide, line, sizeof(wide) / sizeof(wide[0])) == (size_t)-1)
+				continue;
+			center(DETAIL, RECT(0, y, WIDTH, 20), WHITE, wide);
+			y += 22;
+		}
+		fclose(log);
+	}
+	present(RECT(0, 0, WIDTH, HEIGHT));
+	/* present() only queues the damage: the scene-to-front blit and
+	 * the dirty ioctl live in fb_flush, which the normal frame path
+	 * reaches through cursor(). Without it the red frame never
+	 * reaches the scanout. The result travels to the smoke test
+	 * through /tmp/panel-drew.
+	 */
+	return fb_flush() ? 0 : -1;
+}
+
 int main(void)
 {
 	GLFWwindow *window;
 	struct sysinfo info;
+	bool broken_seen = false;
 
 	setlocale(LC_CTYPE, "C.UTF-8");
 	channel = network_start();
@@ -1036,7 +1072,7 @@ int main(void)
 	if (!glfwInit())
 		return 1;
 	glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-	window = glfwCreateWindow(WIDTH, HEIGHT, "Mini Linux", NULL, NULL);
+	window = glfwCreateWindow(WIDTH, HEIGHT, "Corex", NULL, NULL);
 	if (!window || !fb_attach(window, channel)) {
 		glfwTerminate();
 		return 1;
@@ -1054,6 +1090,63 @@ int main(void)
 		bool root = desktop_root();
 		double timeout, begin;
 
+		/* A failed integrity check owns the screen until it passes again.
+		 * The state probe lands in /tmp: the panel may not be allowed to
+		 * create files in /run, and the serial smoke test reads it back.
+		 */
+		{
+			static unsigned long loop;
+			static FILE *history;
+			int flag = access("/run/system-broken", F_OK);
+			/* One fd held open for the panel's lifetime: appending
+			 * keeps working even if later fopens fail with EMFILE,
+			 * and every loop's flag value survives as history for
+			 * the smoke test to read after the window closes.
+			 */
+			if (!history)
+				history = fopen("/tmp/panel-hb", "a");
+			if (history) {
+				int fds = -1;
+				DIR *dir = opendir("/proc/self/fd");
+				if (dir) {
+					fds = 0;
+					while (readdir(dir))
+						fds++;
+					closedir(dir);
+				}
+				fprintf(history, "%lu %d %d %d %d\n",
+					loop++, flag, errno, fds, (int)getpid());
+				fflush(history);
+			}
+			if (!flag) {
+				/* Two panel processes have been observed; the
+				 * probes record which one saw the flag, how
+				 * often it painted, and whether the flush
+				 * reached the scanout.
+				 */
+				FILE *probe = fopen("/tmp/panel-saw", "a");
+				int flushed;
+				if (probe) {
+					fprintf(probe, "%d %lu\n",
+						(int)getpid(), loop);
+					fclose(probe);
+				}
+				broken_seen = true;
+				flushed = broken_screen();
+				probe = fopen("/tmp/panel-drew", "a");
+				if (probe) {
+					fprintf(probe, "%d %lu %d\n",
+						(int)getpid(), loop, flushed);
+					fclose(probe);
+				}
+				glfwWaitEventsTimeout(1);
+				continue;
+			}
+		}
+		if (broken_seen) {
+			broken_seen = false;
+			dirty |= PAGE;
+		}
 		if (client_failed(NETWORK) && page != DESKTOP && page != LANGUAGE)
 			change_page(HOME);
 		if (fb_ready(WATCH_NET))
@@ -1071,6 +1164,12 @@ int main(void)
 		/* A frame budget includes the paint and scanout, not just sleep. */
 		if (!dirty) {
 			timeout -= glfwGetTime() - begin;
+			/* Never sleep past the next broken-flag check: the clock
+			 * may want a whole minute, but a damaged system must own
+			 * the screen within a second of the flag appearing.
+			 */
+			if (timeout > 1)
+				timeout = 1;
 			glfwWaitEventsTimeout(timeout > 0 ? timeout : 0);
 		}
 	}

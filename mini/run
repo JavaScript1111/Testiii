@@ -72,7 +72,7 @@ fi
 custom=
 accel=auto
 for arg in "$@"; do
-	# On x86 Linux discovers QEMU's fw_cfg through ACPI. Do not let a
+	# On x86 Corex discovers QEMU's fw_cfg through ACPI. Do not let a
 	# machine override silently discard Studio's hardware-only request.
 	if [ "$require_gpu" = yes ]; then
 		case ",$arg," in
@@ -187,7 +187,7 @@ if [ -f "$dir/bzImage" ]; then
 	set -- -kernel "$dir/bzImage" -append 'vga=0x344' "$@"
 else
 	# The downloadable ZIP carries only the bootable ISO.
-	set -- -cdrom "$dir/MiniLinux.iso" -boot order=d "$@"
+	set -- -cdrom "$dir/Corex.iso" -boot order=d "$@"
 fi
 # This single anonymous RAM page lives only until QEMU exits. It has no
 # backing file or peers. Other hypervisors can still use the live restart.
@@ -233,7 +233,7 @@ case "$video" in
 	virtio) device=virtio-vga,xres=1024,yres=768 ;;
 	*) device=VGA ;;
 esac
-set -- -name 'Mini Linux' -nodefaults -machine "$machine" -m 96M \
+set -- -name 'Corex' -nodefaults -machine "$machine" -m 96M \
 	-device "$device" -device virtio-tablet-pci -device virtio-rng-pci \
 	-chardev stdio,id=term,signal=off -serial chardev:term "$@"
 if [ -n "$share" ]; then

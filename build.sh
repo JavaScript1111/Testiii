@@ -21,7 +21,7 @@ if [[ $(uname -sm) != 'Linux x86_64' ]]; then
 	exit 1
 fi
 tools=(gcc g++ ar make bc flex bison lz4 curl iconv musl-gcc python3 patch timeout dpkg-query openssl
-	cmake ninja clang ld.lld llvm-ar llvm-ranlib llvm-dlltool objdump readelf)
+	cmake ninja clang ld.lld llvm-ar llvm-ranlib llvm-dlltool objdump readelf ldconfig)
 if [[ -n $mode ]]; then
 	tools+=(grub-mkrescue grub-script-check xorriso mformat mmd mcopy zip)
 fi
@@ -43,7 +43,7 @@ if [[ -v MINI_EFI_KEY || -v MINI_EFI_CERT ]]; then
 	tools+=(sbsign sbverify)
 fi
 if [[ $mode == --release ]]; then
-	tools+=(git apt-get)
+	tools+=(git)
 fi
 for tool in "${tools[@]}"; do
 	command -v "$tool" >/dev/null || {
@@ -146,6 +146,8 @@ fetch mini-mi https://codeload.github.com/microsoft/mimalloc/tar.gz/69c5c5c402bf
 	fd7e9e0dc1c067e1eb2eb9492f730be270ccf89a53d1ca0d63c573a3ab3d2cb9
 fetch winedll https://codeload.github.com/encounter/winedll/tar.gz/refs/tags/2026-07-10 \
 	c24a0a2a7a26c96e29fd2e0005fe3aa1f507c956a9b26c17075a1336c9b32874
+fetch quickjs https://codeload.github.com/bellard/quickjs/tar.gz/6daaa0f12ac4614ffe81376f6f86cc962d4693e7 \
+	6a06cf206edd4cd8c2913021d98f8b1e2e25ec41823643e9bb68149ba183ebea
 fetch compiler-rt https://codeload.github.com/llvm-mirror/compiler-rt/tar.gz/69445f095c22aac2388f939bedebf224a6efcdaf \
 	c09c6522bb3d998c3eab09eae8cbf1bc17c99f1b1fc4173ffd436a22b9c575f7
 nl=$work/libnl-tiny
@@ -175,8 +177,8 @@ if [[ ! -x $bb/busybox || $script -nt $bb/busybox || $bb/networking/wget.c -nt $
 		-e FEATURE_LS_FILETYPES -e FEATURE_LS_USERNAME \
 		-e RM -e MV -e CP -e LN -e TOUCH -e MKDIR -e RMDIR -e CHMOD -e READLINK \
 		-e HEAD -e TAIL -e WC -e SEQ -e SORT -e ENV \
-		-e TTY -e CLEAR -e WHOAMI -e FALSE -e DATE -e SHA256SUM -e ASH_HELP \
-		-e PS -e UNAME -e DMESG -e FREE -e SLEEP \
+		-e TTY -e CLEAR -e WHOAMI -e FALSE -e DATE -e SHA256SUM -e FEATURE_MD5_SHA1_SUM_CHECK -e ASH_HELP \
+		-e PS -e UNAME --set-str UNAME_OSNAME Corex -e DMESG -e FREE -e SLEEP \
 		-e IP -e FEATURE_IP_ADDRESS -e FEATURE_IP_LINK -e FEATURE_IP_ROUTE \
 		-e FEATURE_PIDFILE --set-str PID_FILE_PATH /run \
 		-e UDHCPC --set-val UDHCP_DEBUG 1 -e FEATURE_UDHCPC_SANITIZEOPT \
@@ -191,6 +193,8 @@ fi
 # Reject a stale configuration that would silently fall back to unverified TLS.
 grep -Fxq 'CONFIG_FEATURE_WGET_OPENSSL=y' "$bb/.config"
 grep -Fxq '# CONFIG_FEATURE_WGET_HTTPS is not set' "$bb/.config"
+# The boot integrity check runs sha256sum -c against the manifest.
+grep -Fxq 'CONFIG_FEATURE_MD5_SHA1_SUM_CHECK=y' "$bb/.config"
 
 echo '2/4  Wi-Fi (wpa_supplicant)'
 # LGPL 2.1 §6: show the library's copyright alongside the program's own.
@@ -235,6 +239,33 @@ update_input "$work/cert.pem"
 # Kbuild generates the initramfs (including /dev/console) without root or cpio.
 # Give the user copies separate inodes and dependencies from the templates.
 install -C -m 0644 mini/Counter.lua mini/Hello.sh "$work/"
+
+# The only dynamically linked guest programs are OpenSSL and wibo. Ship
+# their runtime under Corex paths and rewrite the loader name in place
+# (same length, so no ELF offset moves). ld.so.cache makes the renamed
+# library directory searchable without host /etc/ld.so.conf.d entries.
+ossl=$work/ossl
+rm -rf "$ossl"
+mkdir -p "$ossl/bin" "$ossl/lib64" "$ossl/lib/x86_64-corex-gnu" "$ossl/etc"
+install -C -m 0755 /usr/bin/openssl "$ossl/bin/openssl"
+install -C -m 0755 /lib64/ld-linux-x86-64.so.2 "$ossl/lib64/ld-corex-x86-64.so.2"
+for lib in libc.so.6 libcrypto.so.3 libssl.so.3; do
+	install -C -m 0755 "/lib/x86_64-linux-gnu/$lib" "$ossl/lib/x86_64-corex-gnu/$lib"
+done
+printf '%s\n' '/lib/x86_64-corex-gnu' '/lib64' > "$ossl/etc/ld.so.conf"
+# Every ELF name reference must agree: openssl and wibo INTERP, the
+# loader SONAME, and libc's NEEDED on the loader. Same length, so no
+# offset moves; ldconfig then indexes the renamed SONAME.
+python3 - "$ossl/bin/openssl" "$ossl/lib64/ld-corex-x86-64.so.2" \
+	"$ossl"/lib/x86_64-corex-gnu/{libc.so.6,libcrypto.so.3,libssl.so.3} <<'PYEOF'
+import sys
+for path in sys.argv[1:]:
+    data = open(path, 'rb').read()
+    data = data.replace(b'ld-linux-x86-64', b'ld-corex-x86-64')
+    open(path, 'wb').write(data)
+PYEOF
+ldconfig -r "$ossl"
+
 list=$kernel/rootfs.list.new
 cat > "$list" <<EOF
 dir /bin 0755 0 0
@@ -258,7 +289,7 @@ dir /usr/lib 0755 0 0
 dir /usr/lib/ssl 0755 0 0
 dir /lib64 0755 0 0
 dir /lib 0755 0 0
-dir /lib/x86_64-linux-gnu 0755 0 0
+dir /lib/x86_64-corex-gnu 0755 0 0
 dir /lib/firmware 0755 0 0
 dir /lib/firmware/ath9k_htc 0755 0 0
 dir /lib/firmware/rtlwifi 0755 0 0
@@ -288,9 +319,11 @@ file /etc/inittab $root/mini/inittab 0644 0 0
 file /etc/boot $root/mini/boot 0755 0 0
 file /etc/console $root/mini/console 0755 0 0
 file /bin/su $root/mini/su 0755 0 0
+file /bin/on $root/mini/on 0755 0 0
+file /bin/off $root/mini/off 0755 0 0
 file /usr/lib/ssl/cert.pem $work/cert.pem 0644 0 0
-file /bin/openssl /usr/bin/openssl 0755 0 0
-file /lib64/ld-linux-x86-64.so.2 /lib64/ld-linux-x86-64.so.2 0755 0 0
+file /bin/openssl $work/ossl/bin/openssl 0755 0 0
+file /lib64/ld-corex-x86-64.so.2 $work/ossl/lib64/ld-corex-x86-64.so.2 0755 0 0
 file /etc/dhcp $root/mini/dhcp 0755 0 0
 file /bin/panel $work/panel 0755 0 0
 file /bin/deskapp $work/deskapp 0755 0 0
@@ -304,9 +337,9 @@ cat "$work/win32.list" >> "$list"
 # Debian/Ubuntu OpenSSL 3 is a separate program, not linked into BusyBox.
 # Whitelist its runtime instead of copying arbitrary ldd output.
 for lib in libc.so.6 libcrypto.so.3 libssl.so.3; do
-	path=/lib/x86_64-linux-gnu/$lib
-	echo "file $path $path 0755 0 0" >> "$list"
+	echo "file /lib/x86_64-corex-gnu/$lib $ossl/lib/x86_64-corex-gnu/$lib 0755 0 0" >> "$list"
 done
+echo "file /etc/ld.so.cache $ossl/etc/ld.so.cache 0644 0 0" >> "$list"
 for icon in computer network appearance files terminal snake document studio importer browser; do
 	echo "file /usr/share/icons/mini/$icon.png $root/mini/icons/$icon.png 0644 0 0" >> "$list"
 done
@@ -347,6 +380,90 @@ firmware LICENCE.rtlwifi_firmware.txt a61351665b4f264f6c631364f85b907d8f8f41f8b3
 firmware mt7601u.bin 4511b1d840e22aea2bf5fdca419c91c0d94cbfb291b9ac4f8be6d9100d1a7046
 firmware LICENCE.ralink_a_mediatek_company_firmware 8568352b57f3574f9d5b2753cdb7c6e5eb2b79e82fbb9c9ba6566947467ef508
 
+# A damaged or half-deleted system must fail into the red screen. Ship the
+# checker, a manifest of every static file, and a raw fallback frame for
+# the case where /bin/panel itself is gone.
+cat > "$work/integrity" <<'INTEGRITY'
+#!/bin/sh
+# Compare the running system with the manifest baked in at build time.
+rm -f /run/system-broken /run/system-broken.log
+bad=0
+while read -r path; do
+	if [ ! -e "$path" ]; then
+		echo "missing: $path" >> /run/system-broken.log
+		bad=1
+	fi
+done < /etc/system.list
+out=$(sha256sum -c /etc/system.sha256 2>&1)
+rc=$?
+if [ "$rc" != 0 ]; then
+	printf '%s\n' "$out" | grep -v ': OK$' >> /run/system-broken.log
+	bad=1
+fi
+if [ "$bad" = 1 ]; then
+	touch /run/system-broken
+	echo 'Corex: system integrity check failed' > /dev/console
+	exit 1
+fi
+exit 0
+INTEGRITY
+echo "file /etc/integrity $work/integrity 0755 0 0" >> "$list"
+
+python3 - "$work/broken.raw" <<'RAW'
+import sys
+from PIL import Image, ImageDraw, ImageFont
+
+path = sys.argv[1]
+width, height = 1024, 768
+image = Image.new('RGB', (width, height), (0x94, 0x15, 0x2a))
+draw = ImageDraw.Draw(image)
+try:
+    head = ImageFont.truetype('DejaVuSans-Bold.ttf', 44)
+    body = ImageFont.truetype('DejaVuSans.ttf', 26)
+except OSError:
+    head = body = ImageFont.load_default()
+lines = [('Системные файлы повреждены', head),
+         ('Переустановите образ — перезагрузка не поможет.', body)]
+y = height // 2 - 70
+for label, face in lines:
+    box = draw.textbbox((0, 0), label, font=face)
+    draw.text(((width - (box[2] - box[0])) // 2, y), label, font=face,
+              fill=(255, 255, 255))
+    y += box[3] - box[1] + 26
+# x86 frame buffers are little-endian XRGB: B, G, R, X per pixel.
+rgb = image.tobytes()
+out = bytearray(len(rgb) // 3 * 4)
+out[0::4] = rgb[2::3]
+out[1::4] = rgb[1::3]
+out[2::4] = rgb[0::3]
+with open(path, 'wb') as raw:
+    raw.write(out)
+RAW
+echo "file /etc/broken.raw $work/broken.raw 0644 0 0" >> "$list"
+
+# Manifest of every static system file. User areas and bulky data stay out:
+# importing an exe or editing a document must never read as damage.
+manifest=$work/system.sha256
+paths=$work/system.list
+: > "$manifest"
+: > "$paths"
+while read -r kind dest src rest; do
+	case "$kind" in
+	file|slink) ;;
+	*) continue ;;
+	esac
+	case "$dest" in
+	/run/*|/tmp/*|/home/*|/root/*|/Apps/*|/lib/firmware/*|/usr/share/icons/*) continue ;;
+	/etc/system.sha256|/etc/system.list) continue ;;
+	esac
+	printf '%s\n' "$dest" >> "$paths"
+	if [ "$kind" = file ]; then
+		printf '%s  %s\n' "$(sha256sum "$src" | cut -d ' ' -f1)" "$dest" >> "$manifest"
+	fi
+done < "$list"
+echo "file /etc/system.sha256 $manifest 0644 0 0" >> "$list"
+echo "file /etc/system.list $paths 0644 0 0" >> "$list"
+
 update_input "$kernel/rootfs.list"
 echo '4/4  Linux x86-64'
 "${kmake[@]}" KCONFIG_ALLCONFIG="$root/mini/kernel.config" allnoconfig
@@ -375,14 +492,6 @@ if [[ -n ${GITHUB_ACTIONS:-} && -f $kernel/vmlinux ]]; then
 fi
 
 du -h "$out/bzImage"
-if [[ $mode == --release ]]; then
-	echo 'Sources: open-ath9k-htc-firmware'
-	# The eCos exception in LICENCE.open-ath9k-htc-firmware retains the
-	# source requirement for the covered files. Include the 1.4.0 tree.
-	download "$work/open-ath9k-htc-firmware-1.4.0.tar.gz" \
-		fcf700cdc4670285b427f6de76749ec6304c3b318209a54df8d2d7110f4e6a2a \
-		https://codeload.github.com/qca/open-ath9k-htc-firmware/tar.gz/146bff1075a9f62c5d64c984bf6db502f8cd2671
-fi
 if [[ -n $mode ]]; then
 	printf '%s\n' "${inputs[@]}" > "$work/inputs.sha256"
 	MINI_EFI_KEY=$efi_key MINI_EFI_CERT=$efi_cert ./mini/iso.sh "$mode" "$bb" "$hostap" "$glfw"

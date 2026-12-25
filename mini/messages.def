@@ -20,8 +20,12 @@ MSG(PAGE_FAILED, "The page did not load.", "Страница не загрузи
 MSG(PAGE_EMPTY, "The page has no text.", "На странице нет текста.")
 MSG(PAGE_LONG, "Page truncated.", "Страница обрезана.")
 MSG(PAGE_ADDRESS, "Only http and https addresses.", "Только адреса http и https.")
+MSG(BROKEN_TITLE, "System files are damaged", "Системные файлы повреждены")
+MSG(BROKEN_HELP, "Reinstall the image; a restart will not help.",
+    "Переустановите образ; перезагрузка не поможет.")
+MSG(BROKEN_DETAIL, "Failed checks:", "Ошибки проверки:")
 MSG(FROM_PC, "From computer", "С компьютера")
-MSG(IMPORT_GUEST, "Use F6 in Files or Terminal.", "Нажмите F6 в Файлах или Терминале.")
+MSG(IMPORT_GUEST, "Run off in the Terminal.", "Выполните off в Терминале.")
 MSG(IMPORT_EXISTS, "Already in Apps. Rename the source file.", "Уже в Apps. Переименуйте исходный файл.")
 MSG(IMPORT_BUSY, "Finish editing in Files first.", "Завершите работу в Файлах.")
 MSG(IMPORT_WAIT, "Checking the file…", "Проверка файла…")
@@ -72,11 +76,10 @@ MSG(RESTART_SERVICES, "Restart services. Keep the kernel and files.",
 MSG(FULL, "Full reboot", "Полная перезагрузка")
 MSG(RELOAD_KERNEL, "Boot the kernel again. All files in RAM will be lost.",
     "Новая загрузка ядра. Файлы в ОЗУ пропадут.")
-MSG(KEEP_ROOT, "Keep root access and your password.", "Права root и пароль сохранятся.")
-MSG(KEEP_GUEST, "Stay as guest. Keep the root password.",
-    "Останетесь гостем. Пароль root не изменится.")
-MSG(RESET_RAM, "Return to guest and reset the root password.",
-    "Вход как guest. Пароль root сбросится.")
+MSG(KEEP_ROOT, "Keep root access.", "Права root сохранятся.")
+MSG(KEEP_GUEST, "Stay as guest.", "Останетесь гостем.")
+MSG(RESET_RAM, "Return to guest and reset the role.",
+    "Вход как guest. Роль root сбросится.")
 MSG(RESTART_KEYS, "↑  ↓   Select     Enter   Restart     Esc   Cancel",
     "↑  ↓   Выбрать     Enter   Перезагрузить     Esc   Отмена")
 MSG(RESTART_NOW, "Restart now", "Перезагрузить")
@@ -188,7 +191,7 @@ MSG(APP_SUFFIX, ".lua: window    .sh: shell    .c or .exe: C to Win32",
     ".lua: окно    .sh: shell    .c или .exe: C в Win32")
 MSG(APP_TYPE, "Use .lua, .sh, .c or .exe.", "Укажите .lua, .sh, .c или .exe.")
 MSG(BUILD_EXE, "Build .exe", "В .exe")
-MSG(GUEST_EXE, "Win32: switch to guest (F6).", "Win32: выйдите из root (F6).")
+MSG(GUEST_EXE, "Win32: run off in Terminal.", "Win32: выполните off в Терминале.")
 MSG(PE_RUN, "Ctrl+Enter: run as guest", "Ctrl+Enter: запуск от гостя")
 MSG(PE_WARNING, "Only run trusted programs. They can change your files.",
     "Запускайте только проверенный код. Он может менять файлы.")
@@ -308,8 +311,6 @@ MSG(TERM_INPUT, "Input error", "Ошибка ввода")
 MSG(RESTART, ". Enter: new session", ". Enter: новый сеанс")
 MSG(TERM_HINT, "Ctrl+C: stop     PgUp / PgDn: scroll",
     "Ctrl+C: прервать     PgUp / PgDn: листать")
-MSG(ROOT_ON, "Root   F6", "Root   F6")
-MSG(ROOT_OFF, "Exit root   F6", "Выйти из root   F6")
 
 /* Administrator access */
 MSG(ROOT_TITLE, "Root access", "Права root")

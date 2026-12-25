@@ -46,7 +46,7 @@ void terminal_open(void);
 void terminal_close(void);
 bool terminal_active(void);
 void terminal_watch(void);
-bool terminal_requested(void);
+char terminal_requested(void);
 bool terminal_read(void);
 void terminal_key(int key, int mods);
 void terminal_char(wchar_t ch);

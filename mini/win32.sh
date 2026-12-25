@@ -54,9 +54,18 @@ cmake -G Ninja -S "$loader" -B "$work/wibo-build" -DCMAKE_BUILD_TYPE=MinSizeRel 
 	-DMSVCRT_DLL="$work/dll-build/dlls/msvcrt/msvcrt.dll" \
 	-DUCRTBASE_DLL="$work/dll-build/dlls/ucrtbase/ucrtbase.dll"
 cmake --build "$work/wibo-build" -j "$jobs" --target wibo
+# The guest loader lives at a Corex path; the same-length rename keeps
+# every ELF offset valid without relinking.
+python3 - "$work/wibo-build/wibo" <<'PY'
+import sys
+path = sys.argv[1]
+data = open(path, 'rb').read()
+data = data.replace(b'ld-linux-x86-64', b'ld-corex-x86-64')
+open(path, 'wb').write(data)
+PY
 # Only glibc and its ELF loader are present in the image, not host C++ libs.
 deps=$(readelf -d "$work/wibo-build/wibo" | grep NEEDED)
-if grep -Fv -e '[libc.so.6]' -e '[ld-linux-x86-64.so.2]' <<< "$deps"; then
+if grep -Fv -e '[libc.so.6]' -e '[ld-corex-x86-64.so.2]' <<< "$deps"; then
 	echo 'Unexpected dependency in wibo' >&2
 	exit 1
 fi
@@ -116,8 +125,8 @@ install -C -m 0644 mini/Calc.c "$work/Calc.c"
 	sed -n '1,/^ \*\//p' "$wine/dlls/msvcrt/math.c"
 	printf '\n=== LLVM compiler-rt (i386 builtins) ===\n'
 	cat "$work/compiler-rt/LICENSE.TXT"
-	printf '\n=== Mini Linux changes, 2026-12-12 ===\n'
-	sed -n '/^Mini Linux,/p' mini/wibo.diff mini/wibo-fsgsbase.diff mini/winedll.diff
+	printf '\n=== Corex changes, 2026-12-12 ===\n'
+	sed -n '/^Corex,/p' mini/wibo.diff mini/wibo-fsgsbase.diff mini/winedll.diff
 } > "$work/Win32-LICENSE.new"
 install -C -m 0644 "$work/Win32-LICENSE.new" "$work/Win32-LICENSE"
 rm "$work/Win32-LICENSE.new"

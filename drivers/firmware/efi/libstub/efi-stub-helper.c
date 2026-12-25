@@ -224,7 +224,7 @@ static const struct {
 	[EFISTUB_EVT_INITRD] = {
 		9,
 		INITRD_EVENT_TAG_ID,
-		STR_WITH_SIZE("Linux initrd")
+		STR_WITH_SIZE("Corex initrd")
 	},
 	[EFISTUB_EVT_LOAD_OPTIONS] = {
 		9,
