@@ -920,7 +920,7 @@ def check_apps(vm, stream, ppm, lang):
                 GRAY in im.crop((440, 448, 776, 468)).getdata())
 
     screen('light toolbar, separate shortcuts and empty status line', clean_list)
-    click(stream, 306, 200)  # The gap is not part of either hit target.
+    click(stream, 312, 200)  # The gap is not part of either hit target.
     qmp(stream, 'input-send-event', events=pointer(790, 520))
     screen('gap ignored', clean_list)
     key(stream, 'end')

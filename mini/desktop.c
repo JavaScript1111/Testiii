@@ -681,7 +681,7 @@ void desktop_move(int x, int y)
 		grab_x = x;
 		grab_y = y;
 	} else if (opened == FILES && !dragging && !menu && !restart_visible() &&
-		   !browser_full_on && files_move(x - client().x, y - client().y)) {
+		   !browser_full_on && files_move(x, y)) {
 		redraw = true;
 	} else if (dragging) {
 		window.x = x - grab_x;
