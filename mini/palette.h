@@ -2,64 +2,49 @@
 #ifndef MINI_PALETTE_H
 #define MINI_PALETTE_H
 
-/* Deep charcoal desktop layers. True black is reserved for the terminal,
+/* Mid-grey desktop layers. True black is reserved for the terminal,
  * pointer outline and caret. Every background colour carries a deeper
- * stop for the shared vertical gradient; box() picks the pair up. Any
- * colour is either exactly grey or clearly chromatic (channel spread
- * above 12) — neutral() snaps everything in between to pure grey. */
+ * stop for the shared vertical gradient; box() picks the pair up. */
 #define BLACK       0x000000
-#define PAPER       0x232323
-#define PAPER_DEEP  0x1a1a1a
-#define CARD        0x2d2d2d
-#define CARD_DEEP   0x232323
-#define MIST        0x3c3c3c
-#define EDGE        0x565656
-#define GRAY        0xd0d0d0
-#define GRAY_DEEP   0xb8b8b8
-#define PAGE_BG     0x222222
-#define PAGE_BG_DEEP 0x191919
+#define PAPER       0x353535
+#define PAPER_DEEP  0x262626
+#define CARD        0x494949
+#define CARD_DEEP   0x3b3b3b
+#define MIST        0x5d5d5d
+#define EDGE        0x7d7d7d
+#define GRAY        0xdadada
+#define GRAY_DEEP   0xc2c2c2
+#define PAGE_BG     0x1e2b47
+#define PAGE_BG_DEEP 0x182237
 #define INK         0xffffff
 #define WHITE       0xffffff
-
-/* Shell surfaces: the taskbar, menus, window title bars and sidebars.
- * Exactly grey, like every other background — only the accents below
- * carry colour, so nothing in the chrome has a stray tint. */
-#define BAR_BG      0x212121
-#define MENU_BG     0x262626
-#define TITLE_BG    0x2c2c2c
-#define PANEL_BG    0x1d1d1d
-#define EDGE_SOFT   0x434343
 
 /* Buttons have their own foregrounds, independent of the window theme.
  * Every face is a vertical ramp between the two named stops and every
  * label on a face is white; BUTTON_INK is the dark text for light
  * chips (keycaps) and custom light widgets. Disabled stays legible on
  * its lighter face. */
-#define BUTTON_BG       0x3d3d3d
-#define BUTTON_BG_DEEP  0x2e2e2e
+#define BUTTON_BG       0x545454
+#define BUTTON_BG_DEEP  0x3a3a3a
 #define BUTTON_TEXT     0xffffff
 #define BUTTON_INK      0x222222
-#define BUTTON_OFF      0x767676
-#define BUTTON_OFF_DEEP 0x626262
-#define BUTTON_DIM      0x363636
+#define BUTTON_OFF      0xa8a8a8
+#define BUTTON_OFF_DEEP 0x909090
+#define BUTTON_DIM      0x484848
 #define BUTTON_RISK     0x9c3a4c
 #define BUTTON_RISK_DEEP 0x78293a
 #define BUTTON_RED      0x94152a
 #define BUTTON_ON       0x3f74a2
 #define BUTTON_ON_DEEP  0x2f5a80
 #define BUTTON_MARK     0x4fc3e8
-#define KEYCAP          0x8c8c8c
+#define KEYCAP          0xaaaaaa
 
-/* Accents on dark surfaces, selection and the persistent root indicator.
- * The power menu keeps its own warm tones. */
+/* Accents on dark surfaces, selection and the persistent root indicator. */
 #define BLUE        0x9ed2ff
 #define RED         0xffa4ad
 #define SUCCESS     0x83eaba
 #define HIGHLIGHT   0x33516e
 #define PRIMARY     0x235698
 #define DANGER      0xb92738
-#define POWER_ORANGE 0xe8913a
-#define POWER_RED    0xe05454
-#define FOLDER_BLUE  0x3f7fd4
 
 #endif

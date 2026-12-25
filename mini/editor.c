@@ -11,7 +11,7 @@
 
 #define ROWS 14
 #define COLS 54
-#define CODE_BG 0x2e2e2e
+#define CODE_BG 0x1b2a42
 #define GUTTER 0x24364d
 #define ACTIVE_LINE 0x2e4561
 #define NUMBER 0x9eb3cd

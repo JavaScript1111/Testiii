@@ -9,8 +9,6 @@
 /* Layout units, and the largest native set of font and icon masks. */
 #define WIDTH 800
 #define HEIGHT 600
-/* Top edge of the taskbar; the window drag and slide stop here. */
-#define BAR_Y 560
 #define MAX_WIDTH 1024
 #define MAX_HEIGHT 768
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))

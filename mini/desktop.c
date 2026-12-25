@@ -13,7 +13,9 @@
 #include <sys/sysinfo.h>
 #include <time.h>
 
-#define TITLE_H 32
+#define BAR_Y 540
+#define TITLE_H 52
+#define PER_COLUMN 3
 
 static const struct {
 	enum message label;
@@ -32,30 +34,23 @@ static const struct {
 	[SHUTDOWN] = { .label = UI_SHUTDOWN },
 };
 
-/* The title bar is 32px tall now; the client areas below keep the very
- * same screen coordinates they had under the old 52px bar. */
 static struct rect positions[] = {
-	[COMPUTER] = { 180, 124, 488, 350 },
-	[STYLE] = { 180, 124, 488, 312 },
-	[FILES] = { 140, 38, FILES_W, TITLE_H + FILES_H },
-	[TERMINAL] = { 144, 38, TERM_W, TITLE_H + TERM_H },
-	[SNAKE] = { 278, 82, GAME_W, TITLE_H + GAME_H },
-	[STUDIO] = { 146, 38, STUDIO_W, TITLE_H + STUDIO_H },
-	[IMPORTER] = { 153, 48, IMPORT_W, TITLE_H + IMPORT_H },
-	[BROWSER] = { 132, 60, WEB_W, TITLE_H + WEB_H },
+	[COMPUTER] = { 180, 104, 488, 370 },
+	[STYLE] = { 180, 104, 488, 332 },
+	[FILES] = { 140, 18, FILES_W, TITLE_H + FILES_H },
+	[TERMINAL] = { 144, 18, TERM_W, TITLE_H + TERM_H },
+	[SNAKE] = { 278, 62, GAME_W, TITLE_H + GAME_H },
+	[STUDIO] = { 146, 18, STUDIO_W, TITLE_H + STUDIO_H },
+	[IMPORTER] = { 153, 28, IMPORT_W, TITLE_H + IMPORT_H },
+	[BROWSER] = { 132, 40, WEB_W, TITLE_H + WEB_H },
 };
 
 static const enum message themes[] = { UI_OCEAN, UI_SUNSET, UI_GRAPHITE };
 
 _Static_assert(ARRAY_SIZE(themes) == THEME_COUNT, "Appearance.exe theme count");
 
-/* Taskbar, tray and the start menu, laid out like the reference desktop. */
-static const struct rect start = { 6, 562, 100, 36 };
-static const struct rect win_button = { 408, 565, 116, 30 };
-static const struct rect tray = { 532, 560, 94, 40 };
-static const struct rect key_box = { 628, 560, 48, 40 };
-static const struct rect clock_box = { 676, 560, 120, 40 };
-static const struct rect menu_box = { 6, 246, 216, 312 };
+static const struct rect start = { 10, 546, 122, 48 }, tray = { 535, 540, 137, 60 };
+static const struct rect clock_box = { 674, 540, 126, 60 }, menu_box = { 10, 60, 288, 476 };
 static struct rect window, saved_window;
 static enum item opened = NONE, requested = NONE;
 static bool running[APP_COUNT], russian[APP_COUNT];
@@ -69,9 +64,6 @@ static bool maximized;
 static bool browser_full, browser_full_on;
 static struct rect full_saved;
 static int grab_x, grab_y;
-static int mouse_x = -1, mouse_y = -1; /* hover feedback in the menu */
-static enum item shown = NONE;         /* app in the taskbar window button */
-static int category = -1, sub_focus = -1; /* open start-menu category */
 /* Animations: eased slides and a window grow, driven by frame steps. */
 #define ANIM_NONE 0
 #define ANIM_MENU 1
@@ -85,96 +77,29 @@ static double anim_at, anim_time;
 static struct rect grow_from, grow_to;
 static bool closing, closing_close;
 
-/* One column of shortcuts in the top-left corner, labels under icons,
- * like the reference desktop. */
-_Static_assert(APP_COUNT == 9, "desktop icon column");
+/* Nine icons fill a3x3 grid; the taskbar keeps room for the tray. */
+_Static_assert(APP_COUNT == PER_COLUMN * PER_COLUMN, "desktop icon grid");
 
 static struct rect shortcut(int i)
 {
-	return RECT(6, 6 + i * 61, 150, 59);
+	return RECT(6 + i / PER_COLUMN * 138, 15 + i % PER_COLUMN * 118, 136, 108);
 }
 
 static struct rect pin(int i)
 {
-	return RECT(108 + i * 34, 565, 33, 30);
+	return RECT(151 + i * 42, 546, 40, 48);
+}
+
+static struct rect entry(int i)
+{
+	/* Six-pixel gaps keep the rows readable; menu_dy slides the open. */
+	return RECT(menu_box.x + 10, menu_box.y + menu_dy + 63 + 37 * i,
+		    menu_box.w - 20, 31);
 }
 
 static struct rect control(int i)
 {
-	/* Minimize, maximize and close, left to right like the reference. */
-	static const int dx[] = { 30, 94, 62 };
-
-	return RECT(window.x + window.w - dx[i], window.y + 4, 26, 24);
-}
-
-/* --- Start menu: categories, their submenus and a power section ------ */
-
-#define MENU_CATS 5
-static const struct {
-	enum message label;
-	enum icon image;
-	uint32_t color;
-	const enum item apps[4];
-} categories[MENU_CATS] = {
-	{ UI_TOOLS, TOOLS, 0x7fd0a8, { FILES, TERMINAL, IMPORTER, NONE } },
-	{ UI_INTERNET, GLOBE, 0x6db7e8, { BROWSER, NETWORK, NONE } },
-	{ UI_MULTIMEDIA, PLAY, 0xc79be8, { SNAKE, STUDIO, NONE } },
-	{ UI_SETTINGS, SLIDERS, 0x9ec7e8, { STYLE, NONE } },
-	{ UI_SYSTEM, CHIP, 0xc3c3c3, { COMPUTER, NONE } },
-};
-
-static struct rect category_row(int i)
-{
-	return RECT(menu_box.x + 8, menu_box.y + 10 + menu_dy + i * 40,
-		    menu_box.w - 16, 36);
-}
-
-static struct rect power_row(int i)
-{
-	return RECT(menu_box.x + 8, menu_box.y + menu_dy + 222 + i * 40,
-		    menu_box.w - 16, 36);
-}
-
-static int category_apps(int c)
-{
-	int n = 0;
-
-	while (c >= 0 && n < 4 && categories[c].apps[n] != NONE)
-		n++;
-	return n;
-}
-
-static struct rect submenu_box(void)
-{
-	return RECT(menu_box.x + menu_box.w + 2,
-		    menu_box.y + 10 + menu_dy + (category < 0 ? 0 : category * 40),
-		    176, category_apps(category) * 36 + 12);
-}
-
-static struct rect submenu_row(int i)
-{
-	struct rect b = submenu_box();
-
-	return RECT(b.x + 6, b.y + 6 + i * 36, b.w - 12, 32);
-}
-
-/* Row ids for hover and keyboard focus: 0..4 categories, 5..6 power
- * entries, 10..13 items of the open submenu. */
-static int menu_row_at(int x, int y)
-{
-	if (menu) {
-		if (category >= 0)
-			for (int i = 0; i < category_apps(category); i++)
-				if (contains(submenu_row(i), x, y))
-					return 10 + i;
-		for (int i = 0; i < MENU_CATS; i++)
-			if (contains(category_row(i), x, y))
-				return i;
-		for (int i = 0; i < 2; i++)
-			if (contains(power_row(i), x, y))
-				return MENU_CATS + i;
-	}
-	return -1;
+	return RECT(window.x + window.w - 54 - 46 * i, window.y + 4, 46, 44);
 }
 
 static bool is_files_or_terminal(void)
@@ -184,7 +109,7 @@ static bool is_files_or_terminal(void)
 
 static struct rect sample(int i)
 {
-	return RECT(window.x + 24 + 150 * i, window.y + 96, 140, 100);
+	return RECT(window.x + 24 + 150 * i, window.y + 116, 140, 100);
 }
 
 static struct rect client(void)
@@ -314,8 +239,6 @@ static void hide_window_now(bool close)
 	browser_full = browser_full_on = false;
 	web_fullscreen(false);
 	closing = false;
-	if (close && shown != NONE && !running[shown])
-		shown = NONE;
 	if (anim_kind == ANIM_WINDOW) {
 		anim_kind = ANIM_NONE;
 		win_dy = 0;
@@ -367,8 +290,6 @@ static enum desktop_action launch(enum item item)
 	}
 	running[item] = true;
 	opened = item;
-	if (item < APP_COUNT && item != NETWORK)
-		shown = item;
 	window = positions[item];
 	maximized = false;
 	browser_full = browser_full_on = false;
@@ -417,8 +338,6 @@ static void toggle_menu(bool keyboard)
 	if (opened == SNAKE)
 		snake_pause();
 	dragging = false;
-	category = -1;
-	sub_focus = -1;
 	focus = menu && keyboard ? 0 : -1;
 	redraw = true;
 	if (menu) {
@@ -511,6 +430,8 @@ static void finish_grow(void)
 
 enum desktop_action desktop_key(int key, int mods)
 {
+	int count = menu ? NONE : APP_COUNT;
+
 	if (auth_visible()) {
 		auth_key(key);
 		redraw |= !auth_visible();
@@ -565,56 +486,25 @@ enum desktop_action desktop_key(int key, int mods)
 			importer_key(key);
 		}
 		content = true;
-	} else if (menu) {
-		/* Categories with submenus, power entries below them. */
-		if (key == GLFW_KEY_LEFT && category >= 0) {
-			category = -1;
-			sub_focus = -1;
-		} else if (key == GLFW_KEY_RIGHT && focus >= 0 && focus < MENU_CATS) {
-			category = focus;
-			sub_focus = 0;
-		} else if (key == GLFW_KEY_ENTER && category >= 0 && sub_focus >= 0) {
-			enum item app = categories[category].apps[sub_focus];
-
-			toggle_menu(false);
-			return launch(app);
-		} else if (key == GLFW_KEY_ENTER && focus >= MENU_CATS) {
-			enum item item = focus == MENU_CATS ? RESTART : SHUTDOWN;
-
-			toggle_menu(false);
-			return launch(item);
-		} else if (key == GLFW_KEY_ENTER && focus >= 0) {
-			category = focus;
-			sub_focus = 0;
-		} else if (key == GLFW_KEY_UP || key == GLFW_KEY_DOWN) {
-			if (category >= 0) {
-				int n = category_apps(category);
-
-				if (n > 0)
-					sub_focus = (sub_focus + (key == GLFW_KEY_DOWN ? 1 : n - 1)) % n;
-			} else {
-				int total = MENU_CATS + 2;
-
-				focus = focus < 0 ? 0 :
-					(focus + (key == GLFW_KEY_DOWN ? 1 : total - 1)) % total;
-			}
-		} else if (key == GLFW_KEY_TAB) {
-			focus = (focus + 1) % (MENU_CATS + 2);
-			category = -1;
-			sub_focus = -1;
-		}
-		redraw = true;
 	} else if (key == GLFW_KEY_ENTER && focus >= 0) {
 		return launch(focus);
 	} else {
-		/* One column of desktop shortcuts. */
-		if (focus < 0)
-			focus = COMPUTER;
-		else if (key == GLFW_KEY_UP || key == GLFW_KEY_LEFT)
-			focus = focus <= 0 ? APP_COUNT - 1 : focus - 1;
+		if (!menu && (key == GLFW_KEY_LEFT || key == GLFW_KEY_RIGHT)) {
+			if (focus < 0)
+				focus = COMPUTER;
+			else {
+				int col = focus / PER_COLUMN, row = focus % PER_COLUMN;
+
+				col = (col + (key == GLFW_KEY_RIGHT ? 1 : PER_COLUMN - 1)) %
+				      PER_COLUMN;
+				focus = col * PER_COLUMN + row;
+			}
+		} else if (key == GLFW_KEY_UP || key == GLFW_KEY_LEFT)
+			focus = focus <= 0 ? count - 1 : focus - 1;
 		else if (key == GLFW_KEY_DOWN || key == GLFW_KEY_RIGHT || key == GLFW_KEY_TAB)
-			focus = (focus + 1) % APP_COUNT;
-		redraw = true;
+			focus = (focus + 1) % count;
+		if (!menu)
+			redraw = true;
 	}
 	return DESK_NONE;
 }
@@ -665,24 +555,10 @@ void desktop_scroll(int steps)
 
 void desktop_move(int x, int y)
 {
-	mouse_x = x;
-	mouse_y = y;
-	if (menu) {
-		static int hover = -1;
-		int now = menu_row_at(x, y);
-
-		if (now != hover) {
-			hover = now;
-			redraw = true;
-		}
-	}
 	if (turning && opened == STUDIO) {
 		studio_turn(x - grab_x, y - grab_y);
 		grab_x = x;
 		grab_y = y;
-	} else if (opened == FILES && !dragging && !menu && !restart_visible() &&
-		   !browser_full_on && files_move(x, y)) {
-		redraw = true;
 	} else if (dragging) {
 		window.x = x - grab_x;
 		window.y = y - grab_y;
@@ -799,39 +675,12 @@ enum desktop_action desktop_click(int x, int y, bool pressed)
 		return DESK_NONE;
 	}
 	if (menu) {
-		if (category >= 0) {
-			int n = category_apps(category);
-
-			for (int i = 0; i < n; i++)
-				if (contains(submenu_row(i), x, y)) {
-					enum item app = categories[category].apps[i];
-
-					toggle_menu(false);
-					return launch(app);
-				}
-		}
-		for (int i = 0; i < MENU_CATS; i++)
-			if (contains(category_row(i), x, y)) {
-				category = category == i ? -1 : i;
-				sub_focus = -1;
-				redraw = true;
-				return DESK_NONE;
-			}
-		for (int i = 0; i < 2; i++)
-			if (contains(power_row(i), x, y)) {
-				toggle_menu(false);
-				return launch(i ? SHUTDOWN : RESTART);
-			}
+		for (int i = 0; i < NONE; i++)
+			if (contains(entry(i), x, y))
+				return launch(i);
 		toggle_menu(false);
 		if (y < BAR_Y)
 			return DESK_NONE;
-	}
-	if (shown != NONE && running[shown] && contains(win_button, x, y)) {
-		if (opened == shown)
-			hide_window(false);
-		else
-			launch(shown);
-		return DESK_NONE;
 	}
 	if (contains(tray, x, y))
 		return launch(NETWORK);
@@ -860,9 +709,9 @@ static void draw_shortcut(int i, bool active)
 	struct rect r = shortcut(i);
 
 	if (active)
-		box(r, 10, HIGHLIGHT);
-	artwork(items[i].image, r.x + r.w / 2, r.y + 21, SMALL_ICON);
-	center(CAPTION, RECT(r.x, r.y + 38, r.w, 22), WHITE, tr(items[i].label));
+		box(r, 12, PRIMARY);
+	artwork(items[i].image, r.x + r.w / 2, r.y + 39, LARGE_ICON);
+	center(CAPTION, RECT(r.x, r.y + 74, r.w, 30), WHITE, tr(items[i].label));
 }
 
 static void draw_shortcuts(void)
@@ -878,12 +727,12 @@ static void draw_system(const struct utsname *system)
 	static const enum message names[] = {
 		UI_KERNEL, UI_ARCH, UI_MEMORY, UI_DISPLAY, UI_RENDERER
 	};
-	int x = window.x + 28, y = window.y + 139;
+	int x = window.x + 28, y = window.y + 159;
 	struct sysinfo info = { 0 };
 	const struct app_reply *r;
 
-	icon(MARK, x + 18, window.y + 78, BLUE);
-	text(TITLE, x + 53, window.y + 78, INK, L"Corex");
+	icon(MARK, x + 18, window.y + 98, BLUE);
+	text(TITLE, x + 53, window.y + 98, INK, L"Corex");
 	for (size_t i = 0; i < ARRAY_SIZE(names); i++)
 		text(BODY, x, y + i * 42, GRAY, L"%ls", tr(names[i]));
 	x += 181;
@@ -906,7 +755,7 @@ static void draw_system(const struct utsname *system)
 
 static void draw_style(void)
 {
-	text(BOLD, window.x + 24, window.y + 66, INK, tr(UI_WALLPAPER));
+	text(BOLD, window.x + 24, window.y + 86, INK, tr(UI_WALLPAPER));
 	for (size_t i = 0; i < ARRAY_SIZE(themes); i++) {
 		struct rect r = sample(i);
 		bool active = i == theme;
@@ -916,7 +765,7 @@ static void draw_style(void)
 		center(BODY, RECT(r.x, r.y + r.h + 6, r.w, 34),
 		       active ? BLUE : INK, tr(themes[i]));
 	}
-	text(SMALL, window.x + 24, window.y + 272, GRAY, tr(UI_UNTIL_RESTART));
+	text(SMALL, window.x + 24, window.y + 292, GRAY, tr(UI_UNTIL_RESTART));
 }
 
 static void draw_client(void)
@@ -948,26 +797,24 @@ static void draw_window(const struct utsname *system)
 			center(BOLD, RECT(0, 200, WIDTH, 42), RED, tr(UI_CLIENT_FAILED));
 		return;
 	}
-	border(window, 8, 1, EDGE_SOFT, CARD);
-	artwork(items[opened].image, x + 22, y + 16, SMALL_ICON);
-	center(BOLD, RECT(x + 44, y + 1, w - 88, TITLE_H - 1), INK, tr(items[opened].label));
+	border(window, 14, 1, EDGE, CARD);
+	artwork(items[opened].image, x + 30, y + 26, SMALL_ICON);
+	text(BOLD, x + 56, y + 26, INK, L"%ls", tr(items[opened].label));
 	for (int i = 0; i < 3; i++) {
-		struct rect r = control(i);
-		int cx = r.x + r.w / 2, cy = y + 16;
+		int cx = control(i).x + 23;
 
-		if (contains(r, mouse_x, mouse_y))
-			box(r, 5, MIST);
+		button_box(RECT(cx - 18, y + 8, 36, 36), 9, NORMAL_BUTTON);
 		if (i == 2) {
-			/* Hollow square: the maximize control. */
-			box(RECT(cx - 6, cy - 6, 12, 2), 0, INK);
-			box(RECT(cx - 6, cy + 4, 12, 2), 0, INK);
-			box(RECT(cx - 6, cy - 6, 2, 12), 0, INK);
-			box(RECT(cx + 4, cy - 6, 2, 12), 0, INK);
+			/* Hollow square: the fullscreen control. */
+			box(RECT(cx - 7, y + 18, 14, 2), 0, BUTTON_TEXT);
+			box(RECT(cx - 7, y + 32, 14, 2), 0, BUTTON_TEXT);
+			box(RECT(cx - 7, y + 18, 2, 16), 0, BUTTON_TEXT);
+			box(RECT(cx + 5, y + 18, 2, 16), 0, BUTTON_TEXT);
 		} else {
-			icon(i ? MINIMIZE : CLOSE, cx, cy, INK);
+			icon(i ? MINIMIZE : CLOSE, cx, y + 26, BUTTON_TEXT);
 		}
 	}
-	box(RECT(x + 1, y + TITLE_H, w - 2, 1), 0, EDGE_SOFT);
+	box(RECT(x + 1, y + TITLE_H, w - 2, 1), 0, EDGE);
 	if (!client_active(opened)) {
 		wchar_t path[48];
 
@@ -983,120 +830,69 @@ static void draw_window(const struct utsname *system)
 		draw_client();
 }
 
-static struct rect menu_row_rect(int which)
+static void draw_entry(int i)
 {
-	if (which >= 10)
-		return submenu_row(which - 10);
-	return which < MENU_CATS ? category_row(which) : power_row(which - MENU_CATS);
-}
+	struct rect r = entry(i);
+	int cy = r.y + r.h / 2;
 
-/* One menu row: icon, label and the focus or hover highlight. */
-static void draw_menu_row(int which)
-{
-	struct rect r;
-	int cy;
-	bool lit;
-
-	if (which >= 10) {
-		int i = which - 10;
-		enum item app = category >= 0 ? categories[category].apps[i] : NONE;
-
-		r = submenu_row(i);
-		cy = r.y + r.h / 2;
-		lit = sub_focus == i || contains(r, mouse_x, mouse_y);
-		box(r, 7, lit ? HIGHLIGHT : MENU_BG);
-		if (app != NONE) {
-			artwork(items[app].image, r.x + 22, cy, SMALL_ICON);
-			text(SMALL, r.x + 44, cy, INK, L"%ls", tr(items[app].label));
-		}
-		return;
-	}
-	r = which < MENU_CATS ? category_row(which) : power_row(which - MENU_CATS);
-	cy = r.y + r.h / 2;
-	lit = which == focus || contains(r, mouse_x, mouse_y);
-	box(r, 7, lit ? HIGHLIGHT : MENU_BG);
-	if (which < MENU_CATS) {
-		icon(categories[which].image, r.x + 22, cy, categories[which].color);
-		text(SMALL, r.x + 44, cy, INK, L"%ls", tr(categories[which].label));
-		icon(FORWARD, r.x + r.w - 20, cy, GRAY);
-	} else if (which == MENU_CATS) {
-		icon(REFRESH, r.x + 22, cy, POWER_ORANGE);
-		text(SMALL, r.x + 44, cy, INK, L"%ls", tr(UI_REBOOT));
-	} else {
-		icon(POWER, r.x + 22, cy, POWER_RED);
-		text(SMALL, r.x + 44, cy, INK, L"%ls", tr(UI_SHUTDOWN));
-	}
+	box(r, 0, CARD);
+	if (i == focus)
+		box(r, 9, HIGHLIGHT);
+	if (i == SHUTDOWN)
+		icon(POWER, 47, cy, RED);
+	else if (i == RESTART)
+		icon(REFRESH, 47, cy, INK);
+	else
+		artwork(items[i].image, 47, cy, SMALL_ICON);
+	text(SMALL, 77, cy, INK, L"%ls", tr(items[i].label));
 }
 
 static void draw_menu(void)
 {
 	int y = menu_box.y + menu_dy;
 
-	border(RECT(menu_box.x, y, menu_box.w, menu_box.h), 10, 1, EDGE_SOFT, MENU_BG);
-	for (int i = 0; i < MENU_CATS; i++)
-		draw_menu_row(i);
-	box(RECT(menu_box.x + 16, y + 218, menu_box.w - 32, 1), 0, EDGE_SOFT);
-	draw_menu_row(MENU_CATS);
-	draw_menu_row(MENU_CATS + 1);
-	if (category >= 0) {
-		struct rect b = submenu_box();
-
-		border(RECT(b.x, b.y, b.w, b.h), 10, 1, EDGE_SOFT, MENU_BG);
-		for (int i = 0; i < category_apps(category); i++)
-			draw_menu_row(10 + i);
-	}
+	border(RECT(menu_box.x, y, menu_box.w, menu_box.h), 16, 1, EDGE, CARD);
+	icon(MARK, 47, y + 32, BLUE);
+	text(BOLD, 80, y + 32, INK, L"Corex");
+	box(RECT(28, y + 59, 250, 1), 0, EDGE);
+	for (int i = 0; i < NONE; i++)
+		draw_entry(i);
 }
 
 static void draw_bar(void)
 {
-	int cy = BAR_Y + 20;
-
-	box(RECT(0, BAR_Y, WIDTH, HEIGHT - BAR_Y), 0, BAR_BG);
-	/* Start: the logo and the system name, flat on the bar. */
-	if (menu)
-		box(start, 8, TITLE_BG);
-	icon(MARK, 26, cy, BUTTON_MARK);
-	text(BOLD, 46, cy, INK, L"Corex");
+	box(RECT(0, BAR_Y, WIDTH, HEIGHT - BAR_Y), 0, PAPER);
+	button_box(start, 10, menu ? CHOSEN_BUTTON : NORMAL_BUTTON);
+	icon(MARK, 42, 570, BUTTON_MARK);
+	text(BOLD, 68, 570, BUTTON_TEXT, tr(UI_START));
+	box(RECT(141, 554, 1, 32), 0, EDGE);
 	for (int i = 0; i < APP_COUNT; i++) {
 		struct rect r = pin(i);
 		bool active = opened == (enum item)i;
 
 		if (active)
-			box(r, 8, TITLE_BG);
-		artwork(items[i].image, r.x + r.w / 2, cy, SMALL_ICON);
+			box(r, 9, MIST);
+		artwork(items[i].image, r.x + r.w / 2, 569, SMALL_ICON);
 		if (running[i])
-			box(RECT(r.x + 8, r.y + r.h - 3, 17, 3), 1, active ? BUTTON_MARK : EDGE);
+			box(RECT(r.x + 10, r.y + r.h - 3, 26, 3), 1, active ? BLUE : GRAY);
 	}
-	/* The open window keeps a titled button on the bar. */
-	if (shown != NONE && running[shown]) {
-		struct rect r = win_button;
-		bool active = opened == shown;
-
-		box(r, 8, active ? TITLE_BG : PANEL_BG);
-		if (active)
-			box(RECT(r.x + 8, r.y + r.h - 3, 20, 3), 1, BUTTON_MARK);
-		artwork(items[shown].image, r.x + 18, cy, SMALL_ICON);
-		text(DETAIL, r.x + 36, cy, active ? INK : GRAY, L"%ls", tr(items[shown].label));
-	}
+	box(RECT(672, 554, 1, 32), 0, EDGE);
 }
 
 static void draw_tray(enum net_mode mode, bool leased)
 {
 	const wchar_t *name = mode == NET_OFFLINE ? tr(UI_TRAY_OFFLINE) : tr(UI_DISCONNECTED);
 	enum icon image = DISCONNECTED;
-	int cy = BAR_Y + 20;
+	int x;
 
 	if (leased) {
 		name = mode == NET_WIFI ? L"Wi-Fi" : L"Ethernet";
 		image = mode == NET_WIFI ? RADIO : ETHERNET;
 	}
-	box(tray, 0, BAR_BG);
-	icon(image, tray.x + 16, cy, GRAY);
-	text(DETAIL, tray.x + 30, cy, GRAY, L"%ls", name);
-	/* Keyboard layout, like the tray indicator of the reference. */
-	box(key_box, 0, BAR_BG);
-	icon(KEYBOARD, key_box.x + 10, cy, GRAY);
-	text(DETAIL, key_box.x + 22, cy, INK, desktop_russian() ? L"РУ" : L"EN");
+	x = tray.x + 43;
+	box(tray, 0, PAPER);
+	icon(image, x - 23, 570, INK);
+	text(DETAIL, x, 570, INK, L"%ls", name);
 }
 
 double desktop_update(bool visible)
@@ -1321,38 +1117,35 @@ void desktop_draw(const struct network *net, const struct utsname *system, bool 
 		}
 	} else if (menu && focus != last_focus) {
 		if (last_focus >= 0) {
-			draw_menu_row(last_focus);
-			present(menu_row_rect(last_focus));
+			draw_entry(last_focus);
+			present(entry(last_focus));
 		}
-		if (focus >= 0) {
-			draw_menu_row(focus);
-			present(menu_row_rect(focus));
-		}
+		draw_entry(focus);
+		present(entry(focus));
 	}
 	last_focus = focus;
 	if (!browser_full_on && (full || leased != net->leased || mode != net->mode)) {
 		leased = net->leased;
 		mode = net->mode;
 		draw_tray(mode, leased);
-		if (!full) {
+		if (!full)
 			present(tray);
-			present(key_box);
-		}
 	}
 	if (!browser_full_on && (full || minute != now / 60)) {
 		struct tm tm;
 
 		minute = now / 60;
 		gmtime_r(&now, &tm);
-		box(clock_box, 0, BAR_BG);
+		box(clock_box, 0, PAPER);
 		if (admin) {
-			box(RECT(682, 568, 8, 8), 4, DANGER);
-			text(DETAIL, 694, 572, RED, L"root");
-			text(SMALL, 742, 572, INK, L"%02d:%02d", tm.tm_hour, tm.tm_min);
-		} else {
-			text(BOLD, 706, 572, INK, L"%02d:%02d", tm.tm_hour, tm.tm_min);
+			struct rect r = RECT(680, 546, 52, 24);
+
+			box(r, 6, DANGER);
+			center(DETAIL, r, WHITE, L"root");
 		}
-		text(SMALL, 686, 590, GRAY, L"%02d.%02d.%04d", tm.tm_mday,
+		text(admin ? SMALL : BOLD, admin ? 738 : 703, 557, INK,
+		     L"%02d:%02d", tm.tm_hour, tm.tm_min);
+		text(SMALL, 684, 583, GRAY, L"%02d.%02d.%04d", tm.tm_mday,
 		     tm.tm_mon + 1, tm.tm_year + 1900);
 		if (!full)
 			present(clock_box);

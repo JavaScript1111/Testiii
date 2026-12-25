@@ -1331,7 +1331,7 @@ static void compute_style(struct node *n, const struct style *parent, int wrap)
 	st.color = 0xffffff;
 	st.size = 14;
 	st.weight = 400;
-	st.border_c = 0x565656;
+	st.border_c = 0x7d7d7d;
 	st.width = st.height = -1;
 	st.display = 2;	/* inline */
 	if (parent) {
@@ -1490,7 +1490,7 @@ static int ndecor;
 static struct widget widgets[WIDGET_CAP];
 static int nwidget;
 static struct widget *focus;
-static uint32_t body_bg = 0x232323;
+static uint32_t body_bg = 0x353535;
 
 /* line being built */
 static wchar_t wt[LINE_W];
@@ -1781,7 +1781,7 @@ static void emit_hr(const struct style *st)
 		d->y = ly;
 		d->w = wwrap - wx;
 		d->h = 2;
-		d->fill = st->has_bg ? st->bg : 0x565656;
+		d->fill = st->has_bg ? st->bg : 0x7d7d7d;
 		d->has_fill = 1;
 		d->edge = 0;
 		d->has_edge = 0;
@@ -1821,9 +1821,9 @@ static void emit_image(struct node *n, const struct style *st)
 		d->y = ly;
 		d->w = w;
 		d->h = h;
-		d->fill = 0x2d2d2d;
+		d->fill = 0x3b3b3b;
 		d->has_fill = 1;
-		d->edge = 0x3c3c3c;
+		d->edge = 0x5d5d5d;
 		d->has_edge = 1;
 		d->radius = 4;
 		d->label[0] = 0;
@@ -2115,9 +2115,9 @@ static void layout(void)
 	base.color = 0xffffff;
 	base.size = 14;
 	base.weight = 400;
-	base.border_c = 0x565656;
+	base.border_c = 0x7d7d7d;
 	base.width = base.height = -1;
-	body_bg = 0x232323;
+	body_bg = 0x353535;
 	cur_style = &base;
 	walk(doc, NULL, text_w());
 	join_word();
@@ -4883,8 +4883,8 @@ void web_draw(struct rect area)
 			wchar_t buf[96];
 			int cw;
 
-			box(r, 5, 0x1a1a1a);
-			border(r, 5, 1, w->focused ? 0x9ed2ff : 0x3c3c3c, 0x1a1a1a);
+			box(r, 5, 0x262626);
+			border(r, 5, 1, w->focused ? 0x9ed2ff : 0x5d5d5d, 0x262626);
 			wmemcpy(buf, w->value, 95);
 			buf[95] = 0;
 			text(SMALL, r.x + 8, r.y + r.h / 2,
