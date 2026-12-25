@@ -24,7 +24,7 @@
 /* Shell surfaces: the taskbar, menus, window title bars and sidebars.
  * Exactly grey, like every other background — only the accents below
  * carry colour, so nothing in the chrome has a stray tint. */
-#define BAR_BG      0x232323
+#define BAR_BG      0x212121
 #define MENU_BG     0x262626
 #define TITLE_BG    0x2c2c2c
 #define PANEL_BG    0x1d1d1d
