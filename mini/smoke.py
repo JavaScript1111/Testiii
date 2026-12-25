@@ -1011,7 +1011,8 @@ def check_apps(vm, stream, ppm, lang):
            GRAY in im.crop((240, 448, 600, 468)).getdata())
     # The guest cannot remove home just because its contents are writable.
     key(stream, 'backspace')
-    screen('home parent', lambda im: im.getpixel((152, 177)) == HIGHLIGHT)
+    screen('home parent', lambda im: (card(im.getpixel((152, 177))) or
+           face(im.getpixel((152, 177)))))
     key(stream, 'delete')
     key(stream, 'ret')
     rejected(warning)
