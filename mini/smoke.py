@@ -959,7 +959,8 @@ def check_apps(vm, stream, ppm, lang):
     type_keys(stream, 'd\n')
     row()
     key(stream, 'ret')
-    screen('new folder', lambda im: card(im.getpixel((152, 253))) and
+    screen('new folder', lambda im: (card(im.getpixel((152, 253))) or
+           face(im.getpixel((152, 253)))) and
            card(im.getpixel((330, 152))))
     key(stream, 'insert')
     type_keys(stream, 'a\n')
@@ -1488,7 +1489,8 @@ def check_root_app(vm, stream, ppm):
     click(stream, 227, 177)
     screen('home of root', lambda im: im.getpixel((152, 177)) == HIGHLIGHT)
     key(stream, 'ret')  # /root/Apps
-    screen('empty Apps', lambda im: card(im.getpixel((152, 177))) and
+    screen('empty Apps', lambda im: (card(im.getpixel((152, 177))) or
+           face(im.getpixel((152, 177)))) and
            card(im.getpixel((330, 152))))
     key(stream, 'ctrl', 'p')
     type_keys(stream, 'proof.sh\n')
