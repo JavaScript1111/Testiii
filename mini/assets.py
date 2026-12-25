@@ -287,6 +287,12 @@ draw.rounded_rectangle((6, 22, 122, 92), radius=10, fill=255)
 draw.rounded_rectangle((6, 6, 62, 34), radius=6, fill=255)
 icon('folder_icon', image)
 
+image = Image.new('L', (104, 96))
+draw = ImageDraw.Draw(image)
+draw.polygon([(52, 8), (100, 44), (90, 44), (90, 88), (14, 88), (14, 44), (4, 44)], 255)
+draw.rectangle((42, 58, 62, 88), fill=0)
+icon('home_icon', image)
+
 # Tilted meridians, parallels and a satellite orbit.
 image = Image.new('L', (1120, 800))
 draw = ImageDraw.Draw(image)

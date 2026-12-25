@@ -10,11 +10,16 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/statvfs.h>
 
 #define HOME "/home/guest"
 #define ADMIN "/root"
-#define ROWS 6
+#define COLS 5
+#define GRID_ROWS 3
+#define PER_PAGE (COLS * GRID_ROWS)
 #define LINES 14
+#define MENU_TITLES 5
+#define DROP_W 196
 
 static const struct {
 	enum message label;
@@ -28,32 +33,38 @@ static const struct {
 	{ UI_ETC, { "/etc" }, ART_DOCUMENT },
 	{ UI_ROOT_DIR, { "/" }, ART_COMPUTER },
 };
-static const struct {
-	struct rect r;
-	enum message label;
-	int key;
-} actions[] = {
-	{ { 15, 358, 82, 38 }, UI_ADD_FOLDER, GLFW_KEY_N },
-	{ { 103, 358, 73, 38 }, UI_ADD_FILE, GLFW_KEY_INSERT },
-	{ { 182, 358, 135, 38 }, UI_ADD_APP, GLFW_KEY_P },
-	{ { 323, 358, 142, 38 }, UI_RENAME, GLFW_KEY_F4 },
-	{ { 471, 358, 80, 38 }, UI_DELETE, GLFW_KEY_DELETE },
-	{ { 557, 358, 84, 38 }, UI_OPEN_FILE, GLFW_KEY_ENTER },
+/* Layout units relative to the Files area; the window may sit anywhere.
+ * The list view is a menu bar, a flat toolbar, a places sidebar, a grid of
+ * icons with captions and a status bar, like the reference desktop. Preview,
+ * editor and dialog views keep the original chrome. */
+static const struct rect menu_titles[MENU_TITLES] = {
+	{ 8, 0, 54, 26 }, { 66, 0, 72, 26 }, { 142, 0, 50, 26 },
+	{ 196, 0, 76, 26 }, { 276, 0, 84, 26 },
 };
-static const struct {
-	struct rect r;
-	enum icon image;
-	int key;
-} tools[] = {
-	{ { 442, 10, 44, 42 }, DUPLICATE, GLFW_KEY_C },
-	{ { 494, 10, 44, 42 }, CUT, GLFW_KEY_X },
-	{ { 546, 10, 44, 42 }, PASTE, GLFW_KEY_V },
+static const enum message menu_names[MENU_TITLES] = {
+	UI_FILE_MENU, UI_EDIT_MENU, UI_VIEW_MENU, UI_GO_MENU, UI_HELP_MENU,
 };
-static const struct rect up = { 14, 10, 44, 42 }, reload = { 598, 10, 44, 42 };
+static const struct rect up = { 8, 30, 40, 34 }, reload = { 52, 30, 40, 34 },
+		 home_btn = { 96, 30, 40, 34 }, address = { 142, 30, 374, 34 },
+		 system_apps = { 520, 30, 56, 34 };
+static const struct rect status_box = { 8, 374, 640, 28 };
+/* Preview and dialog views keep the original chrome. */
+static const struct rect up_p = { 14, 10, 44, 42 }, address_p = { 66, 10, 302, 42 },
+		 edit = { 522, 10, 120, 42 };
 static const struct rect cancel = { 132, 260, 160, 46 }, confirm = { 343, 260, 181, 46 };
-
-static const struct rect system_apps = { 376, 10, 58, 42 };
-static const struct rect address = { 66, 10, 302, 42 }, edit = { 522, 10, 120, 42 };
+static const struct { enum message label; int key; } file_actions[] = {
+	{ UI_ADD_FOLDER, GLFW_KEY_N },
+	{ UI_ADD_FILE, GLFW_KEY_INSERT },
+	{ UI_ADD_APP, GLFW_KEY_P },
+	{ UI_RENAME, GLFW_KEY_F4 },
+	{ UI_DELETE, GLFW_KEY_DELETE },
+	{ UI_OPEN_FILE, GLFW_KEY_ENTER },
+};
+static const struct { enum message label; int key; } edit_actions[] = {
+	{ UI_COPY, GLFW_KEY_C },
+	{ UI_CUT, GLFW_KEY_X },
+	{ UI_PASTE, GLFW_KEY_V },
+};
 static struct session helper = SESSION_INIT;
 static struct file_request request;
 static struct {
@@ -65,7 +76,11 @@ static struct file_reply folder;
 static char path[sizeof(request.path)], reveal[sizeof(request.name)];
 static enum file_action view;
 static int first, selected;
-static bool pending, replace;
+static bool pending, replace, help_open;
+static int menu = -1, menu_hot = -1, mouse_x = -1, mouse_y = -1;
+static wchar_t space_text[96];
+static char space_path[PATH_MAX];
+static struct rect last_area;
 static const wchar_t *error;
 static wchar_t detail[96];
 static unsigned int removed;
@@ -122,11 +137,13 @@ static void select_item(int index)
 	if (selected < 0)
 		selected = 0;
 	if (first > selected)
-		first = selected;
-	if (first + ROWS <= selected)
-		first = selected - ROWS + 1;
-	if (first && first + ROWS > folder.count)
-		first = folder.count > ROWS ? folder.count - ROWS : 0;
+		first = selected - selected % COLS;
+	if (first + PER_PAGE <= selected)
+		first = selected - selected % COLS - (GRID_ROWS - 1) * COLS;
+	if (first && first + PER_PAGE > folder.count)
+		first = folder.count > PER_PAGE ? folder.count - PER_PAGE : 0;
+	if (first < 0)
+		first = 0;
 	error = NULL;
 }
 
@@ -253,6 +270,11 @@ void files_close(void)
 	explicit_bzero(&clipboard, sizeof(clipboard));
 	explicit_bzero(&folder, sizeof(folder));
 	explicit_bzero(lines, sizeof(lines));
+	menu = menu_hot = -1;
+	help_open = false;
+	mouse_x = mouse_y = -1;
+	space_text[0] = 0;
+	space_path[0] = 0;
 }
 
 static void editor_action(enum editor_action action)
@@ -689,6 +711,11 @@ bool files_key(int key, int mods)
 {
 	if (pending)
 		return true;
+	if (key == GLFW_KEY_ESCAPE && (menu >= 0 || help_open)) {
+		menu = menu_hot = -1;
+		help_open = false;
+		return true;
+	}
 	if (editor_active()) {
 		error = NULL;
 		editor_action(editor_key(key, mods));
@@ -715,10 +742,14 @@ bool files_key(int key, int mods)
 			replace = false;
 			error = NULL;
 		}
+	} else if (key == GLFW_KEY_LEFT || key == GLFW_KEY_RIGHT) {
+		if (view == LIST)
+			files_scroll(key == GLFW_KEY_LEFT ? 1 : -1);
 	} else if (key == GLFW_KEY_UP || key == GLFW_KEY_DOWN) {
-		files_scroll(key == GLFW_KEY_UP ? 1 : -1);
+		files_scroll(key == GLFW_KEY_UP ? (view == LIST ? COLS : 1) :
+						  (view == LIST ? -COLS : -1));
 	} else if (key == GLFW_KEY_PAGE_UP || key == GLFW_KEY_PAGE_DOWN) {
-		int page = view == LIST ? ROWS : preview_lines();
+		int page = view == LIST ? PER_PAGE : preview_lines();
 
 		files_scroll(key == GLFW_KEY_PAGE_UP ? page : -page);
 	} else if (key == GLFW_KEY_HOME || key == GLFW_KEY_END) {
@@ -752,12 +783,95 @@ bool files_key(int key, int mods)
 
 static struct rect place(int i)
 {
-	return RECT(14, 66 + 44 * i, 158, 36);
+	return RECT(8, 90 + 38 * i, 158, 34);
 }
 
-static struct rect row(int i)
+static struct rect cell_rect(int i)
 {
-	return RECT(182, 87 + 39 * i, 456, 39);
+	return RECT(178 + i % COLS * 94, 74 + i / COLS * 98, 90, 92);
+}
+
+static struct rect at(struct rect area, struct rect r);
+
+static int menu_count(int which)
+{
+	switch (which) {
+	case 0: return (int)ARRAY_SIZE(file_actions);
+	case 1: return (int)ARRAY_SIZE(edit_actions);
+	case 2: return 1;
+	case 3: return (int)ARRAY_SIZE(places);
+	}
+	return 0;
+}
+
+static const wchar_t *menu_label(int which, int i)
+{
+	switch (which) {
+	case 0: return tr(file_actions[i].label);
+	case 1: return tr(edit_actions[i].label);
+	case 2: return tr(UI_REFRESH);
+	case 3: return tr(places[i].label);
+	}
+	return L"";
+}
+
+static int menu_key(int which, int i)
+{
+	switch (which) {
+	case 0: return file_actions[i].key;
+	case 1: return edit_actions[i].key;
+	case 2: return GLFW_KEY_F5;
+	}
+	return 0;
+}
+
+static struct rect dropdown_rect(struct rect area, int which)
+{
+	struct rect t = menu_titles[which];
+	int n = menu_count(which);
+	int x = t.x;
+
+	if (x + DROP_W > 648)
+		x = 648 - DROP_W;
+	return at(area, RECT(x, 26, DROP_W, n * 32 + 8));
+}
+
+static struct rect dropdown_entry(struct rect area, int which, int i)
+{
+	struct rect d = dropdown_rect(area, which);
+
+	return RECT(d.x + 4, d.y + 4 + i * 32, d.w - 8, 30);
+}
+
+/* True when the hover target changed and the list view needs a repaint. */
+bool files_move(int x, int y)
+{
+	int old = menu_hot, omenu = menu;
+	bool over_title = false, over_entry = false;
+
+	x -= last_area.x;
+	y -= last_area.y;
+	if (x == mouse_x && y == mouse_y)
+		return false;
+	mouse_x = x;
+	mouse_y = y;
+	menu_hot = -1;
+	if (view == LIST && !editor_active()) {
+		for (int i = 0; i < MENU_TITLES; i++)
+			over_title |= contains(menu_titles[i], x, y);
+		if (menu >= 0) {
+			struct rect d = dropdown_rect(RECT(0, 0, 0, 0), menu);
+
+			over_entry = contains(d, x, y);
+			if (over_entry)
+				for (int i = 0; i < menu_count(menu); i++)
+					if (contains(dropdown_entry(RECT(0, 0, 0, 0), menu, i), x, y))
+						menu_hot = i;
+			if (!over_title && !over_entry)
+				menu = -1;
+		}
+	}
+	return omenu != menu || old != menu_hot || over_title;
 }
 
 void files_click(int x, int y)
@@ -766,12 +880,27 @@ void files_click(int x, int y)
 		return;
 	if (helper.fd < 0 && !editor_active() && !contains(reload, x, y))
 		return;
-	if (contains(up, x, y)) {
+	/* The original chrome keeps its up button in the editor, preview and
+	 * dialog views; the list view uses the flat toolbar button. */
+	if ((editor_active() || view != LIST) ? contains(up_p, x, y) : contains(up, x, y)) {
 		files_key(view == LIST ? GLFW_KEY_BACKSPACE : GLFW_KEY_ESCAPE, 0);
 	} else if (editor_active()) {
 		error = NULL;
 		editor_action(editor_click(x, y));
 	} else if (view == LIST) {
+		if (help_open) {
+			help_open = false;
+			if (x >= 176 && y >= 74 && y < 372)
+				return;
+		}
+		if (contains(reload, x, y)) {
+			files_open();
+			return;
+		}
+		if (contains(home_btn, x, y)) {
+			navigate(place_path(0), NULL);
+			return;
+		}
 		if (contains(system_apps, x, y)) {
 			navigate(APP_DIR, NULL);
 			return;
@@ -780,15 +909,35 @@ void files_click(int x, int y)
 			dialog(LOCATION);
 			return;
 		}
-		if (contains(reload, x, y)) {
-			files_open();
-			return;
-		}
-		for (size_t i = 0; i < ARRAY_SIZE(tools); i++) {
-			if (contains(tools[i].r, x, y)) {
-				files_key(tools[i].key, 0);
+		for (int i = 0; i < MENU_TITLES; i++) {
+			if (contains(menu_titles[i], x, y)) {
+				if (i == 4) {
+					help_open = !help_open;
+					menu = menu_hot = -1;
+				} else {
+					menu = menu == i ? -1 : i;
+					menu_hot = -1;
+					help_open = false;
+				}
 				return;
 			}
+		}
+		if (menu >= 0) {
+			int which = menu;
+
+			for (int i = 0; i < menu_count(which); i++) {
+				if (!contains(dropdown_entry(RECT(0, 0, 0, 0), which, i), x, y))
+					continue;
+				menu = menu_hot = -1;
+				if (which == 3)
+					navigate(place_path(i), NULL);
+				else
+					files_key(menu_key(which, i), 0);
+				return;
+			}
+			if (!contains(dropdown_rect(RECT(0, 0, 0, 0), which), x, y))
+				menu = menu_hot = -1;
+			return;
 		}
 		for (size_t i = 0; i < ARRAY_SIZE(places); i++) {
 			if (contains(place(i), x, y)) {
@@ -796,15 +945,9 @@ void files_click(int x, int y)
 				return;
 			}
 		}
-		for (size_t i = 0; i < ARRAY_SIZE(actions); i++) {
-			if (contains(actions[i].r, x, y)) {
-				files_key(actions[i].key, 0);
-				return;
-			}
-		}
-		for (int i = 0; i < ROWS && i + first < folder.count; i++) {
-			if (contains(row(i), x, y)) {
-				bool open = selected == first + i || x >= 598;
+		for (int i = 0; i < PER_PAGE && i + first < folder.count; i++) {
+			if (contains(cell_rect(i), x, y)) {
+				bool open = selected == first + i;
 
 				select_item(first + i);
 				if (open)
@@ -869,109 +1012,217 @@ static enum message type_name(const struct entry *item)
 	return S_ISSOCK(item->mode) ? UI_SOCKET : UI_OTHER;
 }
 
+/* Formats a byte count like the reference status bar: "1.4 ГиБ". */
+static void format_bytes(wchar_t *buf, size_t size, unsigned long long bytes)
+{
+	static const unsigned long long div[] = {
+		1, 1024, 1024ULL * 1024, 1024ULL * 1024 * 1024,
+	};
+	static const enum message units[] = { UI_BYTE, UI_KIB, UI_MIB, UI_GIB };
+	size_t unit = 0;
+
+	while (unit + 1 < ARRAY_SIZE(div) && bytes >= div[unit + 1])
+		unit++;
+	if (!unit)
+		swprintf(buf, size, L"%llu %ls", bytes, tr(units[0]));
+	else
+		swprintf(buf, size, L"%llu.%llu %ls", bytes / div[unit],
+			 bytes % div[unit] * 10 / div[unit], tr(units[unit]));
+}
+
+/* "68 элементов" with the correct plural form for the active language. */
+static const wchar_t *items_text(int n)
+{
+	static wchar_t buf[64];
+	bool ru = tr(UI_ITEMS5)[0] > 127;
+	int m10 = n % 10, m100 = n % 100;
+	enum message id;
+
+	if (ru)
+		id = m10 == 1 && m100 != 11 ? UI_ITEMS1 :
+		     m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? UI_ITEMS2 : UI_ITEMS5;
+	else
+		id = n == 1 ? UI_ITEMS1 : UI_ITEMS2;
+	swprintf(buf, ARRAY_SIZE(buf), tr(id), n);
+	return buf;
+}
+
+/* The free-space caption, refreshed when the shown directory changes. */
+static void update_space(void)
+{
+	struct statvfs s;
+	wchar_t free_[32], total[32];
+
+	if (!strcmp(space_path, path) && space_text[0])
+		return;
+	snprintf(space_path, sizeof(space_path), "%s", path);
+	space_text[0] = 0;
+	if (helper.fd < 0 || statvfs(path, &s))
+		return;
+	format_bytes(free_, ARRAY_SIZE(free_), s.f_bavail * (unsigned long long)s.f_frsize);
+	format_bytes(total, ARRAY_SIZE(total), s.f_blocks * (unsigned long long)s.f_frsize);
+	swprintf(space_text, ARRAY_SIZE(space_text), tr(UI_FREE_SPACE), free_, total);
+}
+
 static void draw_item(struct rect area, int i)
 {
-	struct rect r = at(area, row(i));
+	struct rect r = at(area, cell_rect(i));
 	const struct entry *item = &folder.entries[first + i];
-	int cy = r.y + 19;
+	int cx = r.x + r.w / 2;
 	int thumb = item->type == REGULAR && !strcmp(path, ICON_DIR) ? icon_file(item->name) : -1;
-	enum artwork art = item->type == FOLDER ? ART_FILES : ART_DOCUMENT;
 	enum item app = client_find(path, item->name);
-
-	if (item->type == REGULAR && app != NONE)
-		art = desktop_icon(app);
+	wchar_t label[272];
+	int width;
 
 	if (first + i == selected)
-		box(r, 8, HIGHLIGHT);
-	if (thumb >= 0)
-		art = thumb;
-	artwork(art, r.x + 21, cy, SMALL_ICON);
-	value(SMALL, r.x + 45, cy, 278, INK, item->name, false);
-	if (item->type == REGULAR) {
-		static const enum message units[] = { UI_BYTE, UI_KIB, UI_MIB, UI_GIB };
-		long long size = item->bytes;
-		size_t unit = 0;
-
-		while (size >= 1024 && unit + 1 < ARRAY_SIZE(units)) {
-			size /= 1024;
-			unit++;
-		}
-		text(DETAIL, r.x + 332, cy, GRAY, L"%lld %ls", size, tr(units[unit]));
+		box(r, 6, HIGHLIGHT);
+	else if (contains(cell_rect(i), mouse_x, mouse_y))
+		box(r, 6, MIST);
+	if (item->type == FOLDER) {
+		icon(FOLDER_ICON, cx, r.y + 34, FOLDER_BLUE);
 	} else {
-		text(DETAIL, r.x + 332, cy, GRAY, L"%ls", tr(type_name(item)));
+		enum artwork art = item->type == LINK ? ART_DOCUMENT : ART_DOCUMENT;
+
+		if (item->type == REGULAR && app != NONE)
+			art = desktop_icon(app);
+		if (thumb >= 0)
+			art = thumb;
+		artwork(art, cx, r.y + 34, SMALL_ICON);
 	}
-	icon(FORWARD, r.x + 436, cy, BLUE);
+	swprintf(label, ARRAY_SIZE(label), L"%hs", item->name);
+	width = text_width(DETAIL, label);
+	if (width <= r.w - 8)
+		text(DETAIL, cx - width / 2, r.y + 74, INK, L"%ls", label);
+	else
+		value(DETAIL, r.x + 4, r.y + 74, r.w - 8, INK, item->name, false);
+}
+
+static void draw_menu_bar(struct rect area)
+{
+	for (int i = 0; i < MENU_TITLES; i++) {
+		struct rect r = at(area, menu_titles[i]);
+		bool lit = menu == i || contains(menu_titles[i], mouse_x, mouse_y);
+
+		if (lit)
+			box(r, 5, HIGHLIGHT);
+		text(DETAIL, r.x + 10, r.y + 13, INK, L"%ls", tr(menu_names[i]));
+	}
+	box(at(area, RECT(8, 26, 640, 1)), 0, EDGE_SOFT);
+}
+
+static void draw_dropdown(struct rect area)
+{
+	struct rect d;
+	int which = menu;
+
+	if (which < 0)
+		return;
+	d = dropdown_rect(area, which);
+	border(d, 6, 1, EDGE_SOFT, MENU_BG);
+	for (int i = 0; i < menu_count(which); i++) {
+		struct rect e = dropdown_entry(area, which, i);
+		bool hot = menu_hot == i ||
+			   contains(dropdown_entry(RECT(0, 0, 0, 0), which, i), mouse_x, mouse_y);
+		bool enabled = which == 3 || helper.fd >= 0;
+
+		if (hot)
+			box(e, 4, HIGHLIGHT);
+		text(DETAIL, e.x + 8, e.y + 15, enabled ? INK : GRAY, L"%ls", menu_label(which, i));
+	}
+}
+
+static void draw_help(struct rect area)
+{
+	int x = area.x + 190, y = area.y + 100;
+
+	box(at(area, RECT(176, 74, 474, 298)), 10, PAPER);
+	text(BOLD, x, y, INK, L"%ls", tr(UI_HELP_MENU));
+	text(SMALL, x, y + 44, GRAY, L"%ls", tr(UI_HELP_LINE1));
+	text(SMALL, x, y + 78, GRAY, L"%ls", tr(UI_HELP_LINE2));
+	text(SMALL, x, y + 112, GRAY, L"%ls", tr(UI_HELP_LINE3));
+}
+
+static void draw_status(struct rect area)
+{
+	int x = area.x, y = area.y + 388;
+
+	box(at(area, status_box), 0, CARD);
+	if (helper.fd < 0)
+		text(DETAIL, x + 14, y, GRAY, tr(UI_FILES_RETRY));
+	else if (error)
+		text(DETAIL, x + 14, y, RED, L"%ls", error);
+	else if (link_to[0]) {
+		text(DETAIL, x + 14, y, RED, L"%ls", tr(UI_LINK_TO));
+		value(DETAIL, x + 96, y, 400, GRAY, tail(link_to), false);
+	} else if (!folder.mounted && clipboard.action != LIST) {
+		text(DETAIL, x + 14, y, BLUE, L"%ls · Ctrl+V",
+		     clipboard.action == COPY ? tr(UI_COPY) : tr(UI_MOVE));
+		value(DETAIL, x + 170, y, 300, GRAY, clipboard.name, false);
+	} else if (folder.mounted) {
+		text(DETAIL, x + 14, y, GRAY, tr(UI_MOUNTED));
+	} else if (!pending) {
+		text(DETAIL, x + 14, y, GRAY, L"%ls", items_text(folder.total));
+	}
+	if (!pending && space_text[0] && !error && !link_to[0] &&
+	    (folder.mounted || clipboard.action == LIST)) {
+		int w = text_width(DETAIL, space_text);
+
+		text(DETAIL, x + 632 - w, y, GRAY, L"%ls", space_text);
+	}
 }
 
 static void draw_list(struct rect area)
 {
 	int x = area.x, y = area.y;
 
-	for (size_t i = 0; i < ARRAY_SIZE(tools); i++) {
-		bool paste = tools[i].key == GLFW_KEY_V;
-		bool enabled = helper.fd >= 0 && !folder.mounted &&
-			       (paste ? clipboard.action != LIST : folder.count);
-		struct rect r = at(area, tools[i].r);
-		uint32_t fg = button_box(r, 9, enabled ? NORMAL_BUTTON : DISABLED_BUTTON);
-
-		icon(tools[i].image, r.x + 22, r.y + 21, fg);
-	}
-	button_label(at(area, system_apps), 9, NORMAL_BUTTON, CAPTION, L"EXE");
-	button_box(at(area, reload), 9, NORMAL_BUTTON);
-	icon(REFRESH, x + 620, y + 31, BUTTON_TEXT);
+	draw_menu_bar(area);
+	button_box(at(area, up), 8, NORMAL_BUTTON);
+	icon(BACK, x + 28, y + 47, BUTTON_TEXT);
+	button_box(at(area, reload), 8, NORMAL_BUTTON);
+	icon(REFRESH, x + 72, y + 47, BUTTON_TEXT);
+	button_box(at(area, home_btn), 8, NORMAL_BUTTON);
+	icon(HOME_ICON, x + 116, y + 47, BUTTON_TEXT);
+	box(at(area, address), 8, PAPER);
+	value(SMALL, x + 152, y + 47, address.w - 16, INK, tail(path), false);
+	button_label(at(area, system_apps), 8, NORMAL_BUTTON, CAPTION, L"EXE");
+	text(DETAIL, x + 12, y + 76, GRAY, L"%ls", tr(UI_PLACES));
 	for (size_t i = 0; i < ARRAY_SIZE(places); i++) {
 		struct rect r = at(area, place(i));
 		bool here = !strcmp(place_path(i), path);
-		int cy = r.y + r.h / 2;
+		bool hot = contains(place(i), mouse_x, mouse_y);
 
-		button_box(r, 8, here ? CHOSEN_BUTTON : NORMAL_BUTTON);
-		artwork(places[i].image, r.x + 29, cy, SMALL_ICON);
-		text(DETAIL, r.x + 51, cy, BUTTON_TEXT, L"%ls", tr(places[i].label));
+		if (here)
+			box(r, 6, HIGHLIGHT);
+		else if (hot)
+			box(r, 6, MIST);
+		artwork(places[i].image, r.x + 26, r.y + r.h / 2, SMALL_ICON);
+		text(DETAIL, r.x + 48, r.y + r.h / 2, INK, L"%ls", tr(places[i].label));
 	}
-	text(DETAIL, x + 227, y + 72, GRAY, tr(UI_NAME));
-	text(DETAIL, x + 514, y + 72, GRAY, tr(UI_SIZE));
-	for (int i = 0; i < ROWS && first + i < folder.count; i++)
-		draw_item(area, i);
-	if (helper.fd < 0) {
-		center(BOLD, at(area, RECT(182, 135, 450, 36)), RED, tr(UI_FILES_FAILED));
-		center(SMALL, at(area, RECT(182, 175, 450, 32)), INK, L"" FILES_PATH);
-		center(DETAIL, at(area, RECT(182, 210, 450, 32)), INK, detail);
-	} else if (!folder.count && !error && !pending) {
-		center(BODY, at(area, RECT(182, 140, 450, 100)), GRAY, tr(UI_EMPTY));
-	}
-	if (folder.total > ROWS) {
-		int h = ROWS * 234 / folder.total;
-		int top;
+	if (help_open) {
+		draw_help(area);
+	} else {
+		for (int i = 0; i < PER_PAGE && first + i < folder.count; i++)
+			draw_item(area, i);
+		if (helper.fd < 0) {
+			center(BOLD, at(area, RECT(182, 135, 450, 36)), RED, tr(UI_FILES_FAILED));
+			center(SMALL, at(area, RECT(182, 175, 450, 32)), INK, L"" FILES_PATH);
+			center(DETAIL, at(area, RECT(182, 210, 450, 32)), INK, detail);
+		} else if (!folder.count && !error && !pending) {
+			center(BODY, at(area, RECT(182, 150, 450, 100)), GRAY, tr(UI_EMPTY));
+		}
+		if (folder.total > PER_PAGE) {
+			int span = 294, h = PER_PAGE * span / folder.total, top;
 
-		if (h < 6)
-			h = 6;
-		top = (int64_t)(first + folder.offset) * (234 - h) / (folder.total - ROWS);
-		box(RECT(x + 643, y + 87 + top, 4, h), 2, BLUE);
+			if (h < 6)
+				h = 6;
+			top = (int64_t)(first + folder.offset) * (span - h) /
+			      (folder.total - PER_PAGE);
+			box(RECT(x + 648, y + 78 + top, 4, h), 2, BLUE);
+		}
 	}
-	if (helper.fd < 0)
-		text(DETAIL, x + 16, y + 339, GRAY, tr(UI_FILES_RETRY));
-	else if (error)
-		text(DETAIL, x + 16, y + 339, RED, L"%ls", error);
-	else if (link_to[0]) {
-		text(DETAIL, x + 16, y + 339, RED, L"%ls", tr(UI_LINK_TO));
-		value(DETAIL, x + 102, y + 339, 526, GRAY, tail(link_to), false);
-	} else if (!folder.mounted && clipboard.action != LIST) {
-		text(DETAIL, x + 16, y + 339, BLUE, L"%ls · Ctrl+V",
-		     clipboard.action == COPY ? tr(UI_COPY) : tr(UI_MOVE));
-		value(DETAIL, x + 177, y + 339, 450, GRAY, clipboard.name, false);
-	} else if (folder.mounted) {
-		text(DETAIL, x + 16, y + 339, GRAY, tr(UI_MOUNTED));
-	}
-	for (size_t i = 0; i < ARRAY_SIZE(actions); i++) {
-		struct rect r = at(area, actions[i].r);
-		bool open = actions[i].key == GLFW_KEY_ENTER;
-		bool active = helper.fd >= 0 && (i < 3 || folder.count) &&
-			      (open || !folder.mounted);
-		enum button_style style = actions[i].key == GLFW_KEY_DELETE ?
-			DANGER_BUTTON : NORMAL_BUTTON;
-
-		button_label(r, 9, active ? style : DISABLED_BUTTON, DETAIL, tr(actions[i].label));
-	}
+	update_space();
+	draw_status(area);
+	draw_dropdown(area);
 }
 
 const wchar_t *exe_hint(enum pe_type type)
@@ -1078,26 +1329,28 @@ static void draw_dialog(struct rect area, bool russian)
 void files_draw(struct rect area, bool russian, bool partial)
 {
 	int x = area.x, y = area.y;
-	int width = view == LIST ? address.w :
-		    view == PREVIEW && (can_edit || pe == PE_CONSOLE) ? 448 : 575;
+	int width = view == PREVIEW && (can_edit || pe == PE_CONSOLE) ? 448 : 575;
 
+	last_area = area;
 	if (partial && editor_refresh(area, russian, error))
 		return;
 	paint_bg(RECT(x + 1, y + 1, FILES_W - 2, FILES_H - 14), 0, CARD,
 		 y - 52, FILES_H + 52);
 	paint_bg(RECT(x + 14, y + FILES_H - 14, FILES_W - 28, 13), 0, CARD,
 		 y - 52, FILES_H + 52);
-	button_box(at(area, up), 9, NORMAL_BUTTON);
-	icon(BACK, x + 36, y + 31, BUTTON_TEXT);
 	if (editor_active()) {
+		button_box(at(area, up_p), 9, NORMAL_BUTTON);
+		icon(BACK, x + 36, y + 31, BUTTON_TEXT);
 		editor_draw(area, russian, error);
+	} else if (view == LIST) {
+		draw_list(area);
 	} else {
+		button_box(at(area, up_p), 9, NORMAL_BUTTON);
+		icon(BACK, x + 36, y + 31, BUTTON_TEXT);
 		box(at(area, RECT(66, 10, width, 42)), 9, PAPER);
 		value(SMALL, x + 79, y + 31, width - 26, INK,
 		      view == PREVIEW ? current()->name : tail(path), false);
-		if (view == LIST)
-			draw_list(area);
-		else if (view == PREVIEW)
+		if (view == PREVIEW)
 			draw_preview(area);
 		else
 			draw_dialog(area, russian);

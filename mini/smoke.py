@@ -890,11 +890,11 @@ def check_apps(vm, stream, ppm, lang):
     desktop(stream, ppm)
 
     def row():
-        screen('first file selected', lambda im: im.getpixel((580, 177)) == HIGHLIGHT)
+        screen('first file selected', lambda im: im.getpixel((330, 152)) == HIGHLIGHT)
 
-    def place(y):
-        click(stream, 194, y)
-        screen('folder selection', lambda im: im.getpixel((161, y)) == BUTTON_MARK)
+    def place(i):
+        click(stream, 227, 177 + 38 * i)
+        screen('folder selection', lambda im: im.getpixel((152, 177 + 38 * i)) == HIGHLIGHT)
 
     feedback = (222, 286, 700, 315)
 
@@ -908,16 +908,19 @@ def check_apps(vm, stream, ppm, lang):
     row()
 
     def clean_list(im):
-        buttons = (176, 545, 604, 656, 760)
-        return (all(any(face(px) for px in im.crop((x - 15, 90, x + 15, 112)).getdata()) and
-                    BUTTON_TEXT in im.crop((x - 15, 90, x + 15, 112)).getdata() for x in buttons) and
-                all(card(im.getpixel((202, 176 + 44 * i))) for i in range(5)) and
-                im.getpixel((161, 156)) == BUTTON_MARK and
-                on_face(im.getpixel((301, 156))) and face(im.getpixel((301, 199))) and
-                all(card(px) for px in im.crop((156, 396, 769, 421)).getdata()))
+        # Flat toolbar buttons with glyphs, plain background, the home place
+        # marked, an unselected Documents row and a quiet status bar.
+        buttons = (168, 212, 256, 688)
+        return (all(any(face(px) for px in im.crop((x - 15, 102, x + 15, 132)).getdata()) and
+                    BUTTON_TEXT in im.crop((x - 15, 102, x + 15, 132)).getdata() for x in buttons) and
+                all(card(im.getpixel(p)) for p in ((306, 200), (306, 300), (700, 440))) and
+                im.getpixel((152, 177)) == HIGHLIGHT and
+                card(im.getpixel((152, 215))) and
+                GRAY in im.crop((150, 448, 330, 468)).getdata() and
+                GRAY in im.crop((440, 448, 776, 468)).getdata())
 
     screen('light toolbar, separate shortcuts and empty status line', clean_list)
-    click(stream, 202, 176)  # The gap is not part of either hit target.
+    click(stream, 306, 200)  # The gap is not part of either hit target.
     qmp(stream, 'input-send-event', events=pointer(790, 520))
     screen('gap ignored', clean_list)
     key(stream, 'end')
@@ -927,7 +930,7 @@ def check_apps(vm, stream, ppm, lang):
            INK in im.crop((156, 440, 285, 464)).getdata())
     click(stream, 176, 100)
     key(stream, 'ctrl', 'c')
-    place(199)  # Documents
+    place(1)  # Documents
     key(stream, 'ctrl', 'v')
     key(stream, 'ret')
     row()
@@ -936,9 +939,9 @@ def check_apps(vm, stream, ppm, lang):
     key(stream, 'ret')
     rejected()  # No implicit replacement.
     key(stream, 'esc')
-    click(stream, 656, 100)  # Cut, change directory and paste with a new name.
-    place(242)
-    click(stream, 708, 100)
+    key(stream, 'ctrl', 'x')  # Cut, change directory and paste with a new name.
+    place(2)
+    key(stream, 'ctrl', 'v')
     type_keys(stream, 'v\n')
     row()
     check_file(b'Downloads/v')
@@ -949,15 +952,15 @@ def check_apps(vm, stream, ppm, lang):
     screen('confirm deletion', lambda im: risk_face(im.getpixel((498, 343))))
     check_file(b'Downloads/w')  # No deletion before confirmation.
     key(stream, 'ret')
-    screen('empty folder', lambda im: im.getpixel((161, 242)) == BUTTON_MARK and
-           card(im.getpixel((580, 177))))
+    screen('empty folder', lambda im: im.getpixel((152, 253)) == HIGHLIGHT and
+           card(im.getpixel((330, 152))))
     require(vm, b'[ ! -e Documents/u ] && [ ! -e Downloads/v ] && [ ! -e Downloads/w ]')
     key(stream, 'ctrl', 'n')
     type_keys(stream, 'd\n')
     row()
     key(stream, 'ret')
-    screen('new folder', lambda im: face(im.getpixel((301, 242))) and
-           card(im.getpixel((580, 177))))
+    screen('new folder', lambda im: card(im.getpixel((152, 253))) and
+           card(im.getpixel((330, 152))))
     key(stream, 'insert')
     type_keys(stream, 'a\n')
     row()
@@ -966,7 +969,7 @@ def check_apps(vm, stream, ppm, lang):
             b'ln -s /home/guest/Documents Downloads/d/sub/link && '
             b'ln -s .. Downloads/d/sub/loop && (cd Downloads/d/sub && touch $(seq 1 210))')
     key(stream, 'backspace')
-    screen('return to parent', lambda im: im.getpixel((161, 242)) == BUTTON_MARK)
+    screen('return to parent', lambda im: im.getpixel((152, 253)) == HIGHLIGHT)
     key(stream, 'delete')
     screen('folder warning', lambda im: risk_face(im.getpixel((498, 343))) and
            RED in im.crop(feedback).getdata())
@@ -990,31 +993,31 @@ def check_apps(vm, stream, ppm, lang):
     key(stream, 'delete')
     screen('recursive delete', lambda im: risk_face(im.getpixel((498, 343))))
     click(stream, 572, 356)
-    screen('tree removed', lambda im: im.getpixel((161, 242)) == BUTTON_MARK and
-           card(im.getpixel((580, 177))))
+    screen('tree removed', lambda im: im.getpixel((152, 253)) == HIGHLIGHT and
+           card(im.getpixel((330, 152))))
     require(vm, b'[ ! -e Downloads/d ] && [ -f Documents/keep ] && [ -f Documents/moved/new ]')
-    place(328)  # The file worker must not be able to create files in /etc.
+    place(4)  # The file worker must not be able to create files in /etc.
     key(stream, 'insert')
     type_keys(stream, 'x\n')
     rejected()
     require(vm, b'[ ! -e /etc/x ] && ln -s /etc/passwd z')
     key(stream, 'esc')
-    place(156)
+    place(0)
     key(stream, 'end')
     key(stream, 'ret')
     screen('link target, not file contents',
-           lambda im: RED in im.crop((156, 396, 238, 420)).getdata() and
-           GRAY in im.crop((242, 396, 371, 420)).getdata())
+           lambda im: RED in im.crop((150, 448, 236, 468)).getdata() and
+           GRAY in im.crop((240, 448, 600, 468)).getdata())
     # The guest cannot remove home just because its contents are writable.
     key(stream, 'backspace')
-    screen('home parent', lambda im: face(im.getpixel((301, 156))))
+    screen('home parent', lambda im: im.getpixel((152, 177)) == HIGHLIGHT)
     key(stream, 'delete')
     key(stream, 'ret')
     rejected(warning)
     key(stream, 'esc')
     row()
     require(vm, b'[ -f Documents/keep ] && [ -f Welcome.txt ]')
-    place(285)
+    place(3)
     key(stream, 'end')  # Scroll to the last system PNG (terminal.png).
     key(stream, 'ret')
     screen('PNG preview', lambda im: im.getpixel((468, 260))[0] < 60 and
@@ -1022,7 +1025,7 @@ def check_apps(vm, stream, ppm, lang):
     key(stream, 'esc')
     # A renamed PNG works, replacing its contents must invalidate the preview.
     require(vm, b'cp /usr/share/icons/mini/terminal.png Downloads/image')
-    place(242)
+    place(2)
     row()
     key(stream, 'ret')
     screen('renamed PNG', lambda im: im.getpixel((468, 260))[0] < 60 and
@@ -1098,9 +1101,9 @@ def check_import(vm, stream, ppm, host):
     # Exercise the real Programs shortcut and the Windows-to-window route.
     taskbar(stream, 'files')
     files_home(stream, ppm, False)
-    click(stream, 543, 100)
-    screen('system clients', lambda im: face(im.getpixel((301, 156))) and
-           im.getpixel((580, 177)) == HIGHLIGHT)
+    click(stream, 688, 117)
+    screen('system clients', lambda im: im.getpixel((152, 177)) == HIGHLIGHT and
+           im.getpixel((330, 152)) == HIGHLIGHT)
     key(stream, 'end')
     key(stream, 'ret')  # /Apps/Terminal.exe
     preview()
@@ -1192,8 +1195,8 @@ def check_workspace(vm, stream, ppm):
         type_keys(stream, path + '\n')
 
     def listing():
-        screen('directory rows', lambda im: HIGHLIGHT in im.crop((578, 160, 590, 387)).getdata()
-               and any(face(px) for px in im.crop((710, 432, 767, 438)).getdata()))
+        screen('directory rows', lambda im: HIGHLIGHT in im.crop((318, 144, 784, 432)).getdata()
+               and face(im.getpixel((668, 117))))
 
     def source():
         screen('editable document', lambda im: im.getpixel((158, 391)) == (27, 42, 66))
@@ -1241,7 +1244,8 @@ def check_workspace(vm, stream, ppm):
     for path in ('/sys', '/dev'):
         address(path)
         listing()
-        screen(path + ' read-only', lambda im: off_face(im.getpixel((335, 440))))
+        key(stream, 'ctrl', 'n')  # Creation must be refused by the worker.
+        screen(path + ' read-only', lambda im: RED in im.crop((150, 448, 470, 468)).getdata())
     address('/bin/busybox')
     screen('binary hex preview', lambda im: BLUE in im.crop((264, 439, 315, 464)).getdata()
            and INK in im.crop((163, 142, 408, 161)).getdata())
@@ -1250,7 +1254,8 @@ def check_workspace(vm, stream, ppm):
     address('/home/guest/many')
     listing()
     key(stream, 'end')
-    screen('last file on a later page', lambda im: im.getpixel((581, 372)) == HIGHLIGHT)
+    screen('last file on a later page',
+           lambda im: HIGHLIGHT in im.crop((318, 340, 784, 432)).getdata())
     key(stream, 'ret')
     screen('text edit available', lambda im: program_button(im, face))
     key(stream, 'ctrl', 'e')
@@ -1275,7 +1280,7 @@ def check_workspace(vm, stream, ppm):
     # process on its own PTY, not just a pre-rendered sample window.
     address('/home/guest/Apps')
     listing()
-    click(stream, 398, 446)  # + App
+    key(stream, 'ctrl', 'p')  # + App
     type_keys(stream, 'demo\n')
     source()
     require(vm, b'[ -x Apps/demo.lua ] && [ ! -e Apps/out ] && '
@@ -1452,8 +1457,9 @@ def processes(vm, root, background=False, terminal=True, app=False, *, native=Fa
 def files_home(stream, ppm, root):
     wait_for_screen(stream, ppm, 'fresh home and empty clipboard',
                     lambda im: im.getpixel((686, 572)) == (DANGER if root else BAR_BG) and
-                    off_face(im.getpixel((694, 105))) and im.getpixel((161, 156)) == BUTTON_MARK and
-                    im.getpixel((580, 177)) == HIGHLIGHT)
+                    BLUE not in im.crop((150, 448, 470, 468)).getdata() and
+                    im.getpixel((152, 177)) == HIGHLIGHT and
+                    im.getpixel((330, 152)) == HIGHLIGHT)
 
 
 def check_root_app(vm, stream, ppm):
@@ -1479,11 +1485,11 @@ def check_root_app(vm, stream, ppm):
     key(stream, 'ctrl', 'ret')
     processes(vm, True)
     key(stream, 'esc')
-    click(stream, 194, 156)
-    screen('home of root', lambda im: im.getpixel((161, 156)) == BUTTON_MARK)
+    click(stream, 227, 177)
+    screen('home of root', lambda im: im.getpixel((152, 177)) == HIGHLIGHT)
     key(stream, 'ret')  # /root/Apps
-    screen('empty Apps', lambda im: face(im.getpixel((301, 156))) and
-           card(im.getpixel((580, 177))))
+    screen('empty Apps', lambda im: card(im.getpixel((152, 177))) and
+           card(im.getpixel((330, 152))))
     key(stream, 'ctrl', 'p')
     type_keys(stream, 'proof.sh\n')
     source()
@@ -1513,7 +1519,7 @@ def check_access(vm, stream, ppm):
         files_home(stream, ppm, root)
         processes(vm, root)
         key(stream, 'ctrl', 'x')
-        screen('file clipboard', lambda im: face(im.getpixel((694, 105))))
+        screen('file clipboard', lambda im: BLUE in im.crop((150, 448, 470, 468)).getdata())
 
     # The terminal asks for consent before granting: su declines first,
     # then on accepts. Rows: banner 0-1, prompt 2 (command echo),
@@ -1545,11 +1551,11 @@ def check_access(vm, stream, ppm):
     type_keys(stream, 'y\n')
     prompt(stream, ppm, root=True)
     files(True)
-    click(stream, 194, 328)  # /etc was not writable with the old worker.
-    screen('system directory', lambda im: im.getpixel((161, 328)) == BUTTON_MARK)
+    click(stream, 227, 329)  # /etc was not writable with the old worker.
+    screen('system directory', lambda im: im.getpixel((152, 329)) == HIGHLIGHT)
     key(stream, 'insert')
     type_keys(stream, 'admin\n')
-    screen('root file created', lambda im: im.getpixel((161, 328)) == BUTTON_MARK)
+    screen('root file created', lambda im: im.getpixel((152, 329)) == HIGHLIGHT)
     require(vm, b'[ -f /etc/admin ] && [ ! -w /etc/admin ] && [ "$(id -u)" = 1000 ]')
     check_root_app(vm, stream, ppm)
     taskbar(stream, 'terminal')
@@ -1647,12 +1653,12 @@ def check_restarts(vm, stream, ppm, args):
     files_home(stream, ppm, True)
     restart(full=False, root=True)
     require(vm, b'[ -f /etc/admin ] && [ ! -w /etc/admin ]')
-    click(stream, 194, 328)
-    wait_for_screen(stream, ppm, 'system folder', lambda im: im.getpixel((161, 328)) == BUTTON_MARK)
+    click(stream, 227, 329)
+    wait_for_screen(stream, ppm, 'system folder', lambda im: im.getpixel((152, 329)) == HIGHLIGHT)
     key(stream, 'insert')
     type_keys(stream, 'again\n')
     wait_for_screen(stream, ppm, 'root write after restart',
-                    lambda im: im.getpixel((161, 328)) == BUTTON_MARK)
+                    lambda im: im.getpixel((152, 329)) == HIGHLIGHT)
     require(vm, b'[ -f /etc/again ] && [ ! -w /etc/again ]')
 
     # Closing Files as the only privileged app must revoke the saved role.

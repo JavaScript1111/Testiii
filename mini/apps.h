@@ -63,6 +63,7 @@ bool files_may_close(void);
 bool files_key(int key, int mods);
 void files_char(wchar_t ch);
 void files_click(int x, int y);
+bool files_move(int x, int y);
 void files_scroll(int lines);
 void files_draw(struct rect area, bool russian, bool partial);
 
