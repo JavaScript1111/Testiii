@@ -1954,7 +1954,8 @@ def online(vm, stream, ppm, folder, args):
         key(stream, 'ret')
     desktop(stream, ppm)
     # Some optical and USB boots only have a keyboard, no tablet.
-    for code in ('meta_l', 'down', 'ret'):
+    # Start, the Internet category, its submenu and Network inside it.
+    for code in ('meta_l', 'down', 'right', 'down', 'ret'):
         key(stream, code)
     connected(stream, ppm, not args.wifi)
     if args.dual:
