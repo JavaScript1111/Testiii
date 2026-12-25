@@ -23,31 +23,36 @@ from PIL import Image
 APPS = ('computer', 'network', 'appearance', 'files', 'terminal', 'snake', 'studio',
         'importer', 'browser')
 BLACK = (0, 0, 0)
-PAPER = (53, 53, 53)
-CARD = (73, 73, 73)
-EDGE = (125, 125, 125)
-GRAY = (218, 218, 218)
+PAPER = (35, 35, 35)
+CARD = (45, 45, 45)
+EDGE = (86, 86, 86)
+GRAY = (208, 208, 208)
 INK = (255, 255, 255)
 WHITE = (255, 255, 255)
-BUTTON = (84, 84, 84)
+BUTTON = (61, 61, 61)
 BUTTON_TEXT = (255, 255, 255)
-BUTTON_OFF = (168, 168, 168)
+BUTTON_OFF = (118, 118, 118)
 BUTTON_RISK = (156, 58, 76)
 BUTTON_RED = (148, 21, 42)
 BUTTON_ON = (63, 116, 162)
 BUTTON_MARK = (79, 195, 232)
+BAR_BG = (27, 35, 43)
+MENU_BG = (30, 38, 46)
+HIGHLIGHT = (51, 81, 110)
+EDGE_SOFT = (57, 67, 77)
+DANGER = (185, 39, 56)
 
 
 # Every face is a vertical ramp between two exact stops, so a button
 # pixel must land inside its band instead of matching one colour.
 def face(px):
     r, g, b = px
-    return r == g == b and 0x3a <= r <= 0x54
+    return r == g == b and 0x2e <= r <= 0x3d
 
 
 def off_face(px):
     r, g, b = px
-    return r == g == b and 0x90 <= r <= 0xa8
+    return r == g == b and 0x62 <= r <= 0x76
 
 
 def risk_face(px):
@@ -64,17 +69,15 @@ def on_face(px):
 # land inside the family band instead of matching one exact stop.
 def paper(px):
     r, g, b = px
-    return r == g == b and 0x26 <= r <= 0x35
+    return r == g == b and 0x1a <= r <= 0x23
 
 
 def card(px):
     r, g, b = px
-    return r == g == b and 0x3b <= r <= 0x49
+    return r == g == b and 0x23 <= r <= 0x2d
 BLUE = (158, 210, 255)
 RED = (255, 164, 173)
 SUCCESS = (131, 234, 186)
-HIGHLIGHT = (51, 81, 110)
-DANGER = (185, 39, 56)
 
 
 def read_until(vm, marker, timeout, output=b''):
@@ -283,7 +286,7 @@ def desktop_client(vm, name, running=True, *, native=False):
 
 
 def taskbar(stream, app):
-    click(stream, 171 + 42 * APPS.index(app), 570)
+    click(stream, 124 + 34 * APPS.index(app), 580)
     # A freshly launched window slides for 220ms; screen predicates can
     # match its content mid-flight, and keys sent before the client is
     # up are dropped. Let the open settle before the caller looks.
@@ -420,12 +423,12 @@ def connected(stream, ppm, wired):
 def desktop(stream, ppm):
     return wait_for_screen(
         stream, ppm, 'desktop, Ocean gradient and taskbar',
-        lambda im: paper(im.getpixel((144, 544))) and
-                           im.getpixel((710, 40)) == (38, 121, 150) and
-                           110 < im.getpixel((300, 505))[2] < 120 and
-                           140 < im.getpixel((510, 245))[2] < 150 and
-                           im.getpixel((294, 400))[2] > im.getpixel((294, 400))[0],
-        probes=[('bar', (144, 544)), ('tr', (710, 40)), ('low', (300, 505)),
+        lambda im: im.getpixel((528, 566)) == BAR_BG and
+                           im.getpixel((710, 40)) == (28, 70, 86) and
+                           im.getpixel((300, 505)) == (18, 40, 51) and
+                           im.getpixel((510, 245)) == (23, 54, 68) and
+                           im.getpixel((294, 400)) == (19, 42, 53),
+        probes=[('bar', (528, 566)), ('tr', (710, 40)), ('low', (300, 505)),
                 ('mid', (510, 245)), ('hint', (294, 400))])
 
 
@@ -436,18 +439,19 @@ def desktop_controls(vm, stream, ppm, *, native=False):
         key(stream, code)
         desktop(stream, ppm)
     click(stream, 56, 570)
-    wait_for_screen(stream, ppm, 'Start menu', lambda im: card(im.getpixel((20, 268))))
-    qmp(stream, 'input-send-event', events=pointer(212, 343))
-    wait_for_screen(stream, ppm, 'no highlight on mouseover',
-                    lambda im: BLACK in im.crop((208, 340, 238, 374)).getdata() and
-                    card(im.getpixel((270, 348))) and
-                    card(im.getpixel((270, 154))))
-    click(stream, 114, 138)
+    wait_for_screen(stream, ppm, 'Start menu', lambda im: im.getpixel((10, 400)) == MENU_BG)
+    qmp(stream, 'input-send-event', events=pointer(120, 354))
+    wait_for_screen(stream, ppm, 'menu row lights up on hover',
+                    lambda im: im.getpixel((170, 340)) == HIGHLIGHT and
+                    im.getpixel((170, 300)) == MENU_BG)
+    click(stream, 100, 434)  # The System category opens its submenu.
+    wait_for_screen(stream, ppm, 'System submenu', lambda im: im.getpixel((390, 440)) == MENU_BG)
+    click(stream, 300, 440)  # Computer in the submenu.
 
     def window():
         wait_for_screen(stream, ppm, 'system window',
                         lambda im: card(im.getpixel((196, 250))) and
-                        im.getpixel((193, 156)) == EDGE)
+                        im.getpixel((193, 156)) == EDGE_SOFT)
 
     window()
     computer = desktop_client(vm, 'Computer', native=native)
@@ -464,12 +468,12 @@ def desktop_controls(vm, stream, ppm, *, native=False):
     qmp(stream, 'input-send-event', events=pointer(403, 172))
     wait_for_screen(stream, ppm, 'window moved by dragging its title',
                     lambda im: card(im.getpixel((246, 285))) and
-                    im.getpixel((196, 250)) == (33, 66, 116))
+                    im.getpixel((196, 250)) == (19, 41, 52))
     button['data']['down'] = False
     qmp(stream, 'input-send-event', events=[button])
     sleep(0.1)
     key(stream, 'esc')
-    click(stream, 78, 280)
+    click(stream, 81, 158)
     wait_for_screen(stream, ppm, 'gradient choices',
                     lambda im: im.getpixel((205, 240)) == BLUE)
     desktop_client(vm, 'Computer', False)
@@ -495,11 +499,11 @@ def check_artwork(vm, stream, ppm):
 
     # Each application needs its own full-color icon on the neutral taskbar.
     def colorful(image, center):
-        tile = image.crop((center - 16, 553, center + 16, 585))
+        tile = image.crop((center - 16, 563, center + 16, 595))
         return sum(max(rgb) - min(rgb) > 50 for rgb in tile.getdata()) > 35
 
     wait_for_screen(stream, ppm, 'color application icons',
-                    lambda im: all(colorful(im, 171 + 42 * i) for i in range(len(APPS))))
+                    lambda im: all(colorful(im, 124 + 34 * i) for i in range(len(APPS))))
 
 
 def check_browser(vm, stream, ppm, *, native=False, net=False):
@@ -517,11 +521,11 @@ def check_browser(vm, stream, ppm, *, native=False, net=False):
     type_keys(stream, 'nonexistent.invalid\n')
     screen('browser load failure',
            lambda im: RED in im.crop((146, 489, 640, 506)).getdata())
-    click(stream, 741, 66)  # Close the window and drop the client.
+    click(stream, 755, 76)  # Close the window and drop the client.
     desktop(stream, ppm)
     desktop_client(vm, 'Browser', False)
     # The grid shortcut in the third column opens the same window.
-    click(stream, 350, 305)
+    click(stream, 81, 523)
     desktop_client(vm, 'Browser', native=native)
     key(stream, 'esc')
     desktop(stream, ppm)
@@ -539,7 +543,7 @@ def check_browser(vm, stream, ppm, *, native=False, net=False):
                      b'</style></head><body>'
                      b'<h1>STYLED-HEADING</h1>'
                      b'<p>MINI-LOCAL-PAGE</p></body></html>') as host:
-            click(stream, 350, 305)
+            click(stream, 81, 523)
             desktop_client(vm, 'Browser', native=native)
             type_keys(stream, 'http://' + host.decode() + '/\n')
             screen('browser local page',
@@ -550,7 +554,7 @@ def check_browser(vm, stream, ppm, *, native=False, net=False):
                        for px in im.crop((146, 149, 640, 300)).getdata()) and
                    any(px == (255, 204, 0)
                        for px in im.crop((146, 149, 640, 489)).getdata()))
-            click(stream, 741, 66)
+            click(stream, 755, 76)
             desktop(stream, ppm)
             desktop_client(vm, 'Browser', False)
         # Stage 2: an inline <script> drives the DOM. The background, the
@@ -565,7 +569,7 @@ def check_browser(vm, stream, ppm, *, native=False, net=False):
                      b"t.style.color='#ffcc00';"
                      b"t.style.fontSize='28px';"
                      b"</script></body></html>") as host:
-            click(stream, 350, 305)
+            click(stream, 81, 523)
             desktop_client(vm, 'Browser', native=native)
             type_keys(stream, 'http://' + host.decode() + '/\n')
             screen('browser scripted page',
@@ -574,7 +578,7 @@ def check_browser(vm, stream, ppm, *, native=False, net=False):
                        if px == (0x12, 0x34, 0x56)) > 500 and
                    sum(1 for px in im.crop((146, 149, 640, 489)).getdata()
                        if px == (255, 204, 0)) > 200)
-            click(stream, 741, 66)
+            click(stream, 755, 76)
             desktop(stream, ppm)
             desktop_client(vm, 'Browser', False)
     print('OK: Browser window, address entry, failed load, grid shortcut')
@@ -825,7 +829,7 @@ def check_studio(vm, stream, ppm, *, native=False):
     exposed = (305, 110, 575, 400)
     right = pixels(ppm, exposed)
     key(stream, 'meta_l')
-    screen('menu over paused scene', lambda im: card(im.getpixel((270, 348))) and
+    screen('menu over paused scene', lambda im: im.getpixel((200, 350)) == MENU_BG and
            im.crop(exposed).tobytes() == right)
     key(stream, 'esc')
     screen('restored scene', lambda im: im.crop(view).tobytes() == robot)
@@ -854,11 +858,9 @@ def check_studio(vm, stream, ppm, *, native=False):
 
 
 def prompt(stream, ppm, y=131, root=False):
-    badge = DANGER if root else PAPER
     cursor = 245 if root else 255
     wait_for_screen(stream, ppm, ('root' if root else 'guest') + ' PTY prompt',
-                    lambda im: (im.getpixel((688, 550)) == badge if root
-                                else paper(im.getpixel((688, 550)))) and
+                    lambda im: im.getpixel((686, 572)) == (DANGER if root else BAR_BG) and
                     im.getpixel((760, 105)) == BLACK and im.getpixel((cursor, y)) == WHITE)
 
 
@@ -884,7 +886,7 @@ def check_apps(vm, stream, ppm, lang):
     type_keys(stream, '>>u\n')
     prompt(stream, ppm, 171)
     check_file(b'u')
-    click(stream, 710, 44)  # Minimize without hanging up the shell.
+    click(stream, 683, 54)  # Minimize without hanging up the shell.
     desktop(stream, ppm)
 
     def row():
@@ -1448,10 +1450,8 @@ def processes(vm, root, background=False, terminal=True, app=False, *, native=Fa
 
 
 def files_home(stream, ppm, root):
-    badge = DANGER if root else PAPER
     wait_for_screen(stream, ppm, 'fresh home and empty clipboard',
-                    lambda im: (im.getpixel((688, 550)) == badge if root
-                                else paper(im.getpixel((688, 550)))) and
+                    lambda im: im.getpixel((686, 572)) == (DANGER if root else BAR_BG) and
                     off_face(im.getpixel((694, 105))) and im.getpixel((161, 156)) == BUTTON_MARK and
                     im.getpixel((580, 177)) == HIGHLIGHT)
 
@@ -1468,7 +1468,7 @@ def check_root_app(vm, stream, ppm):
     def confirm():
         key(stream, 'ctrl', 'ret')
         screen('confirm running as root', lambda im: risk_face(im.getpixel((500, 355))) and
-               im.getpixel((688, 550)) == DANGER)
+               im.getpixel((686, 572)) == DANGER)
 
     key(stream, 'ctrl', 'l')
     type_keys(stream, '/home/guest/Apps/Calc.exe\n')
@@ -1536,12 +1536,12 @@ def check_access(vm, stream, ppm):
     type_keys(stream, 'su\n')
     screen('root consent question',
            lambda im: WHITE in im.crop((175, 187, 782, 447)).getdata() and
-           paper(im.getpixel((688, 550))))
+           im.getpixel((686, 572)) == BAR_BG)
     type_keys(stream, 'n\n')
     type_keys(stream, 'on\n')
     screen('root consent question again',
            lambda im: WHITE in im.crop((300, 246, 782, 447)).getdata() and
-           paper(im.getpixel((688, 550))))
+           im.getpixel((686, 572)) == BAR_BG)
     type_keys(stream, 'y\n')
     prompt(stream, ppm, root=True)
     files(True)
@@ -1572,7 +1572,7 @@ def check_access(vm, stream, ppm):
     processes(vm, False)
     key(stream, 'esc')
     taskbar(stream, 'files')
-    click(stream, 765, 45)  # Close Files, even if the refresh is still underway.
+    click(stream, 779, 54)  # Close Files, even if the refresh is still underway.
     desktop(stream, ppm)
     no_ptys(vm)
     require(vm, b'[ ! -w /etc ]')
@@ -1593,7 +1593,7 @@ def check_restarts(vm, stream, ppm, args):
         click(stream, 56, 570)
         # The tablet rounds the position down by a pixel, so aim at the
         # middle of the row rather than its top edge.
-        click(stream, 136, 471)
+        click(stream, 114, 486)
         wait_for_screen(stream, ppm, 'Quick restart selected',
                         lambda im: im.getpixel((159, 205)) == BUTTON_MARK and
                         face(im.getpixel((408, 470))))
@@ -1656,7 +1656,7 @@ def check_restarts(vm, stream, ppm, args):
     require(vm, b'[ -f /etc/again ] && [ ! -w /etc/again ]')
 
     # Closing Files as the only privileged app must revoke the saved role.
-    click(stream, 765, 45)
+    click(stream, 779, 54)
     desktop(stream, ppm)
     restart(full=retained, root=False)
     taskbar(stream, 'terminal')
@@ -1680,7 +1680,7 @@ def check_restarts(vm, stream, ppm, args):
         require(vm, b'[ ! -e /Apps/Computer.exe ] && [ -s /Apps/hold ]')
         taskbar(stream, 'computer')
         wait_for_screen(stream, ppm, 'missing Computer.exe',
-                        lambda im: RED in im.crop((220, 220, 640, 260)).getdata())
+                        lambda im: RED in im.crop((220, 240, 640, 280)).getdata())
         desktop_client(vm, 'Computer', False)
         taskbar(stream, 'terminal')
         type_keys(stream, 'mv /Apps/hold /Apps/Computer.exe\n')
@@ -1698,7 +1698,7 @@ def check_restarts(vm, stream, ppm, args):
     require(vm, b'[ ! -e /bin/fileops ] && [ -x /bin/worker ]')
     taskbar(stream, 'files')
     files_home(stream, ppm, True)
-    click(stream, 765, 45)
+    click(stream, 779, 54)
     desktop(stream, ppm)
     taskbar(stream, 'files')
     reason = (350, 277, 763, 320)
@@ -1754,12 +1754,12 @@ def check_recovery(vm, stream, ppm):
     key(stream, 'f7')
     wait_for_screen(stream, ppm, 'back from offline mode',
                     lambda im: im.getpixel((760, 105)) == BLACK and
-                    im.getpixel((688, 550)) == DANGER)
+                    im.getpixel((686, 572)) == DANGER)
     desktop_client(vm, 'Network', False)
     # The PE exists and is valid but belongs to a different application.
     taskbar(stream, 'computer')
     wait_for_screen(stream, ppm, 'mismatched system PE rejected',
-                    lambda im: RED in im.crop((220, 220, 640, 260)).getdata())
+                    lambda im: RED in im.crop((220, 240, 640, 280)).getdata())
     desktop_client(vm, 'Computer', False)
     taskbar(stream, 'terminal')
     type_keys(stream, 'mv c Computer.exe\n')
@@ -1775,7 +1775,7 @@ def check_recovery(vm, stream, ppm):
     desktop(stream, ppm)
     taskbar(stream, 'files')
     files_home(stream, ppm, False)
-    click(stream, 765, 45)
+    click(stream, 779, 54)
     desktop(stream, ppm)
     taskbar(stream, 'importer')
     wait_for_screen(stream, ppm, 'Import without wibo',

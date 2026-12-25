@@ -709,7 +709,7 @@ static void sample(struct rect r)
 		unsigned int a = 0;
 		uint32_t *row = patch[i];
 
-		if (!translated || y >= px(540)) {
+		if (!translated || y >= px(BAR_Y)) {
 			memcpy(row, &frame[y][r.x], r.w * 4);
 			continue;
 		}
@@ -746,8 +746,8 @@ void slide_window(struct rect to)
 
 	if (x + w > fb_width)
 		x = fb_width - w;
-	if (y + h > px(540))
-		y = px(540) - h;
+	if (y + h > px(BAR_Y))
+		y = px(BAR_Y) - h;
 	fb_present(&frame[snapshot.y][snapshot.x], x, y, w, h, FB_MOVE, old.x, old.y);
 	placed = RECT(x, y, w, h);
 	translated = repaint_pointer = true;

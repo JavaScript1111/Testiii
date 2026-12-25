@@ -9,9 +9,9 @@ from PIL import Image, ImageDraw, ImageFont
 
 WIDTHS = (800, 1024)
 PALETTES = {
-    'Ocean': (0x14234b, 0x28548c, 0x258399),
-    'Sunset': (0x321d50, 0x75395f, 0xa95248),
-    'Graphite': (0x242424, 0x414141, 0x6a6a6a),
+    'Ocean': (0x0e1c24, 0x15303d, 0x1e4b5c),
+    'Sunset': (0x241528, 0x4a2a4e, 0x7a4632),
+    'Graphite': (0x161616, 0x262626, 0x3a3a3a),
 }
 # The ISO can be browsed without booting. Export the same artwork that
 # supplies the panel's compiled masks; no screenshots or mock windows.
@@ -238,6 +238,54 @@ draw.rounded_rectangle((28, 5, 68, 33), radius=8, fill=0, outline=255, width=8)
 for y in (48, 65):
     draw.line((33, y, 63, y), 255, 7)
 icon('paste', image)
+
+# Start menu categories and shell glyphs.
+image = Image.new('L', (96, 96))
+draw = ImageDraw.Draw(image)
+draw.rounded_rectangle((8, 28, 88, 84), radius=8, fill=255)
+draw.rounded_rectangle((34, 10, 62, 34), radius=5, outline=255, width=8)
+draw.rectangle((8, 50, 88, 58), fill=0)
+draw.rectangle((42, 46, 54, 62), fill=0)
+icon('tools', image)
+
+image = Image.new('L', (96, 96))
+draw = ImageDraw.Draw(image)
+draw.polygon([(28, 16), (82, 48), (28, 80)], 255)
+icon('play', image)
+
+image = Image.new('L', (96, 96))
+draw = ImageDraw.Draw(image)
+for y in (22, 47, 72):
+    draw.line((14, y, 82, y), 255, 9)
+for x, y in [(34, 22), (62, 47), (44, 72)]:
+    draw.rounded_rectangle((x - 8, y - 14, x + 8, y + 14), radius=5, fill=255)
+icon('sliders', image)
+
+image = Image.new('L', (96, 96))
+draw = ImageDraw.Draw(image)
+draw.rounded_rectangle((22, 22, 74, 74), radius=10, outline=255, width=8)
+draw.rounded_rectangle((38, 38, 58, 58), radius=4, fill=255)
+for p in (34, 62):
+    draw.line((p, 8, p, 22), 255, 8)
+    draw.line((p, 74, p, 88), 255, 8)
+    draw.line((8, p, 22, p), 255, 8)
+    draw.line((74, p, 88, p), 255, 8)
+icon('chip', image)
+
+image = Image.new('L', (128, 96))
+draw = ImageDraw.Draw(image)
+draw.rounded_rectangle((6, 18, 122, 82), radius=10, outline=255, width=8)
+for y in (34, 52):
+    for x in range(20, 112, 18):
+        draw.rectangle((x, y, x + 10, y + 8), fill=255)
+draw.rectangle((44, 68, 84, 76), fill=255)
+icon('keyboard', image, 2 / 3)
+
+image = Image.new('L', (128, 104))
+draw = ImageDraw.Draw(image)
+draw.rounded_rectangle((6, 22, 122, 92), radius=10, fill=255)
+draw.rounded_rectangle((6, 6, 62, 34), radius=6, fill=255)
+icon('folder_icon', image)
 
 # Tilted meridians, parallels and a satellite orbit.
 image = Image.new('L', (1120, 800))
