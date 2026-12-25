@@ -886,7 +886,7 @@ def check_apps(vm, stream, ppm, lang):
     type_keys(stream, '>>u\n')
     prompt(stream, ppm, 171)
     check_file(b'u')
-    click(stream, 683, 54)  # Minimize without hanging up the shell.
+    click(stream, 710, 44)  # Minimize without hanging up the shell.
     desktop(stream, ppm)
 
     def row():
