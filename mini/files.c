@@ -501,7 +501,7 @@ static void dialog(enum file_action action)
 		memcpy(request.from, path, sizeof(path));
 		replace = true;
 	} else if (action == NEW_APP) {
-		memcpy(request.name, "app.lua", sizeof("app.lua"));
+		memcpy(request.name, "app.js", sizeof("app.js"));
 		replace = true;
 	}
 }
@@ -618,7 +618,7 @@ static void submit_dialog(void)
 	}
 	if (view == NEW_APP) {
 		if (!strchr(request.name, '.') && strlen(request.name) + 4 < sizeof(request.name))
-			strcat(request.name, ".lua");
+			strcat(request.name, ".js");
 		/* A new .exe starts as editable C, not a renamed text file. */
 		if (exe_name(request.name) && strlen(request.name) > 4)
 			memcpy(strrchr(request.name, '.'), ".c", sizeof(".c"));
@@ -928,6 +928,9 @@ static void draw_list(struct rect area)
 		artwork(places[i].image, r.x + 29, cy, SMALL_ICON);
 		text(DETAIL, r.x + 51, cy, BUTTON_TEXT, L"%ls", tr(places[i].label));
 	}
+	/* A darker inset behind the listing: the middle of the window
+	 * reads as a sunken panel against the toolbar and sidebar. */
+	border(at(area, RECT(176, 58, 464, 274)), 8, 1, EDGE, PAPER);
 	text(DETAIL, x + 227, y + 72, GRAY, tr(UI_NAME));
 	text(DETAIL, x + 514, y + 72, GRAY, tr(UI_SIZE));
 	for (int i = 0; i < ROWS && first + i < folder.count; i++)

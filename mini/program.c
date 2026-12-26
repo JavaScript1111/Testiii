@@ -202,7 +202,7 @@ static void draw_canvas(int x, int y)
 			box(r, 0, w->color);
 		} else if (w->type == BUTTON) {
 			wchar_t label[128];
-			/* Lua can override the default light button with a custom RGB. */
+			/* JS can override the default light button with a custom RGB. */
 			uint32_t luma = 299 * (w->color >> 16) + 587 * (w->color >> 8 & 255) +
 					114 * (w->color & 255);
 			uint32_t fg = luma >= 140000 ? BUTTON_INK : WHITE;

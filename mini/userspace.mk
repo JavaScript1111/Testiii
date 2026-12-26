@@ -38,19 +38,12 @@ $(WORK)/panel: $(panel_objs) $(qjs_objs) $(HOSTAP)/wpa_supplicant/libwpa_client.
 
 $(obj)/gpu.o: panel_flags += -I$(WORK)/linux/usr/include
 
-# Upstream CLI with one statically registered module for the app canvas.
-lua := $(WORK)/lua-5.4.8
-lua_objs := $(obj)/onelua.o $(obj)/lua.o $(obj)/luaui.o
-$(obj)/luaui.o: panel_flags += -I$(lua)
+# Standalone JS CLI reusing the browser's QuickJS core, with one
+# statically registered module for the app canvas.
+$(obj)/jsui.o: panel_flags += -I$(qjs)
 
-$(obj)/onelua.o: $(lua)/onelua.c $(rules) | $(obj)
-	$(compile) -Os -DLUA_USE_POSIX -DMAKE_LIB
-
-$(obj)/lua.o: $(lua)/lua.c $(rules) | $(obj)
-	$(compile) -Os -DLUA_USE_POSIX -DluaL_openlibs=mini_openlibs
-
-$(WORK)/lua: $(lua_objs)
-	musl-gcc -static -s -Wl,--gc-sections $^ -lm -o $@
+$(WORK)/js: $(obj)/jsui.o $(qjs_objs)
+	musl-gcc -static -s -flto -Wl,--gc-sections $^ -pthread -lm -o $@
 
 # Same controllers as the PE build, in a separate static x86-64 process.
 # Give each translation unit its own entry point, never link it into panel.
@@ -83,5 +76,5 @@ $(obj)/glfw-%.o: $(GLFW)/src/%.c $(rules) | $(obj)
 $(obj)/%.o: mini/%.c $(rules) | $(obj)
 	$(compile) $(panel_flags)
 
--include $(panel_objs:.o=.d) $(nl_objs:.o=.d) $(obj)/fileops.d $(obj)/winapp.d $(lua_objs:.o=.d)
+-include $(panel_objs:.o=.d) $(nl_objs:.o=.d) $(obj)/fileops.d $(obj)/winapp.d $(obj)/jsui.d
 -include $(obj)/deskapp.d $(controllers:.o=.d)

@@ -677,22 +677,22 @@ def check_broken(vm, stream, ppm):
     if b'\n0\n' not in output:
         raise RuntimeError('The elevated shell is not root: ' +
                            output.decode(errors='replace')[:160])
-    # lua, not fileops: the worker process makes fileops ETXTBSY for
+    # js, not fileops: the worker process makes fileops ETXTBSY for
     # any write-open (the captured error was "Text file busy").
-    console(vm, b'cp /bin/lua /tmp/lua.good')
+    console(vm, b'cp /bin/js /tmp/js.good')
     # The whole scenario runs from a script written over the serial
     # console: typed GUI lines lose their tails under load (a truncated
     # printf silently exited 0 without touching the file), so the root
     # shell only has to start one short command.
     script = [
-        'printf X > /bin/lua',
+        'printf X > /bin/js',
         '/etc/integrity',
         'test -e /run/system-broken',
         'echo $? > /tmp/gs; chmod 644 /tmp/gs',
         'ls -la /run > /tmp/runls; chmod 644 /tmp/runls',
         'sleep 25',
-        'cp /tmp/lua.good /bin/lua',
-        'chmod 755 /bin/lua',
+        'cp /tmp/js.good /bin/js',
+        'chmod 755 /bin/js',
         '/etc/integrity',
         'echo ok > /tmp/ir; chmod 644 /tmp/ir',
     ]
@@ -758,9 +758,9 @@ def check_broken(vm, stream, ppm):
     # sticky: the unprivileged serial console cannot remove it, and
     # nothing after this check reads it.
     output = console(vm, b'test ! -f /run/system-broken && '
-                         b'[ "$(sha256sum < /bin/lua)" = '
-                         b'"$(sha256sum < /tmp/lua.good)" ] && '
-                         b'rm -f /tmp/lua.good; echo rc=$?')
+                         b'[ "$(sha256sum < /bin/js)" = '
+                         b'"$(sha256sum < /tmp/js.good)" ] && '
+                         b'rm -f /tmp/js.good; echo rc=$?')
     if b'\nrc=0\n' not in output:
         raise diagnosed(output.decode(errors='replace')[:180])
     print('OK: damaged system fails into the red screen and recovers')
@@ -963,14 +963,14 @@ def check_apps(vm, stream, ppm, lang):
     check_file(b'Downloads/w')  # No deletion before confirmation.
     key(stream, 'ret')
     screen('empty folder', lambda im: im.getpixel((161, 242)) == BUTTON_MARK and
-           card(im.getpixel((580, 177))))
+           paper(im.getpixel((580, 177))))
     require(vm, b'[ ! -e Documents/u ] && [ ! -e Downloads/v ] && [ ! -e Downloads/w ]')
     key(stream, 'ctrl', 'n')
     type_keys(stream, 'd\n')
     row()
     key(stream, 'ret')
     screen('new folder', lambda im: face(im.getpixel((301, 242))) and
-           card(im.getpixel((580, 177))))
+           paper(im.getpixel((580, 177))))
     key(stream, 'insert')
     type_keys(stream, 'a\n')
     row()
@@ -1004,7 +1004,7 @@ def check_apps(vm, stream, ppm, lang):
     screen('recursive delete', lambda im: risk_face(im.getpixel((498, 343))))
     click(stream, 572, 356)
     screen('tree removed', lambda im: im.getpixel((161, 242)) == BUTTON_MARK and
-           card(im.getpixel((580, 177))))
+           paper(im.getpixel((580, 177))))
     require(vm, b'[ ! -e Downloads/d ] && [ -f Documents/keep ] && [ -f Documents/moved/new ]')
     place(328)  # The file worker must not be able to create files in /etc.
     key(stream, 'insert')
@@ -1284,36 +1284,36 @@ def check_workspace(vm, stream, ppm):
     listing()
     require(vm, b'[ "$(cat many/z)" = external ]')
 
-    # Launch is always explicit. Test actual canvas input and a real Lua
+    # Launch is always explicit. Test actual canvas input and a real JS
     # process on its own PTY, not just a pre-rendered sample window.
     address('/home/guest/Apps')
     listing()
     click(stream, 398, 446)  # + App
     type_keys(stream, 'demo\n')
     source()
-    require(vm, b'[ -x Apps/demo.lua ] && [ ! -e Apps/out ] && '
+    require(vm, b'[ -x Apps/demo.js ] && [ ! -e Apps/out ] && '
             b'[ ! -w /sys/fs/cgroup/apps/cgroup.kill ]')
     key(stream, 'ctrl', 'ret')
     label = (390, 195, 535, 235)
-    screen('Lua canvas', lambda im: face(im.getpixel((315, 281))) and
+    screen('JS canvas', lambda im: face(im.getpixel((315, 281))) and
            program_button(im, risk_face) and INK in im.crop(label).getdata())
     initial = pixels(ppm, label)
     click(stream, 372, 298)
-    screen('Lua counter click', lambda im: im.crop(label).tobytes() != initial)
+    screen('JS counter click', lambda im: im.crop(label).tobytes() != initial)
     rows = [line.split() for line in console(vm, b'ps').splitlines()]
-    if not any(row[1:2] == [b'guest'] and row[4:5] == [b'/bin/lua'] for row in rows):
-        raise RuntimeError('No guest Lua process')
+    if not any(row[1:2] == [b'guest'] and row[4:5] == [b'/bin/js'] for row in rows):
+        raise RuntimeError('No guest JS process')
     key(stream, 'esc')
     source()
     key(stream, 'ctrl', 'a')
-    type_keys(stream, 'print(6*7)\nos.execute("id>out")\n')
+    type_keys(stream, 'print(6*7)\nsh("id>out")\n')
     # The tablet and PS/2 keyboard are separate devices. Don't let a click
     # overtake the final Enter on an emulated, heavily loaded display.
     screen('third line caret', lambda im: im.getpixel((224, 192)) == WHITE and
            code_bg(im.getpixel((158, 391))))
     click(stream, 604, 101)  # Save
-    screen('Lua source saved', lambda im: BLUE in im.crop((391, 439, 540, 465)).getdata())
-    require(vm, b'[ "$(head -n 1 Apps/demo.lua)" = "print(6*7)" ] && [ ! -e Apps/out ]')
+    screen('JS source saved', lambda im: BLUE in im.crop((391, 439, 540, 465)).getdata())
+    require(vm, b'[ "$(head -n 1 Apps/demo.js)" = "print(6*7)" ] && [ ! -e Apps/out ]')
     click(stream, 722, 101)  # Run
     result()
     require(vm, b'grep -q "uid=1000(guest) gid=1000(guest)" Apps/out')
@@ -1323,7 +1323,7 @@ def check_workspace(vm, stream, ppm):
     type_keys(stream, 'print(')
     key(stream, 'ctrl', 'ret')  # Save, then surface the interpreter's real error.
     result(error=True)
-    screen('Lua syntax error on PTY', lambda im: WHITE in im.crop((166, 139, 540, 165)).getdata())
+    screen('JS syntax error on PTY', lambda im: WHITE in im.crop((166, 139, 540, 165)).getdata())
     key(stream, 'esc')
     key(stream, 'esc')
     listing()
@@ -1416,7 +1416,7 @@ def check_workspace(vm, stream, ppm):
     print('OK: PE preview and replacement, C build, no clobber, Win32 PTY, exit and stop')
     key(stream, 'esc')
     desktop(stream, ppm)
-    print('OK: system mounts, binary, large folder, UTF-8 edits, conflict, Lua GUI, PTY and exit')
+    print('OK: system mounts, binary, large folder, UTF-8 edits, conflict, JS GUI, PTY and exit')
 
 
 def ptys(vm):
@@ -1498,7 +1498,7 @@ def check_root_app(vm, stream, ppm):
     screen('home of root', lambda im: im.getpixel((161, 156)) == BUTTON_MARK)
     key(stream, 'ret')  # /root/Apps
     screen('empty Apps', lambda im: face(im.getpixel((301, 156))) and
-           card(im.getpixel((580, 177))))
+           paper(im.getpixel((580, 177))))
     key(stream, 'ctrl', 'p')
     type_keys(stream, 'proof.sh\n')
     source()

@@ -136,8 +136,6 @@ fetch hostap-2.12.2 https://codeload.github.com/sailfishos-mirror/hostap/tar.gz/
 	3446594cb40a82efbe64aa34b30254fd140e68b4e48a51de08a062c4ec8f7064
 fetch libnl-tiny https://codeload.github.com/openwrt/libnl-tiny/tar.gz/40493a655d8caa2ccf5206dde1e733abe2920432 \
 	a3f0456006b72352f0ccc9a653eb2428a03bc3ff3c6987a858b0c060ac19b181
-fetch lua-5.4.8 https://codeload.github.com/lua/lua/tar.gz/refs/tags/v5.4.8 \
-	d85b70a65f43c5d2254944d58d625e822c8e2e10d9c6a3bd9b5b657e46376a19
 fetch tcc-mob https://codeload.github.com/TinyCC/tinycc/tar.gz/f830a1697e159056b75de40a60464bc43ee670a3 \
 	7e7bffb841e3753d9f90bdb07bfcbaca88373dcfc85f4e49205ce9add942ebb2
 fetch wibo-1.2.0 https://codeload.github.com/decompals/wibo/tar.gz/refs/tags/1.2.0 \
@@ -214,18 +212,13 @@ CFLAGS="${flags[*]}" make -s -C "$wpa" -j"$jobs" CC=musl-gcc PKG_CONFIG=true \
 	--eval="wpa_supplicant: $nl/libnl-tiny.a" \
 	LDFLAGS="-static -s -Wl,--gc-sections -L$nl" QUIET=1 wpa_supplicant libwpa_client.a
 
-echo '3/4  GLFW, DRM, Lua and Win32'
+echo '3/4  GLFW, DRM, JS and Win32'
 ./mini/win32.sh "$work" "$jobs"
 # Export the same DRM ABI that the guest kernel implements, even if the
 # build host has neither libdrm-dev nor a GPU. No install into /usr.
 kmake=(make -s -j"$jobs" ARCH=x86_64 O="$kernel" LOCALVERSION=)
 "${kmake[@]}" headers
-"${userspace[@]}" "$work/panel" "$work/deskapp" "$work/fileops" "$work/winapp" "$work/lua"
-sed -n '/^\* Copyright (C) 1994-/,/^\*\+\/$/ { /^\*\+\/$/d; s/^\* \?//p; }' \
-	"$work/lua-5.4.8/lua.h" > "$work/Lua-LICENSE.new"
-grep -q 'THE SOFTWARE IS PROVIDED' "$work/Lua-LICENSE.new"
-update_input "$work/Lua-LICENSE"
-
+"${userspace[@]}" "$work/panel" "$work/deskapp" "$work/fileops" "$work/winapp" "$work/js"
 # Use only enabled Mozilla roots supplied by the distribution. Never import
 # the builder's local trust anchors, OpenSSL config or private key directory.
 dpkg-query -L ca-certificates | sed -n 's|^/usr/share/ca-certificates/\(mozilla/.*\.crt\)$|\1|p' |
@@ -238,7 +231,7 @@ update_input "$work/cert.pem"
 
 # Kbuild generates the initramfs (including /dev/console) without root or cpio.
 # Give the user copies separate inodes and dependencies from the templates.
-install -C -m 0644 mini/Counter.lua mini/Hello.sh "$work/"
+install -C -m 0644 mini/Counter.js mini/Hello.sh "$work/"
 
 # The only dynamically linked guest programs are OpenSSL and wibo. Ship
 # their runtime under Corex paths and rewrite the loader name in place
@@ -274,14 +267,14 @@ dir /Import 0755 0 0
 dir /home 0755 0 0
 dir /home/guest 0700 1000 1000
 dir /home/guest/Apps 0700 1000 1000
-file /home/guest/Apps/Counter.lua $work/Counter.lua 0700 1000 1000
+file /home/guest/Apps/Counter.js $work/Counter.js 0700 1000 1000
 file /home/guest/Apps/Hello.sh $work/Hello.sh 0700 1000 1000
 dir /home/guest/Documents 0700 1000 1000
 dir /home/guest/Downloads 0700 1000 1000
 dir /usr 0755 0 0
 dir /usr/share 0755 0 0
 dir /usr/share/mini 0755 0 0
-file /usr/share/mini/Counter.lua $root/mini/Counter.lua 0644 0 0
+file /usr/share/mini/Counter.js $root/mini/Counter.js 0644 0 0
 file /usr/share/mini/Hello.sh $root/mini/Hello.sh 0644 0 0
 dir /usr/share/icons 0755 0 0
 dir /usr/share/icons/mini 0755 0 0
@@ -329,8 +322,7 @@ file /bin/panel $work/panel 0755 0 0
 file /bin/deskapp $work/deskapp 0755 0 0
 file /bin/fileops $work/fileops 0755 0 0
 file /bin/winapp $work/winapp 0755 0 0
-file /bin/lua $work/lua 0755 0 0
-file /etc/Lua-LICENSE $work/Lua-LICENSE 0644 0 0
+file /bin/js $work/js 0755 0 0
 file /bin/wpa_supplicant $wpa/wpa_supplicant 0755 0 0
 EOF
 cat "$work/win32.list" >> "$list"

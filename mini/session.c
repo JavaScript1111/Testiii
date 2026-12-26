@@ -98,7 +98,7 @@ static void run_program(const struct program *app, bool root)
 			errno = EPERM;
 			return;
 		}
-		close(4); /* Windows console apps do not speak the Lua UI protocol. */
+		close(4); /* Windows console apps do not speak the JS UI protocol. */
 	}
 	umask(077);
 	if (setenv("HOME", root ? "/root" : "/home/guest", 1) || setenv("USER", user, 1) ||
