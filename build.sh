@@ -136,6 +136,10 @@ fetch hostap-2.12.2 https://codeload.github.com/sailfishos-mirror/hostap/tar.gz/
 	3446594cb40a82efbe64aa34b30254fd140e68b4e48a51de08a062c4ec8f7064
 fetch libnl-tiny https://codeload.github.com/openwrt/libnl-tiny/tar.gz/40493a655d8caa2ccf5206dde1e733abe2920432 \
 	a3f0456006b72352f0ccc9a653eb2428a03bc3ff3c6987a858b0c060ac19b181
+# Lua sources only for the Win32 Lua.exe test fixture in win32.sh;
+# the guest itself runs JavaScript (/bin/js), not Lua.
+fetch lua-5.4.8 https://codeload.github.com/lua/lua/tar.gz/refs/tags/v5.4.8 \
+	d85b70a65f43c5d2254944d58d625e822c8e2e10d9c6a3bd9b5b657e46376a19
 fetch tcc-mob https://codeload.github.com/TinyCC/tinycc/tar.gz/f830a1697e159056b75de40a60464bc43ee670a3 \
 	7e7bffb841e3753d9f90bdb07bfcbaca88373dcfc85f4e49205ce9add942ebb2
 fetch wibo-1.2.0 https://codeload.github.com/decompals/wibo/tar.gz/refs/tags/1.2.0 \
