@@ -131,16 +131,19 @@ static void fill(struct rect r, int radius, uint32_t color)
 	}
 }
 
-/* The four large background families and their deeper stops; box() and
+/* The large background families and their deeper stops; box() and
  * border() turn them into vertical gradients automatically. */
 static bool bg_stops(uint32_t color, uint32_t *top, uint32_t *deep)
 {
 	switch (color) {
-	case CARD:     *top = CARD;     *deep = CARD_DEEP;     return true;
-	case PAPER:    *top = PAPER;    *deep = PAPER_DEEP;    return true;
-	case GRAY:     *top = GRAY;     *deep = GRAY_DEEP;     return true;
-	case PAGE_BG:  *top = PAGE_BG;  *deep = PAGE_BG_DEEP;  return true;
-	default:       return false;
+	case CARD:       *top = CARD;       *deep = CARD_DEEP;       return true;
+	case PAPER:      *top = PAPER;      *deep = PAPER_DEEP;      return true;
+	case GRAY:       *top = GRAY;       *deep = GRAY_DEEP;       return true;
+	case PAGE_BG:    *top = PAGE_BG;    *deep = PAGE_BG_DEEP;    return true;
+	case PANEL_BLUE: *top = PANEL_BLUE; *deep = PANEL_BLUE_DEEP; return true;
+	case WARN_BG:    *top = WARN_BG;    *deep = WARN_BG_DEEP;    return true;
+	case CODE_BG:    *top = CODE_BG;    *deep = CODE_BG_DEEP;    return true;
+	default:         return false;
 	}
 }
 

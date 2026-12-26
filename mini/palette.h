@@ -16,6 +16,15 @@
 #define GRAY_DEEP   0xc2c2c2
 #define PAGE_BG     0x1e2b47
 #define PAGE_BG_DEEP 0x182237
+/* Larger shell surfaces outside the four families above take the same
+ * vertical gradient: the selection-screen panel, the password
+ * warning box and the editor code surface. */
+#define PANEL_BLUE      0x2e4763
+#define PANEL_BLUE_DEEP 0x25394f
+#define WARN_BG         0x453117
+#define WARN_BG_DEEP    0x372712
+#define CODE_BG         0x1b2a42
+#define CODE_BG_DEEP    0x162235
 #define INK         0xffffff
 #define WHITE       0xffffff
 

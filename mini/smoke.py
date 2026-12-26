@@ -67,6 +67,21 @@ def paper(px):
     return r == g == b and 0x26 <= r <= 0x35
 
 
+def panel_blue(px):
+    r, g, b = px
+    return 0x25 <= r <= 0x2e and 0x39 <= g <= 0x47 and 0x4f <= b <= 0x63
+
+
+def warn_bg(px):
+    r, g, b = px
+    return 0x37 <= r <= 0x45 and 0x27 <= g <= 0x31 and 0x12 <= b <= 0x17
+
+
+def code_bg(px):
+    r, g, b = px
+    return 0x16 <= r <= 0x1b and 0x22 <= g <= 0x2a and 0x35 <= b <= 0x42
+
+
 def card(px):
     r, g, b = px
     return r == g == b and 0x3b <= r <= 0x49
@@ -351,8 +366,8 @@ def pixels(ppm, rect):
 
 def home(stream, ppm):
     return wait_for_screen(stream, ppm, 'connection choices',
-                           lambda im: im.getpixel((40, 258)) == (46, 71, 99) and
-                           im.getpixel((58, 212)) == (46, 71, 99) and
+                           lambda im: panel_blue(im.getpixel((40, 258))) and
+                           panel_blue(im.getpixel((58, 212))) and
                            face(im.getpixel((608, 87))) or on_face(im.getpixel((608, 87))))
 
 
@@ -1194,7 +1209,7 @@ def check_workspace(vm, stream, ppm):
                and any(face(px) for px in im.crop((710, 432, 767, 438)).getdata()))
 
     def source():
-        screen('editable document', lambda im: im.getpixel((158, 391)) == (27, 42, 66))
+        screen('editable document', lambda im: code_bg(im.getpixel((158, 391))))
 
     def program_button(im, match):
         return match(im.getpixel((675, 104)))
@@ -1295,7 +1310,7 @@ def check_workspace(vm, stream, ppm):
     # The tablet and PS/2 keyboard are separate devices. Don't let a click
     # overtake the final Enter on an emulated, heavily loaded display.
     screen('third line caret', lambda im: im.getpixel((224, 192)) == WHITE and
-           im.getpixel((158, 391)) == (27, 42, 66))
+           code_bg(im.getpixel((158, 391))))
     click(stream, 604, 101)  # Save
     screen('Lua source saved', lambda im: BLUE in im.crop((391, 439, 540, 465)).getdata())
     require(vm, b'[ "$(head -n 1 Apps/demo.lua)" = "print(6*7)" ] && [ ! -e Apps/out ]')
@@ -1463,7 +1478,7 @@ def check_root_app(vm, stream, ppm):
         wait_for_screen(stream, ppm, state, matches, probes=probes)
 
     def source():
-        screen('root script editor', lambda im: im.getpixel((158, 391)) == (27, 42, 66))
+        screen('root script editor', lambda im: code_bg(im.getpixel((158, 391))))
 
     def confirm():
         key(stream, 'ctrl', 'ret')
@@ -1942,7 +1957,7 @@ def online(vm, stream, ppm, folder, args):
         manual_form(stream, ppm, False)
         key(stream, 'f9')
         wait_for_screen(stream, ppm, 'open network warning',
-                        lambda im: im.getpixel((122, 323)) == (69, 49, 23))
+                        lambda im: warn_bg(im.getpixel((122, 323))))
         key(stream, 'f9')
         key(stream, 'tab')
         key(stream, 'a')
