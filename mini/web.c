@@ -104,7 +104,6 @@ static struct rect view_of(struct rect a);
 static struct rect go_of(struct rect a);
 static struct rect up_of(struct rect a);
 static struct rect down_of(struct rect a);
-static struct rect full_of(struct rect a);
 static void walk(struct node *n, const struct style *parent, int wrap);
 static void collect_sheet(const char *body, size_t n);
 
@@ -4530,10 +4529,6 @@ void web_click(int x, int y)
 	struct rect view = view_of(a);
 	int doc_y;
 
-	if (contains(full_of(a), x, y)) {
-		desktop_browser_fullscreen();
-		return;
-	}
 	if (!full) {
 		if (contains(go_of(a), x, y)) {
 			go();
@@ -4723,49 +4718,26 @@ static struct rect view_of(struct rect a)
 	return RECT(a.x + PAD, a.y + ADDR_H, a.w - 2 * PAD, a.h - ADDR_H - STATUS_H);
 }
 
-/* The fullscreen button keeps the top-right corner in both modes; the
- * other controls slide left to make room for it. */
-static struct rect full_of(struct rect a)
-{
-	return RECT(a.x + a.w - 54, a.y + 7, 42, BTN_H);
-}
-
+/* Toolbar controls hug the right edge; the fullscreen control lives
+ * in the window title bar with close/minimize/maximize. */
 static struct rect go_of(struct rect a)
 {
-	return RECT(a.x + a.w - 202, a.y + 7, 136, BTN_H);
+	return RECT(a.x + a.w - 148, a.y + 7, 136, BTN_H);
 }
 
 static struct rect up_of(struct rect a)
 {
-	return RECT(a.x + a.w - 310, a.y + 7, 42, BTN_H);
+	return RECT(a.x + a.w - 256, a.y + 7, 42, BTN_H);
 }
 
 static struct rect down_of(struct rect a)
 {
-	return RECT(a.x + a.w - 256, a.y + 7, 42, BTN_H);
-}
-
-/* Four corner brackets. Outward spreads them toward the screen edges,
- * inward pulls them together to leave fullscreen. */
-static void fullscreen_glyph(struct rect r, uint32_t color, bool inward)
-{
-	int cx = r.x + r.w / 2, cy = r.y + r.h / 2;
-	int o = inward ? 4 : 7;
-
-	box(RECT(cx - o, cy - o, 6, 2), 0, color);
-	box(RECT(cx - o, cy - o, 2, 6), 0, color);
-	box(RECT(cx + o - 6, cy - o, 6, 2), 0, color);
-	box(RECT(cx + o - 2, cy - o, 2, 6), 0, color);
-	box(RECT(cx - o, cy + o - 2, 6, 2), 0, color);
-	box(RECT(cx - o, cy + o - 6, 2, 6), 0, color);
-	box(RECT(cx + o - 6, cy + o - 2, 6, 2), 0, color);
-	box(RECT(cx + o - 2, cy + o - 6, 2, 6), 0, color);
+	return RECT(a.x + a.w - 202, a.y + 7, 42, BTN_H);
 }
 
 void web_draw(struct rect area)
 {
 	struct rect go = go_of(area), up = up_of(area), down = down_of(area);
-	struct rect full_btn = full_of(area);
 	struct rect view = view_of(area);
 	uint32_t fg;
 	const wchar_t *status;
@@ -4776,8 +4748,10 @@ void web_draw(struct rect area)
 		cur_h = area.h;
 	}
 	/* A different area is a different layout width: re-wrap the
-	 * document so the site fills the screen instead of the old window. */
-	if (state == WEB_OK && laid_w != cur_w) {
+	 * document so the site fills the screen instead of the old window.
+	 * While the window grows to its new size, wrapping at every
+	 * intermediate width just churns: defer to the final width. */
+	if (state == WEB_OK && laid_w != cur_w && !desktop_growing()) {
 		layout();
 		laid_w = cur_w;
 	}
@@ -4787,11 +4761,10 @@ void web_draw(struct rect area)
 	}
 	clamp_top();
 	if (full) {
-		/* The page covers the screen; only the exit button stays. */
+		/* The page covers the screen; the desktop draws the exit
+		 * button in the corner above us. */
 		paint_bg(RECT(area.x, area.y, area.w, area.h), 0, CARD,
 			 area.y - 52, area.h + 52);
-		fg = button_box(full_btn, 9, NORMAL_BUTTON);
-		fullscreen_glyph(full_btn, fg, true);
 	} else {
 		/* A partial redraw keeps the old frame; repaint the chrome so the
 		 * previous status and address never show through the new ones. */
@@ -4806,8 +4779,6 @@ void web_draw(struct rect area)
 		button_label(go, 9, NORMAL_BUTTON, BODY, tr(UI_PAGE_GO));
 		value(SMALL, area.x + 12, area.y + 23, up.x - area.x - 20, INK,
 		      address, true);
-		fg = button_box(full_btn, 9, NORMAL_BUTTON);
-		fullscreen_glyph(full_btn, fg, false);
 	}
 
 	box(view, 8, body_bg);

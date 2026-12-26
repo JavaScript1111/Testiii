@@ -102,6 +102,30 @@ static struct rect control(int i)
 	return RECT(window.x + window.w - 54 - 46 * i, window.y + 4, 46, 44);
 }
 
+/* The browser's fourth title-bar control. In fullscreen the window
+ * covers the screen and only this button stays, in the same corner. */
+static struct rect full_exit(void)
+{
+	return RECT(window.x + window.w - 54, window.y + 7, 42, 36);
+}
+
+/* Four corner brackets. Outward spreads them toward the edges to
+ * enter fullscreen, inward pulls them together to leave it. */
+static void fullscreen_glyph(struct rect r, uint32_t color, bool inward)
+{
+	int cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+	int o = inward ? 4 : 7;
+
+	box(RECT(cx - o, cy - o, 6, 2), 0, color);
+	box(RECT(cx - o, cy - o, 2, 6), 0, color);
+	box(RECT(cx + o - 6, cy - o, 6, 2), 0, color);
+	box(RECT(cx + o - 2, cy - o, 2, 6), 0, color);
+	box(RECT(cx - o, cy + o - 2, 6, 2), 0, color);
+	box(RECT(cx - o, cy + o - 6, 2, 6), 0, color);
+	box(RECT(cx + o - 6, cy + o - 2, 6, 2), 0, color);
+	box(RECT(cx + o - 2, cy + o - 6, 2, 6), 0, color);
+}
+
 static bool is_files_or_terminal(void)
 {
 	return opened == FILES || opened == TERMINAL;
@@ -417,6 +441,11 @@ void desktop_browser_fullscreen(void)
 	content = true;
 }
 
+bool desktop_growing(void)
+{
+	return anim_kind == ANIM_GROW;
+}
+
 /* The grow landed: apply the requested fullscreen state to the browser. */
 static void finish_grow(void)
 {
@@ -578,6 +607,10 @@ static void click_window(int x, int y)
 {
 	if (browser_full_on) {
 		/* The fullscreen browser owns the screen: no title bar. */
+		if (contains(full_exit(), x, y)) {
+			desktop_browser_fullscreen();
+			return;
+		}
 		if (client_active(opened)) {
 			x -= client().x;
 			y -= client().y;
@@ -587,7 +620,9 @@ static void click_window(int x, int y)
 		}
 		return;
 	}
-	if (contains(control(0), x, y)) {
+	if (opened == BROWSER && contains(control(3), x, y)) {
+		desktop_browser_fullscreen();
+	} else if (contains(control(0), x, y)) {
 		hide_window(true);
 	} else if (contains(control(1), x, y)) {
 		hide_window(false);
@@ -789,22 +824,29 @@ static void draw_window(const struct utsname *system)
 	int x = window.x, y = window.y, w = window.w;
 
 	if (browser_full_on) {
-		/* The page fills the screen; the browser keeps only its own
-		 * exit button in the top-right corner. */
+		/* The page fills the screen; only the exit button stays in
+		 * the top-right corner, where the title controls were. */
+		uint32_t fg;
+
 		if (client_active(opened))
 			draw_client();
 		else
 			center(BOLD, RECT(0, 200, WIDTH, 42), RED, tr(UI_CLIENT_FAILED));
+		fg = button_box(full_exit(), 9, NORMAL_BUTTON);
+		fullscreen_glyph(full_exit(), fg, true);
 		return;
 	}
 	border(window, 14, 1, EDGE, CARD);
 	artwork(items[opened].image, x + 30, y + 26, SMALL_ICON);
 	text(BOLD, x + 56, y + 26, INK, L"%ls", tr(items[opened].label));
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < (opened == BROWSER ? 4 : 3); i++) {
 		int cx = control(i).x + 23;
 
 		button_box(RECT(cx - 18, y + 8, 36, 36), 9, NORMAL_BUTTON);
-		if (i == 2) {
+		if (i == 3) {
+			/* Corner brackets: the browser fullscreen control. */
+			fullscreen_glyph(RECT(cx - 18, y + 8, 36, 36), BUTTON_TEXT, false);
+		} else if (i == 2) {
 			/* Hollow square: the fullscreen control. */
 			box(RECT(cx - 7, y + 18, 14, 2), 0, BUTTON_TEXT);
 			box(RECT(cx - 7, y + 32, 14, 2), 0, BUTTON_TEXT);
