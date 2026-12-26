@@ -46,8 +46,8 @@ countries. Указание авторства не передаёт прав н
   ca-certificates. Исходные данные, скрипты извлечения, список и применимые
   уведомления включены в комплект исходников. См. также LICENSES.txt.
 * Lua 5.4.8 — Copyright (C) 1994-2025 Lua.org, PUC-Rio. Лицензия MIT:
-  см. LICENSES.txt и /etc/Lua-LICENSE в системе. В /bin/lua к стандартной
-  библиотеке добавлен модуль mini для взаимодействия с окном приложения.
+  см. LICENSES.txt. Из исходников собирается только образец Win32
+  Lua.exe; гостевые скрипты выполняются на JavaScript (/bin/js).
 * Win32: wibo 1.2.0 (Ash Wolf & Decompals, MIT) и mimalloc (Microsoft,
   Daan Leijen, MIT). Встроены msvcrt и ucrtbase, собранные из encounter/winedll
   на основе Wine (LGPL-2.1-or-later). Для математических функций см. также

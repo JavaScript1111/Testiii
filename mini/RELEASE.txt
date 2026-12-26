@@ -30,8 +30,8 @@ Corex-SHA256SUMS со страницы версии, а состав ZIP — с 
    mini/icons.py и mini/assets.py вместе с отрисовкой интерфейса и игры
    в mini/draw.c, fb.c, gpu.c, desktop.c, panel.c, files.c, terminal.c и snake.c.
    Сверьте уведомления для заголовков DRM и Lua, исходники редактора,
-   обработку ввода и прав в program.c, vt.c и session.c, модуль luaui.c
-   и примеры из mini/ (Counter.lua, Hello.sh, Calc.c, Counter.c, Hello.c).
+   обработку ввода и прав в program.c, vt.c и session.c, модуль jsui.c
+   и примеры из mini/ (Counter.js, Hello.sh, Calc.c, Counter.c, Hello.c).
    Проверьте mini/clients/, client.c, importer.c, экспорт System/ и Pictures/
    на ISO (mini/export.py и mini/iso.sh). Проверьте 3D-модели,
    программный рендерер, команды VirGL, сборку TinyCC и Win32 в mini/win32.sh,

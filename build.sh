@@ -223,6 +223,12 @@ echo '3/4  GLFW, DRM, JS and Win32'
 kmake=(make -s -j"$jobs" ARCH=x86_64 O="$kernel" LOCALVERSION=)
 "${kmake[@]}" headers
 "${userspace[@]}" "$work/panel" "$work/deskapp" "$work/fileops" "$work/winapp" "$work/js"
+# The Win32 Lua.exe fixture still ships Lua code, so its MIT text still
+# goes into LICENSES.txt (iso.sh), just not into the guest any more.
+sed -n '/^\* Copyright (C) 1994-/,/^\*\+\/$/ { /^\*\+\/$/d; s/^\* \?//p; }' \
+	"$work/lua-5.4.8/lua.h" > "$work/Lua-LICENSE.new"
+grep -q 'THE SOFTWARE IS PROVIDED' "$work/Lua-LICENSE.new"
+update_input "$work/Lua-LICENSE"
 # Use only enabled Mozilla roots supplied by the distribution. Never import
 # the builder's local trust anchors, OpenSSL config or private key directory.
 dpkg-query -L ca-certificates | sed -n 's|^/usr/share/ca-certificates/\(mozilla/.*\.crt\)$|\1|p' |
