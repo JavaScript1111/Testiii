@@ -930,7 +930,7 @@ static void draw_list(struct rect area)
 	}
 	/* A darker inset behind the listing: the middle of the window
 	 * reads as a sunken panel against the toolbar and sidebar. */
-	border(at(area, RECT(176, 58, 464, 274)), 8, 1, EDGE, PAPER);
+	border(at(area, RECT(176, 58, 464, 264)), 8, 1, EDGE, PAPER);
 	text(DETAIL, x + 227, y + 72, GRAY, tr(UI_NAME));
 	text(DETAIL, x + 514, y + 72, GRAY, tr(UI_SIZE));
 	for (int i = 0; i < ROWS && first + i < folder.count; i++)
