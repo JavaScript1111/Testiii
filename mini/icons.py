@@ -80,15 +80,15 @@ def computer():
 
 
 def files():
-    paint(rect(9, 16, 62, 67, 10), 'ffdd63', 'ff8400')
-    paint(rect(9, 27, 119, 110, 10), 'ffad19', 'df620d')
+    paint(rect(9, 16, 62, 67, 10), '7db4ff', '2f6fe4')
+    paint(rect(9, 27, 119, 110, 10), '5b9bff', '2b5fc7')
     paint(rect(18, 34, 103, 96, 6), 'bde2ff', '649deb')
     paint(rect(24, 40, 110, 93, 5), 'ffffff', 'cee6ff')
-    paint(rect(9, 52, 119, 109, 10), 'd06810', 'eb890a')
+    paint(rect(9, 52, 119, 109, 10), '3565c0', '4a90e2')
     flap = rect(6, 48, 122, 111, 10)
-    paint(flap, 'fff6bd', 'ffdc4e')
-    paint(rect(6, 51, 122, 111, 10), 'ffdf56', 'ff9817')
-    paint(rect(78, 94, 107, 99, 2.5), 'fff6c4')
+    paint(flap, 'd7e9ff', '8fc0ff')
+    paint(rect(6, 51, 122, 111, 10), '5b9bff', '2b7de9')
+    paint(rect(78, 94, 107, 99, 2.5), 'cfe6ff')
 
 
 def network():
