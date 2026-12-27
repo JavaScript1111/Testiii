@@ -1,17 +1,97 @@
 SPDX-License-Identifier: GPL-2.0-only
 
-Corex: require end-to-end HTTPS and verify the IP without the port.
+Corex: require end-to-end HTTPS, verify the bare IP without the port,
+and connect the openssl helper to the address wget already resolved.
+The helper's own resolver (glibc NSS in the guest) may be unable to
+resolve names; SNI and hostname verification still use the name.
 
 --- a/networking/wget.c
 +++ b/networking/wget.c
-@@ -3,0 +4 @@
+@@ -1,6 +1,7 @@
+ /* vi: set sw=4 ts=4: */
+ /*
+  * wget - retrieve a file using HTTP or FTP
 + * Corex, 2026-12-12: verify the bare IP and prevent TLS downgrades.
-@@ -738 +739 @@
+  *
+  * Chip Rosenthal Covad Communications <chip@laserlink.net>
+  * Licensed under GPLv2, see file LICENSE in this source tree.
+@@ -675,9 +676,10 @@
+ }
+ 
+ #if ENABLE_FEATURE_WGET_OPENSSL
+-static int spawn_https_helper_openssl(const char *host, unsigned port)
++static int spawn_https_helper_openssl(const char *host, unsigned port, const char *ip)
+ {
+ 	char *allocated = NULL;
++	char *connect_to = NULL;
+ 	char *servername;
+ 	int sp[2];
+ 	int pid;
+@@ -691,6 +693,12 @@
+ 		host = allocated = xasprintf("%s:%u", host, port);
+ 	servername = xstrdup(host);
+ 	strrchr(servername, ':')[0] = '\0';
++	/* Corex: connect to the address already resolved above. The helper
++	 * binary (glibc openssl) needs its own NSS resolver to resolve the
++	 * name again, and a guest without NSS modules then fails every
++	 * hostname. SNI and certificate checks keep using the name. */
++	if (ip)
++		connect_to = xstrdup(ip); /* already "address:port" */
+ 
+ 	fflush_all();
+ 	pid = xvfork();
+@@ -714,7 +722,7 @@
+ 		argv[1] = (char*)"s_client";
+ 		argv[2] = (char*)"-quiet";
+ 		argv[3] = (char*)"-connect";
+-		argv[4] = (char*)host;
++		argv[4] = connect_to ? connect_to : (char*)host;
+ 		/*
+ 		 * Per RFC 6066 Section 3, the only permitted values in the
+ 		 * TLS server_name (SNI) field are FQDNs (DNS hostnames).
+@@ -735,7 +743,7 @@
+ 				*argp++ = (char*)servername;         //[11]
+ 			} else {
+ 				*argp++ = (char*)"-verify_ip"; //[10]
 -				*argp++ = (char*)host;         //[11]
 +				*argp++ = (char*)servername;   //[11]
-@@ -1177,0 +1179,2 @@
+ 			}
+ 		}
+ 		//[12] (or earlier) is NULL terminator
+@@ -754,6 +762,7 @@
+ 	/* Parent */
+ 	free(servername);
+ 	free(allocated);
++	free(connect_to);
+ 	close(sp[1]);
+ # if ENABLE_FEATURE_WGET_HTTPS
+ 	if (child_failed) {
+@@ -1175,6 +1184,8 @@
+ 		free(s);
+ 	}
+  establish_session:
 +	if (target.protocol == P_HTTPS && use_proxy)
 +		bb_simple_error_msg_and_die("HTTPS requires a direct connection");
-@@ -1430,0 +1434,2 @@
+ 	/*G.content_len = 0; - redundant, got_clen = 0 is enough */
+ 	G.got_clen = 0;
+ 	G.chunked = 0;
+@@ -1194,7 +1205,9 @@
+ 			/* openssl-based helper
+ 			 * Inconvenient API since we can't give it an open fd
+ 			 */
+-			int fd = spawn_https_helper_openssl(server.host, server.port);
++			char *dotted = xmalloc_sockaddr2dotted(&lsa->u.sa);
++			int fd = spawn_https_helper_openssl(server.host, server.port, dotted);
++			free(dotted);
+ # if ENABLE_FEATURE_WGET_HTTPS
+ 			if (fd < 0) { /* no openssl? try internal */
+ 				sfp = open_socket(lsa);
+@@ -1428,6 +1441,8 @@
+ 					/* lsa stays the same: it's on the same server */
+ 				} else {
+ 					parse_url(str, &target);
 +					if (server.protocol == P_HTTPS && target.protocol != P_HTTPS)
 +						bb_simple_error_msg_and_die("refusing HTTPS downgrade");
+ 					if (!use_proxy) {
+ 						/* server.user remains untouched */
+ 						free(server.allocated);

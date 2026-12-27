@@ -81,7 +81,7 @@ repo=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-JavaScript111
 	cat "$cache/inputs.sha256"
 	printf '\nOpenSSL runtime and Mozilla CA bundle (SHA-256):\n'
 	(cd "$cache/ossl" && sha256sum bin/openssl lib64/ld-corex-x86-64.so.2 \
-		lib/x86_64-corex-gnu/{libc.so.6,libcrypto.so.3,libssl.so.3})
+		lib/x86_64-corex-gnu/{libc.so.6,libcrypto.so.3,libssl.so.3,libnss_dns.so.2,libnss_files.so.2})
 	(cd "$cache" && sha256sum cert.pem mozilla.list)
 } > "$pkg/BUILD.txt"
 
@@ -99,6 +99,12 @@ repo=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-JavaScript111
 	sed -n '1,/^\*\//p' "$bb/runit/chpst.c"
 	printf '\n=== GLFW ===\n'
 	cat "$glfw/LICENSE.md"
+	printf '\n=== Papirus icon theme ===\n'
+	printf 'Application icons and interface glyphs are rasterized from the\n'
+	printf 'Papirus icon theme (PapirusDevelopmentTeam/papirus-icon-theme,\n'
+	printf 'GPL-3.0) by mini/icons.py; the source files are in mini/icons/\n'
+	printf 'and mini/glyphs/. The theme license follows.\n'
+	cat mini/PAPIRUS-LICENSE
 	printf '\n=== Lua ===\n'
 	cat "$cache/Lua-LICENSE" "$cache/Win32-LICENSE"
 	printf '\n=== wpa_supplicant and libwpa_client ===\n'

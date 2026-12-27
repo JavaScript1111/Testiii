@@ -247,12 +247,15 @@ install -C -m 0644 mini/Counter.js mini/Hello.sh "$work/"
 # their runtime under Corex paths and rewrite the loader name in place
 # (same length, so no ELF offset moves). ld.so.cache makes the renamed
 # library directory searchable without host /etc/ld.so.conf.d entries.
+# glibc loads its NSS modules (files, dns) on demand with dlopen, so they
+# are not in openssl's NEEDED list: without libnss_dns/libnss_files the
+# helper cannot resolve hostnames and every HTTPS site fails to load.
 ossl=$work/ossl
 rm -rf "$ossl"
 mkdir -p "$ossl/bin" "$ossl/lib64" "$ossl/lib/x86_64-corex-gnu" "$ossl/etc"
 install -C -m 0755 /usr/bin/openssl "$ossl/bin/openssl"
 install -C -m 0755 /lib64/ld-linux-x86-64.so.2 "$ossl/lib64/ld-corex-x86-64.so.2"
-for lib in libc.so.6 libcrypto.so.3 libssl.so.3; do
+for lib in libc.so.6 libcrypto.so.3 libssl.so.3 libnss_dns.so.2 libnss_files.so.2; do
 	install -C -m 0755 "/lib/x86_64-linux-gnu/$lib" "$ossl/lib/x86_64-corex-gnu/$lib"
 done
 printf '%s\n' '/lib/x86_64-corex-gnu' '/lib64' > "$ossl/etc/ld.so.conf"
@@ -260,7 +263,7 @@ printf '%s\n' '/lib/x86_64-corex-gnu' '/lib64' > "$ossl/etc/ld.so.conf"
 # loader SONAME, and libc's NEEDED on the loader. Same length, so no
 # offset moves; ldconfig then indexes the renamed SONAME.
 python3 - "$ossl/bin/openssl" "$ossl/lib64/ld-corex-x86-64.so.2" \
-	"$ossl"/lib/x86_64-corex-gnu/{libc.so.6,libcrypto.so.3,libssl.so.3} <<'PYEOF'
+	"$ossl"/lib/x86_64-corex-gnu/{libc.so.6,libcrypto.so.3,libssl.so.3,libnss_dns.so.2,libnss_files.so.2} <<'PYEOF'
 import sys
 for path in sys.argv[1:]:
     data = open(path, 'rb').read()
@@ -318,6 +321,8 @@ file /etc/Linux-syscall-note $root/LICENSES/exceptions/Linux-syscall-note 0644 0
 file /etc/LGPL-2.1 $root/LICENSES/preferred/LGPL-2.1 0644 0 0
 file /etc/passwd $root/mini/passwd 0644 0 0
 file /etc/group $root/mini/group 0644 0 0
+file /etc/hosts $root/mini/hosts 0644 0 0
+file /etc/nsswitch.conf $root/mini/nsswitch.conf 0644 0 0
 file /etc/inittab $root/mini/inittab 0644 0 0
 file /etc/boot $root/mini/boot 0755 0 0
 file /etc/console $root/mini/console 0755 0 0
@@ -337,8 +342,9 @@ file /bin/wpa_supplicant $wpa/wpa_supplicant 0755 0 0
 EOF
 cat "$work/win32.list" >> "$list"
 # Debian/Ubuntu OpenSSL 3 is a separate program, not linked into BusyBox.
-# Whitelist its runtime instead of copying arbitrary ldd output.
-for lib in libc.so.6 libcrypto.so.3 libssl.so.3; do
+# Whitelist its runtime instead of copying arbitrary ldd output. The NSS
+# modules ride along: glibc dlopens them by name for hostname lookups.
+for lib in libc.so.6 libcrypto.so.3 libssl.so.3 libnss_dns.so.2 libnss_files.so.2; do
 	echo "file /lib/x86_64-corex-gnu/$lib $ossl/lib/x86_64-corex-gnu/$lib 0755 0 0" >> "$list"
 done
 echo "file /etc/ld.so.cache $ossl/etc/ld.so.cache 0644 0 0" >> "$list"

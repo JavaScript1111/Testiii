@@ -198,9 +198,14 @@ def check_tls(vm):
     with TemporaryDirectory() as tmp:
         cert, keyfile = Path(tmp) / 'crt', Path(tmp) / 'key'
         for address in ('10.0.2.2', '192.0.2.1'):
+            # The QEMU gateway is also named in the guest /etc/hosts, so
+            # its certificate carries the name as well as the address.
+            san = 'IP:' + address
+            if address == '10.0.2.2':
+                san += ',DNS:host.containers.internal'
             run(['openssl', 'req', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256',
                  '-nodes', '-x509', '-days', '1', '-subj', '/CN=Mini test only',
-                 '-addext', 'subjectAltName=IP:' + address, '-keyout', keyfile, '-out', cert],
+                 '-addext', 'subjectAltName=' + san, '-keyout', keyfile, '-out', cert],
                 check=True, stderr=DEVNULL)
             issued = int(time())
             with gateway(cert.read_bytes()) as host:
@@ -222,6 +227,25 @@ def check_tls(vm):
                 if address == '10.0.2.2':
                     if b'verified peer\nrc=0\n' not in output:
                         raise RuntimeError(output.decode(errors='replace'))
+                    # The same fetch by hostname. Resolution comes from
+                    # the shipped /etc/hosts; the certificate must match
+                    # the name, not just the gateway address.
+                    port = host.split(b':')[1]
+                    named = (b'SSL_CERT_FILE=$HOME/cert.pem wget -T 5 -qO - '
+                             b'https://host.containers.internal:' + port + b'/')
+                    output = console(vm, named + result)
+                    if b'verified peer\nrc=0\n' not in output:
+                        raise RuntimeError('wget by hostname failed: ' +
+                                           output.decode(errors='replace'))
+                    # Direct glibc client: resolving the name here needs
+                    # the shipped NSS modules, unlike the wget fetch above.
+                    direct = (b'openssl s_client -connect host.containers.internal:' + port +
+                              b' -verify_hostname host.containers.internal' +
+                              b' -verify_return_error -CAfile $HOME/cert.pem </dev/null')
+                    output = console(vm, direct + result)
+                    if b'Verify return code: 0 (ok)' not in output:
+                        raise RuntimeError('openssl s_client by hostname failed: ' +
+                                           output.decode(errors='replace'))
                     output = console(vm, trusted + b'redirect' + result)
                     if b'refusing HTTPS downgrade' not in output or b'\nrc=0\n' in output:
                         raise RuntimeError('wget did not reject a TLS downgrade')
@@ -508,10 +532,14 @@ def check_artwork(vm, stream, ppm):
         if expected.encode() not in output:
             raise RuntimeError(f'Missing or changed icon: {path.name}')
 
-    # Each application needs its own full-color icon on the neutral taskbar.
+    # Each application needs its own icon on the neutral taskbar.
+    # Papirus includes near-monochrome dark icons (computer, terminal,
+    # gamepad), so "present" means chromatic pixels or any pixel
+    # outside the button face's neutral ramp.
     def colorful(image, center):
         tile = image.crop((center - 16, 553, center + 16, 585))
-        return sum(max(rgb) - min(rgb) > 50 for rgb in tile.getdata()) > 35
+        return sum(max(rgb) - min(rgb) > 50 or not face(rgb)
+                   for rgb in tile.getdata()) > 35
 
     wait_for_screen(stream, ppm, 'color application icons',
                     lambda im: all(colorful(im, 171 + 42 * i) for i in range(len(APPS))))
@@ -582,7 +610,10 @@ def check_browser(vm, stream, ppm, *, native=False, net=False):
                      b"</script></body></html>") as host:
             click(stream, 350, 305)
             desktop_client(vm, 'Browser', native=native)
-            type_keys(stream, 'http://' + host.decode() + '/\n')
+            # By hostname this time: /etc/hosts must resolve the gateway
+            # name for the fetch, not only the numeric address above.
+            type_keys(stream, 'http://host.containers.internal:' +
+                      host.decode().split(':')[1] + '/\n')
             screen('browser scripted page',
                    lambda im: RED not in im.crop((146, 489, 640, 506)).getdata() and
                    sum(1 for px in im.crop((146, 149, 640, 489)).getdata()

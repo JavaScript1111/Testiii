@@ -4115,7 +4115,10 @@ static void start(const char *url)
 	child = fork();
 	if (!child) {
 		gid_t id = 1001;
-		char *const env[] = { "PATH=/bin", "HOME=/", NULL };
+		/* The shipped Mozilla bundle, named explicitly: the fetch
+		 * must not depend on the helper's compiled-in defaults. */
+		char *const env[] = { "PATH=/bin", "HOME=/",
+				      "SSL_CERT_FILE=/usr/lib/ssl/cert.pem", NULL };
 
 		close(pipefd[0]);
 		dup2(pipefd[1], 1);

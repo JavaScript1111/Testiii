@@ -24,19 +24,26 @@ countries. Указание авторства не передаёт прав н
 
 * Собственные программы Corex, конфигурация, скрипты и сборка —
   GPL-2.0-only по их меткам SPDX. К этому же проекту относятся «Файлы»,
-  «Терминал», «Змейка», графический редактор кода, модуль mini/luaui.c,
+  «Терминал», «Змейка», графический редактор кода, модуль mini/jsui.c,
   «3D-студия» и её модели, «Импорт EXE», клиенты в /Apps и /bin/deskapp
   (mini/clients/), оконная служба, загрузчик mini/winapp.c, примеры
-  Counter.lua, Hello.sh, Calc.c, Counter.c, Hello.c и собранные из них .exe,
+  Counter.js, Hello.sh, Calc.c, Counter.c, Hello.c и собранные из них .exe,
   памятки Welcome.
-  Значки, маски и обои в Pictures/ созданы программно. Их исходники —
-  mini/icons.py и mini/assets.py (GPL-2.0-only).
+  Обои в Pictures/ созданы программно (mini/assets.py, GPL-2.0-only).
   Это не лицензия на весь состав ISO.
 * BusyBox — GPL-2.0-only. Изменения networking/wget.c от 12.12.2026
   (mini/wget-tls.diff): проверка IPv4 без порта, запрет понижения защиты
-  HTTPS и передачи HTTPS через простой HTTP-прокси. Для setuidgid сохранено
+  HTTPS и передачи HTTPS через простой HTTP-прокси, подключение помощника
+  openssl к уже разрешённому адресу вместо повторного разрешения имени.
+  Для setuidgid сохранено
   также уведомление Gerrit Pape. Загрузчик GNU GRUB для BIOS — GPL-3.0-or-later
   с учётом условий отдельных файлов. Для UEFI используется EFI stub ядра.
+* Значки программ (mini/icons/) и глифы интерфейса (mini/glyphs/) —
+  тема Papirus (PapirusDevelopmentTeam/papirus-icon-theme), GPL-3.0:
+  полный текст в mini/PAPIRUS-LICENSE и в LICENSES.txt. Растеризация
+  мини/icons.py и сборка масок mini/assets.py (GPL-2.0-only)
+  не меняют условий темы для этих файлов. Логотип Corex и указатель
+  мыши нарисованы программно в mini/assets.py.
 * OpenSSL 3 — самостоятельная программа и её библиотеки, Apache-2.0 с учётом
   отдельных уведомлений. BusyBox запускает программу, а не компонуется с ней.
   Загрузчик ELF и glibc — GNU LGPL 2.1 или более поздняя версия с учётом
