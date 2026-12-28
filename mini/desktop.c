@@ -242,6 +242,8 @@ static void hide_window(bool close)
 		return;
 	}
 	if (opened != NONE && !closing) {
+		if (close)
+			sound_beep(392, 55);
 		closing = true;
 		closing_close = close;
 		win_from = win_dy;
@@ -287,7 +289,7 @@ static void hide_window_now(bool close)
 static enum desktop_action launch(enum item item)
 {
 	focus = -1;
-	menu = turning = dragging = false;
+	menu = menu_closing = turning = dragging = false;
 	if (closing) {
 		closing = false;
 		hide_window_now(closing_close);
@@ -417,6 +419,11 @@ static void toggle_fullscreen(void)
 	}
 	if (anim_kind == ANIM_MENU) {
 		anim_kind = ANIM_NONE;
+		menu_dy = 0;
+	}
+	if (menu_closing) {
+		menu_closing = false;
+		menu = false;
 		menu_dy = 0;
 	}
 	if (maximized) {
@@ -655,14 +662,18 @@ static void click_window(int x, int y)
 		}
 		return;
 	}
-	if (opened == BROWSER && contains(control(3), x, y)) {
-		desktop_browser_fullscreen();
+	if (contains(control(2), x, y)) {
+		/* The leftmost control: fullscreen on every window. The
+		 * browser takes the whole screen, others maximize over
+		 * the desktop and keep the taskbar. */
+		if (opened == BROWSER)
+			desktop_browser_fullscreen();
+		else
+			toggle_fullscreen();
 	} else if (contains(control(0), x, y)) {
 		hide_window(true);
 	} else if (contains(control(1), x, y)) {
 		hide_window(false);
-	} else if (contains(control(2), x, y)) {
-		toggle_fullscreen();
 	} else if (!client_active(opened)) {
 		if (contains(client(), x, y))
 			launch(opened);
@@ -888,22 +899,16 @@ static void draw_window(const struct utsname *system)
 	border(window, 14, 1, EDGE, CARD);
 	artwork(items[opened].image, x + 30, y + 26, SMALL_ICON);
 	text(BOLD, x + 56, y + 26, INK, L"%ls", tr(items[opened].label));
-	for (int i = 0; i < (opened == BROWSER ? 4 : 3); i++) {
+	/* Three controls on every window, left to right: fullscreen,
+	 * minimize, close. control(2) is the leftmost slot. */
+	for (int i = 0; i < 3; i++) {
 		int cx = control(i).x + 23;
 
 		button_box(RECT(cx - 18, y + 8, 36, 36), 9, NORMAL_BUTTON);
-		if (i == 3) {
-			/* Corner brackets: the browser fullscreen control. */
+		if (i == 2)
 			fullscreen_glyph(RECT(cx - 18, y + 8, 36, 36), BUTTON_TEXT, false);
-		} else if (i == 2) {
-			/* Hollow square: the fullscreen control. */
-			box(RECT(cx - 7, y + 18, 14, 2), 0, BUTTON_TEXT);
-			box(RECT(cx - 7, y + 32, 14, 2), 0, BUTTON_TEXT);
-			box(RECT(cx - 7, y + 18, 2, 16), 0, BUTTON_TEXT);
-			box(RECT(cx + 5, y + 18, 2, 16), 0, BUTTON_TEXT);
-		} else {
+		else
 			icon(i ? MINIMIZE : CLOSE, cx, y + 26, BUTTON_TEXT);
-		}
 	}
 	box(RECT(x + 1, y + TITLE_H, w - 2, 1), 0, EDGE);
 	if (!client_active(opened)) {
@@ -1155,7 +1160,7 @@ double desktop_update(bool visible)
 				window.w = grow_from.w + (int)((grow_to.w - grow_from.w) * e + 0.5);
 				window.h = grow_from.h + (int)((grow_to.h - grow_from.h) * e + 0.5);
 			} else if (anim_kind == ANIM_MENU)
-				menu_dy = (int)(ANIM_SLIDE * (1.0 - e) + 0.5);
+				menu_dy = menu_from + (int)((0 - menu_from) * e + 0.5);
 			else if (closing)
 				win_dy = win_from + (int)((ANIM_SLIDE - win_from) * e + 0.5);
 			else
