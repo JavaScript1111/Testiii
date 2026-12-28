@@ -1147,6 +1147,7 @@ static void draw_tray(enum net_mode mode, bool leased)
 
 double desktop_update(bool visible)
 {
+	full_log("update>");
 	static double next_output;
 	static bool output;
 	bool granted;

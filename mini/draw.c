@@ -5,6 +5,7 @@
 #include "gpu.h"
 #include <sys/stat.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
@@ -534,7 +535,11 @@ void value(enum face face, int x, int cy, int width, uint32_t color, const char 
 
 static void commit(struct rect r)
 {
+	{ FILE *lf = fopen("/run/full.log", "a");
+	  if (lf) { fprintf(lf, "commit> %d,%d %dx%d\n", r.x, r.y, r.w, r.h); fclose(lf); } }
 	fb_present(&frame[r.y][r.x], r.x, r.y, r.w, r.h, FB_PAINT, 0, 0);
+	{ FILE *lf = fopen("/run/full.log", "a");
+	  if (lf) { fprintf(lf, "commit<\n"); fclose(lf); } }
 	if (r.x < pointer.x + pointer.w && r.x + r.w > pointer.x &&
 	    r.y < pointer.y + pointer.h && r.y + r.h > pointer.y)
 		repaint_pointer = true;
@@ -851,6 +856,8 @@ static void paint_cursor(int x, int y)
 
 bool cursor(int x, int y)
 {
+	{ FILE *lf = fopen("/run/full.log", "a");
+	  if (lf) { fprintf(lf, "cursor> %d,%d\n", x, y); fclose(lf); } }
 	if (pending_mesh) {
 		/* Compose after any full desktop paint, before the pointer. */
 		fb_present(NULL, viewport.x, viewport.y, viewport.w, viewport.h, FB_MESH,
@@ -859,5 +866,13 @@ bool cursor(int x, int y)
 		pending_mesh = false;
 	}
 	paint_cursor(x, y);
-	return fb_flush();
+	{ FILE *lf = fopen("/run/full.log", "a");
+	  if (lf) { fprintf(lf, "flush>\n"); fclose(lf); } }
+	{
+		bool ok = fb_flush();
+		FILE *lf = fopen("/run/full.log", "a");
+
+		if (lf) { fprintf(lf, "flush< ok=%d\n", ok); fclose(lf); }
+		return ok;
+	}
 }
