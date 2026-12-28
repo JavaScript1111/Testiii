@@ -144,16 +144,46 @@ static bool is_files_or_terminal(void)
 	return opened == FILES || opened == TERMINAL;
 }
 
+/* Fixed-size clients keep their natural size. When the window grows
+ * past it (maximize), the content is centered in the frame instead of
+ * stranded in the top-left corner of a mostly empty window. */
+static int content_off_x(void)
+{
+	int nat = opened < APP_COUNT ? positions[opened].w : window.w;
+
+	return window.w > nat ? (window.w - nat) / 2 : 0;
+}
+
+static int content_off_y(void)
+{
+	int nat = opened < APP_COUNT ? positions[opened].h : window.h;
+
+	return window.h > nat ? (window.h - nat) / 2 : 0;
+}
+
 static struct rect sample(int i)
 {
-	return RECT(window.x + 24 + 150 * i, window.y + 116, 140, 100);
+	return RECT(window.x + content_off_x() + 24 + 150 * i,
+		    window.y + content_off_y() + 116, 140, 100);
 }
 
 static struct rect client(void)
 {
 	if (browser_full_on)
 		return window; /* fullscreen: the page takes the whole screen */
-	return RECT(window.x, window.y + TITLE_H, window.w, window.h - TITLE_H);
+	if (opened == BROWSER || opened >= APP_COUNT)
+		return RECT(window.x, window.y + TITLE_H, window.w,
+			    window.h - TITLE_H);
+	{
+		struct rect nat = positions[opened];
+		int w = nat.w < window.w ? nat.w : window.w;
+		int h = nat.h - TITLE_H < window.h - TITLE_H ?
+			nat.h - TITLE_H : window.h - TITLE_H;
+
+		return RECT(window.x + (window.w - w) / 2,
+			    window.y + TITLE_H + (window.h - TITLE_H - h) / 2,
+			    w, h);
+	}
 }
 
 void desktop_init(void)
@@ -521,6 +551,8 @@ enum desktop_action desktop_key(int key, int mods)
 			desktop_browser_fullscreen();
 		else if (menu)
 			toggle_menu(false);
+		else if (maximized)
+			toggle_fullscreen();
 		else if (opened == FILES && client_active(FILES) && files_key(key, mods))
 			content = true;
 		else
@@ -822,12 +854,13 @@ static void draw_system(const struct utsname *system)
 	static const enum message names[] = {
 		UI_KERNEL, UI_ARCH, UI_MEMORY, UI_DISPLAY, UI_RENDERER
 	};
-	int x = window.x + 28, y = window.y + 159;
+	int x = window.x + content_off_x() + 28;
+	int y = window.y + content_off_y() + 159;
 	struct sysinfo info = { 0 };
 	const struct app_reply *r;
 
-	icon(MARK, x + 18, window.y + 98, BLUE);
-	text(TITLE, x + 53, window.y + 98, INK, L"Corex");
+	icon(MARK, x + 18, window.y + content_off_y() + 98, BLUE);
+	text(TITLE, x + 53, window.y + content_off_y() + 98, INK, L"Corex");
 	for (size_t i = 0; i < ARRAY_SIZE(names); i++)
 		text(BODY, x, y + i * 42, GRAY, L"%ls", tr(names[i]));
 	x += 181;
@@ -845,12 +878,14 @@ static void draw_system(const struct utsname *system)
 	value(BOLD, x, y + 126, 245, INK, r->system.display, false);
 	value(BOLD, x, y + 168, 245, INK, fb_renderer(), false);
 	if (gpu_name()[0])
-		value(DETAIL, window.x + 28, y + 192, window.w - 56, GRAY, gpu_name(), false);
+		value(DETAIL, window.x + content_off_x() + 28, y + 192,
+		      window.w - content_off_x() - 56, GRAY, gpu_name(), false);
 }
 
 static void draw_style(void)
 {
-	text(BOLD, window.x + 24, window.y + 86, INK, tr(UI_WALLPAPER));
+	text(BOLD, window.x + content_off_x() + 24,
+	     window.y + content_off_y() + 86, INK, tr(UI_WALLPAPER));
 	for (size_t i = 0; i < ARRAY_SIZE(themes); i++) {
 		struct rect r = sample(i);
 		bool active = i == theme;
@@ -860,7 +895,8 @@ static void draw_style(void)
 		center(BODY, RECT(r.x, r.y + r.h + 6, r.w, 34),
 		       active ? BLUE : INK, tr(themes[i]));
 	}
-	text(SMALL, window.x + 24, window.y + 292, GRAY, tr(UI_UNTIL_RESTART));
+	text(SMALL, window.x + content_off_x() + 24,
+	     window.y + content_off_y() + 292, GRAY, tr(UI_UNTIL_RESTART));
 }
 
 static void draw_client(void)

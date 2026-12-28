@@ -4785,6 +4785,10 @@ void web_draw(struct rect area)
 	}
 
 	box(view, 8, body_bg);
+	if (desktop_growing())
+		return; /* Mid-grow the old wrap would smear across every
+			 * intermediate width; the page re-lays out and
+			 * repaints at the final size when the grow lands. */
 	/* decorations: block backgrounds and borders, images, rules */
 	for (int i = 0; i < ndecor; i++) {
 		struct decor *d = &decors[i];

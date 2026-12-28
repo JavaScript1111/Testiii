@@ -526,6 +526,13 @@ def desktop_controls(vm, stream, ppm, *, native=False):
     window()
     if desktop_client(vm, 'Computer', native=native) != computer:
         raise RuntimeError('Minimizing replaced the client')
+    click(stream, 545, 130)  # Fullscreen control maximizes the window.
+    wait_for_screen(stream, ppm, 'window maximized',
+                    lambda im: im.getpixel((0, 270)) == EDGE and
+                    card(im.getpixel((400, 300))) and
+                    paper(im.getpixel((400, 570))))
+    key(stream, 'esc')  # Escape leaves fullscreen before closing.
+    window()
     button = {'type': 'btn', 'data': {'button': 'left', 'down': True}}
     qmp(stream, 'input-send-event', events=pointer(353, 132) + [button])
     sleep(0.1)
@@ -587,6 +594,14 @@ def check_browser(vm, stream, ppm, *, native=False, net=False):
     screen('browser with address bar',
            lambda im: any(face(px) for px in im.crop((684, 103, 756, 127)).getdata()) and
            GRAY in im.crop((146, 489, 560, 506)).getdata())
+    click(stream, 649, 66)  # Fullscreen control in the title bar.
+    screen('browser fullscreen',
+           lambda im: face(im.getpixel((760, 14))) and
+           not paper(im.getpixel((400, 590))))
+    click(stream, 767, 25)  # Only the corner exit button remains.
+    screen('browser window restored',
+           lambda im: paper(im.getpixel((144, 544))) and
+           any(face(px) for px in im.crop((684, 103, 756, 127)).getdata()))
     # .invalid never resolves; the fetch must fail into the status line.
     type_keys(stream, 'nonexistent.invalid\n')
     screen('browser load failure',
