@@ -189,11 +189,38 @@ else
 	# The downloadable ZIP carries only the bootable ISO.
 	set -- -cdrom "$dir/Corex.iso" -boot order=d "$@"
 fi
-# Sound: an HD Audio controller with a duplex codec. The backend follows
-# the host (PulseAudio, PipeWire, ALSA, SDL); MINI_AUDIO_BACKEND overrides.
+# Sound: an HD Audio controller with a duplex codec. Pick the first
+# backend this QEMU build actually offers: a live PulseAudio/PipeWire
+# socket wins, then (with a display) ALSA or SDL, else the silent
+# 'none' backend - the guest device still enumerates. Some builds
+# reject the historic 'default' driver name, so never pass it blind.
+# MINI_AUDIO_BACKEND overrides the ladder.
 if qemu-system-x86_64 -device intel-hda,help >/dev/null 2>&1; then
-	set -- -audiodev "${MINI_AUDIO_BACKEND:-default},id=snd" \
-		-device intel-hda -device hda-duplex,audiodev=snd "$@"
+	audio=${MINI_AUDIO_BACKEND:-}
+	if [ -z "$audio" ]; then
+		drivers=$(qemu-system-x86_64 -audiodev help 2>&1)
+		have() { printf '%s\n' "$drivers" | grep -qx "$1"; }
+		runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+		if [ -S "$runtime/pulse/native" ] && have pa; then
+			audio=pa
+		elif [ -S "$runtime/pipewire-0" ] && have pipewire; then
+			audio=pipewire
+		elif [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+			for drv in alsa sdl; do
+				if have "$drv"; then
+					audio=$drv
+					break
+				fi
+			done
+		fi
+		if [ -z "$audio" ] && have none; then
+			audio=none
+		fi
+	fi
+	if [ -n "$audio" ]; then
+		set -- -audiodev "$audio,id=snd" \
+			-device intel-hda -device hda-duplex,audiodev=snd "$@"
+	fi
 fi
 # This single anonymous RAM page lives only until QEMU exits. It has no
 # backing file or peers. Other hypervisors can still use the live restart.
