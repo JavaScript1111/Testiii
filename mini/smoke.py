@@ -496,7 +496,7 @@ def desktop_controls(vm, stream, ppm, *, native=False):
                   ((690, 570), (600, 470), (700, 481), (560, 440),
                    (155, 107), (523, 487), (400, 300), (144, 544))}
         try:
-            trace = console(vm, b'tail -20 /run/click.log')
+            trace = console(vm, b'tail -n 20 /run/click.log')
         except Exception:
             trace = b''
         raise RuntimeError(
