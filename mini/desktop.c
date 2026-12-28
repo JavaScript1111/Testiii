@@ -1209,6 +1209,7 @@ double desktop_update(bool visible)
 			double e = 1.0 - (1.0 - p) * (1.0 - p) * (1.0 - p);
 
 			if (anim_kind == ANIM_GROW) {
+				full_log("grow-frame");
 				window.x = grow_from.x + (int)((grow_to.x - grow_from.x) * e + 0.5);
 				window.y = grow_from.y + (int)((grow_to.y - grow_from.y) * e + 0.5);
 				window.w = grow_from.w + (int)((grow_to.w - grow_from.w) * e + 0.5);
