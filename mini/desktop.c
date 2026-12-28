@@ -159,6 +159,7 @@ static struct rect client(void)
 void desktop_init(void)
 {
 	admin = auth_resume();
+	sound_ready();
 }
 
 void desktop_background(void)
@@ -1091,6 +1092,40 @@ double desktop_update(bool visible)
 	bool granted;
 	double delay = 0;
 
+	/* The Start menu slides back down on the same fixed step; only the
+	 * final frame unmaps it, so a click mid-slide can still reverse. */
+	if (menu_closing) {
+		double p = (glfwGetTime() - anim_at) / anim_time;
+
+		if (p >= 1) {
+			menu_closing = false;
+			menu = false;
+			menu_dy = 0;
+			redraw = true;
+		} else {
+			double e = p * p;
+
+			menu_dy = menu_from + (int)((ANIM_SLIDE - menu_from) * e + 0.5);
+			redraw = true;
+			return 0.016;
+		}
+	}
+	if (vol_anim) {
+		double p = (glfwGetTime() - vol_at) / (ANIM_TIME * 0.8);
+
+		if (p >= 1) {
+			vol_anim = false;
+			vol_dy = vol_open ? 0 : vol_box.h;
+			redraw = true;
+		} else {
+			double e = 1.0 - (1.0 - p) * (1.0 - p) * (1.0 - p);
+
+			vol_dy = vol_open ? (int)(vol_box.h * (1.0 - e) + 0.5)
+					  : (int)(vol_box.h * e + 0.5);
+			redraw = true;
+			return 0.016;
+		}
+	}
 	/* The slide interpolates every frame on a fixed step so it never
 	 * waits on the minute clock, then hands the last frame back to
 	 * redraw; a closing window runs its teardown on the final frame. */
