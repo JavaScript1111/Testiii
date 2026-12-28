@@ -93,8 +93,33 @@ static int corner(int radius, int edge, unsigned int *alpha)
 	return inset;
 }
 
+/* Sliding surfaces legitimately pass the bottom edge (the volume
+ * popup and opening windows rise from behind the taskbar), and the
+ * fill helpers write straight into the frame allocation. Intersect
+ * every painted rectangle with that allocation so a slide can never
+ * paint over whatever static storage follows the frame. */
+static struct rect frame_clip(struct rect r)
+{
+	if (r.x < 0) {
+		r.w += r.x;
+		r.x = 0;
+	}
+	if (r.y < 0) {
+		r.h += r.y;
+		r.y = 0;
+	}
+	if (r.w <= 0 || r.h <= 0 || r.x >= MAX_WIDTH || r.y >= MAX_HEIGHT)
+		return RECT(0, 0, 0, 0);
+	if (r.x + r.w > MAX_WIDTH)
+		r.w = MAX_WIDTH - r.x;
+	if (r.y + r.h > MAX_HEIGHT)
+		r.h = MAX_HEIGHT - r.y;
+	return r;
+}
+
 static void fill(struct rect r, int radius, uint32_t color)
 {
+	r = frame_clip(r);
 	/* Solid rows dominate large windows. Use the libc bulk fill for
 	 * black, and copy the first row for other flat rectangles.
 	 */
@@ -154,7 +179,7 @@ static void shade_at(struct rect r, int radius, uint32_t top, uint32_t bottom,
 {
 	int first = px(base_y), span = px(base_h) - 1;
 
-	r = pixels(r);
+	r = frame_clip(pixels(r));
 	if (span < 1)
 		span = 1;
 	for (int i = 0; i < r.h; i++) {
@@ -263,7 +288,7 @@ void gradient(struct rect r, int theme)
 	uint32_t ramp[MAX_WIDTH + MAX_HEIGHT];
 	int span;
 
-	r = pixels(r);
+	r = frame_clip(pixels(r));
 	span = r.w - 1 + (r.h - 1) / 2;
 	for (int i = 0; i <= span; i++) {
 		int t = span ? i * 510 / span : 0;
@@ -626,7 +651,7 @@ void wall_apply(void)
 
 static void paint_rows(uint32_t *img, int w, int h, int stride, struct rect r)
 {
-	struct rect p = pixels(r);
+	struct rect p = frame_clip(pixels(r));
 	int ox = (w - p.w) / 2, oy = (h - p.h) / 2;
 
 	if (ox < 0)
