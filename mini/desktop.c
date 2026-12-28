@@ -8,6 +8,7 @@
 #include "restart.h"
 #include "program.h"
 #include "sound.h"
+#include <stdio.h>
 #include "web.h"
 #include <stdlib.h>
 #include <string.h>
@@ -308,6 +309,8 @@ static enum desktop_action launch(enum item item)
 	if (item == SHUTDOWN)
 		return DESK_POWER;
 	if (item == RESTART) {
+		{ FILE *lf = fopen("/run/click.log", "a");
+		  if (lf) { fprintf(lf, "LAUNCH RESTART menu=%d focus=%d\n", menu, focus); fclose(lf); } }
 		restart_open();
 		return DESK_NONE;
 	}
@@ -716,6 +719,8 @@ static void click_window(int x, int y)
 
 enum desktop_action desktop_click(int x, int y, bool pressed)
 {
+	{ FILE *lf = fopen("/run/click.log", "a");
+	  if (lf) { fprintf(lf, "click %d %d p=%d menu=%d vol=%d rst=%d auth=%d opened=%d focus=%d\n", x, y, pressed, menu, vol_open, restart_visible(), auth_visible(), opened, focus); fclose(lf); } }
 	turning = dragging = vol_drag = false;
 	if (!pressed)
 		return DESK_NONE;

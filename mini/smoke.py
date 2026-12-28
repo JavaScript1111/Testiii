@@ -495,8 +495,12 @@ def desktop_controls(vm, stream, ppm, *, native=False):
         probes = {xy: frame.getpixel(xy) for xy in
                   ((690, 570), (600, 470), (700, 481), (560, 440),
                    (155, 107), (523, 487), (400, 300), (144, 544))}
+        try:
+            trace = console(vm, b'cat /run/click.log 2>/dev/null | tail -20')
+        except Exception:
+            trace = b''
         raise RuntimeError(
-            f'Volume popup missing after click ({shot.width}x{shot.height}): {probes}')
+            f'Volume popup missing after click ({shot.width}x{shot.height}): {probes} trace={trace!r}')
     click(stream, 700, 481)
     wait_for_screen(stream, ppm, 'volume lowered',
                     lambda im: im.getpixel((720, 481)) != BLUE and
