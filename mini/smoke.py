@@ -524,8 +524,11 @@ def desktop_controls(vm, stream, ppm, *, native=False):
     # and the same button closes it again.
     click(stream, 690, 570)
     wait_for_screen(stream, ppm, 'volume popup',
-                    lambda im: card(im.getpixel((560, 440))) and
-                    im.getpixel((700, 481)) == BLUE)
+                    lambda im: card(im.getpixel((600, 470))) and
+                    im.getpixel((700, 481)) == BLUE,
+                    probes=[('btn', (690, 570)), ('pop', (600, 470)),
+                            ('track', (700, 481)), ('corner', (560, 440)),
+                            ('centre', (400, 300)), ('bar', (144, 544))])
     click(stream, 700, 481)
     wait_for_screen(stream, ppm, 'volume lowered',
                     lambda im: im.getpixel((720, 481)) != BLUE and
