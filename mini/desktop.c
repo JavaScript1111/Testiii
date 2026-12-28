@@ -8,6 +8,7 @@
 #include "restart.h"
 #include "program.h"
 #include "sound.h"
+#include <stdio.h>
 #include "web.h"
 #include <stdlib.h>
 #include <string.h>
@@ -438,6 +439,20 @@ static void toggle_menu(bool keyboard)
 	redraw = true;
 }
 
+/* TEMPORARY fullscreen trace, removed once the smoke failure is understood. */
+static void full_log(const char *what)
+{
+	FILE *lf = fopen("/run/full.log", "a");
+
+	if (lf) {
+		fprintf(lf, "%s full=%d on=%d anim=%d win=%d,%d %dx%d grow_to=%d,%d %dx%d opened=%d\n",
+			what, browser_full, browser_full_on, anim_kind,
+			window.x, window.y, window.w, window.h,
+			grow_to.x, grow_to.y, grow_to.w, grow_to.h, opened);
+		fclose(lf);
+	}
+}
+
 /* Grow the window over the desktop and give it back on the second press. */
 static void toggle_fullscreen(void)
 {
@@ -471,6 +486,7 @@ static void toggle_fullscreen(void)
 	dragging = false;
 	redraw = true;
 	content = true;
+	full_log("toggle_fullscreen");
 }
 
 /* The browser takes the whole screen; the second press gives it back.
@@ -509,6 +525,7 @@ void desktop_browser_fullscreen(void)
 	anim_time = ANIM_TIME;
 	redraw = true;
 	content = true;
+	full_log(browser_full ? "browser-enter" : "browser-exit");
 }
 
 bool desktop_growing(void)
@@ -525,6 +542,7 @@ static void finish_grow(void)
 		web_fullscreen(browser_full_on);
 	}
 	redraw = true;
+	full_log("finish_grow");
 }
 
 enum desktop_action desktop_key(int key, int mods)

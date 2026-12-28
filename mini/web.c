@@ -4674,6 +4674,8 @@ void web_fullscreen(bool on)
 {
 	full = on;
 	clamp_top();
+	{ FILE *lf = fopen("/run/full.log", "a");
+	  if (lf) { fprintf(lf, "web_fullscreen on=%d cur=%dx%d top=%d\n", on, cur_w, cur_h, top); fclose(lf); } }
 }
 
 void web_close(void)
