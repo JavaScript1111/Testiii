@@ -737,6 +737,16 @@ enum desktop_action desktop_click(int x, int y, bool pressed)
 		click_window(x, y);
 		return DESK_NONE;
 	}
+	if (vol_open && !contains(vol_btn, x, y)) {
+		struct rect panel = RECT(vol_box.x, vol_box.y + vol_dy,
+					 vol_box.w, vol_box.h);
+
+		if (contains(panel, x, y)) {
+			volume_click(x, y - vol_dy);
+			return DESK_NONE;
+		}
+		volume_close();
+	}
 	if (contains(start, x, y)) {
 		toggle_menu(false);
 		return DESK_NONE;
@@ -1271,6 +1281,8 @@ void desktop_draw(const struct network *net, const struct utsname *system, bool 
 		window.y = save_y;
 		if (menu)
 			draw_menu();
+		if (vol_open || vol_anim)
+			draw_volume();
 		if (full && !browser_full_on) {
 			draw_bar();
 		} else {
