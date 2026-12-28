@@ -523,12 +523,25 @@ def desktop_controls(vm, stream, ppm, *, native=False):
     # The tray speaker opens the volume popup; the slider sets the level
     # and the same button closes it again.
     click(stream, 690, 570)
-    wait_for_screen(stream, ppm, 'volume popup',
-                    lambda im: card(im.getpixel((600, 470))) and
-                    im.getpixel((700, 481)) == BLUE,
-                    probes=[('btn', (690, 570)), ('pop', (600, 470)),
-                            ('track', (700, 481)), ('corner', (560, 440)),
-                            ('centre', (400, 300)), ('bar', (144, 544))])
+    # Manual poll: on timeout the annotation must carry the actual
+    # pixels, not just a coarse grid.
+    for attempt in range(80):
+        qmp(stream, 'screendump', filename=ppm)
+        with Image.open(ppm) as shot:
+            w, h = (1024, 768) if shot.width >= 1024 and shot.height >= 768 \
+                else (800, 600)
+            frame = shot.crop(((shot.width - w) // 2, (shot.height - h) // 2,
+                               (shot.width + w) // 2, (shot.height + h) // 2)) \
+                .resize((800, 600), Image.Resampling.NEAREST)
+            if card(frame.getpixel((600, 470))) and \
+                    frame.getpixel((700, 481)) == BLUE:
+                break
+        sleep(0.15)
+    else:
+        probes = {xy: frame.getpixel(xy) for xy in
+                  ((690, 570), (600, 470), (700, 481), (560, 440),
+                   (400, 300), (144, 544), (30, 300))}
+        raise RuntimeError(f'Volume popup missing after click: {probes}')
     click(stream, 700, 481)
     wait_for_screen(stream, ppm, 'volume lowered',
                     lambda im: im.getpixel((720, 481)) != BLUE and
