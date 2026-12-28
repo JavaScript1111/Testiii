@@ -948,6 +948,7 @@ static void draw_window(const struct utsname *system)
 			center(BOLD, RECT(0, 200, WIDTH, 42), RED, tr(UI_CLIENT_FAILED));
 		fg = button_box(full_exit(), 9, NORMAL_BUTTON);
 		fullscreen_glyph(full_exit(), fg, true);
+		full_log("exit-drawn");
 		return;
 	}
 	border(window, 14, 1, EDGE, CARD);
@@ -1322,6 +1323,8 @@ void desktop_shutdown(void)
 
 void desktop_draw(const struct network *net, const struct utsname *system, bool full)
 {
+	if (browser_full_on)
+		full_log("draw-fullon");
 	static struct rect old;
 	static int last_focus;
 	static enum net_mode mode;

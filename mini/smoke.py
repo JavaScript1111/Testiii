@@ -601,7 +601,7 @@ def check_browser(vm, stream, ppm, *, native=False, net=False):
                not paper(im.getpixel((400, 590))))
     except Exception:
         try:
-            trace = console(vm, b'tail -n 30 /run/full.log')
+            trace = console(vm, b'tail -n 6 /run/full.log')
         except Exception:
             trace = b'<console dead>'
         raise RuntimeError(f'browser fullscreen trace={trace!r}')
@@ -612,7 +612,7 @@ def check_browser(vm, stream, ppm, *, native=False, net=False):
                any(face(px) for px in im.crop((684, 103, 756, 127)).getdata()))
     except Exception:
         try:
-            trace = console(vm, b'tail -n 30 /run/full.log')
+            trace = console(vm, b'tail -n 6 /run/full.log')
         except Exception:
             trace = b'<console dead>'
         raise RuntimeError(f'browser fullscreen exit trace={trace!r}')
