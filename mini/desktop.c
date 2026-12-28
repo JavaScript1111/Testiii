@@ -616,7 +616,9 @@ void desktop_scroll(int steps)
 
 void desktop_move(int x, int y)
 {
-	if (turning && opened == STUDIO) {
+	if (vol_drag && vol_open) {
+		volume_set_at(x);
+	} else if (turning && opened == STUDIO) {
 		studio_turn(x - grab_x, y - grab_y);
 		grab_x = x;
 		grab_y = y;
@@ -702,7 +704,7 @@ static void click_window(int x, int y)
 
 enum desktop_action desktop_click(int x, int y, bool pressed)
 {
-	turning = dragging = false;
+	turning = dragging = vol_drag = false;
 	if (!pressed)
 		return DESK_NONE;
 	/* A press lands on settled surfaces, never mid-slide: finish the
