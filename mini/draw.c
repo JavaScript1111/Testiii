@@ -5,7 +5,6 @@
 #include "gpu.h"
 #include <sys/stat.h>
 #include <math.h>
-#include <stdio.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
@@ -535,11 +534,25 @@ void value(enum face face, int x, int cy, int width, uint32_t color, const char 
 
 static void commit(struct rect r)
 {
-	{ FILE *lf = fopen("/run/full.log", "a");
-	  if (lf) { fprintf(lf, "commit> %d,%d %dx%d\n", r.x, r.y, r.w, r.h); fclose(lf); } }
+	/* Present rects are unions of layout rects (old and new window
+	 * rects while a grow lands); they can spill past the screen
+	 * edge. Clip to the frame: the spill is off-screen anyway, and
+	 * presenting it writes past the surface allocation. */
+	if (r.x < 0) {
+		r.w += r.x;
+		r.x = 0;
+	}
+	if (r.y < 0) {
+		r.h += r.y;
+		r.y = 0;
+	}
+	if (r.w <= 0 || r.h <= 0 || r.x >= fb_width || r.y >= fb_height)
+		return;
+	if (r.x + r.w > fb_width)
+		r.w = fb_width - r.x;
+	if (r.y + r.h > fb_height)
+		r.h = fb_height - r.y;
 	fb_present(&frame[r.y][r.x], r.x, r.y, r.w, r.h, FB_PAINT, 0, 0);
-	{ FILE *lf = fopen("/run/full.log", "a");
-	  if (lf) { fprintf(lf, "commit<\n"); fclose(lf); } }
 	if (r.x < pointer.x + pointer.w && r.x + r.w > pointer.x &&
 	    r.y < pointer.y + pointer.h && r.y + r.h > pointer.y)
 		repaint_pointer = true;
@@ -856,8 +869,6 @@ static void paint_cursor(int x, int y)
 
 bool cursor(int x, int y)
 {
-	{ FILE *lf = fopen("/run/full.log", "a");
-	  if (lf) { fprintf(lf, "cursor> %d,%d\n", x, y); fclose(lf); } }
 	if (pending_mesh) {
 		/* Compose after any full desktop paint, before the pointer. */
 		fb_present(NULL, viewport.x, viewport.y, viewport.w, viewport.h, FB_MESH,
@@ -866,13 +877,5 @@ bool cursor(int x, int y)
 		pending_mesh = false;
 	}
 	paint_cursor(x, y);
-	{ FILE *lf = fopen("/run/full.log", "a");
-	  if (lf) { fprintf(lf, "flush>\n"); fclose(lf); } }
-	{
-		bool ok = fb_flush();
-		FILE *lf = fopen("/run/full.log", "a");
-
-		if (lf) { fprintf(lf, "flush< ok=%d\n", ok); fclose(lf); }
-		return ok;
-	}
+	return fb_flush();
 }

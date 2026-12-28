@@ -8,7 +8,6 @@
 #include "restart.h"
 #include "program.h"
 #include "sound.h"
-#include <stdio.h>
 #include "web.h"
 #include <stdlib.h>
 #include <string.h>
@@ -439,20 +438,6 @@ static void toggle_menu(bool keyboard)
 	redraw = true;
 }
 
-/* TEMPORARY fullscreen trace, removed once the smoke failure is understood. */
-static void full_log(const char *what)
-{
-	FILE *lf = fopen("/run/full.log", "a");
-
-	if (lf) {
-		fprintf(lf, "%s full=%d on=%d anim=%d win=%d,%d %dx%d grow_to=%d,%d %dx%d opened=%d\n",
-			what, browser_full, browser_full_on, anim_kind,
-			window.x, window.y, window.w, window.h,
-			grow_to.x, grow_to.y, grow_to.w, grow_to.h, opened);
-		fclose(lf);
-	}
-}
-
 /* Grow the window over the desktop and give it back on the second press. */
 static void toggle_fullscreen(void)
 {
@@ -486,7 +471,6 @@ static void toggle_fullscreen(void)
 	dragging = false;
 	redraw = true;
 	content = true;
-	full_log("toggle_fullscreen");
 }
 
 /* The browser takes the whole screen; the second press gives it back.
@@ -525,7 +509,6 @@ void desktop_browser_fullscreen(void)
 	anim_time = ANIM_TIME;
 	redraw = true;
 	content = true;
-	full_log(browser_full ? "browser-enter" : "browser-exit");
 }
 
 bool desktop_growing(void)
@@ -542,7 +525,6 @@ static void finish_grow(void)
 		web_fullscreen(browser_full_on);
 	}
 	redraw = true;
-	full_log("finish_grow");
 }
 
 enum desktop_action desktop_key(int key, int mods)
@@ -948,7 +930,6 @@ static void draw_window(const struct utsname *system)
 			center(BOLD, RECT(0, 200, WIDTH, 42), RED, tr(UI_CLIENT_FAILED));
 		fg = button_box(full_exit(), 9, NORMAL_BUTTON);
 		fullscreen_glyph(full_exit(), fg, true);
-		full_log("exit-drawn");
 		return;
 	}
 	border(window, 14, 1, EDGE, CARD);
@@ -1147,7 +1128,6 @@ static void draw_tray(enum net_mode mode, bool leased)
 
 double desktop_update(bool visible)
 {
-	full_log("update>");
 	static double next_output;
 	static bool output;
 	bool granted;
@@ -1211,7 +1191,6 @@ double desktop_update(bool visible)
 			double e = 1.0 - (1.0 - p) * (1.0 - p) * (1.0 - p);
 
 			if (anim_kind == ANIM_GROW) {
-				full_log("grow-frame");
 				window.x = grow_from.x + (int)((grow_to.x - grow_from.x) * e + 0.5);
 				window.y = grow_from.y + (int)((grow_to.y - grow_from.y) * e + 0.5);
 				window.w = grow_from.w + (int)((grow_to.w - grow_from.w) * e + 0.5);
@@ -1324,8 +1303,6 @@ void desktop_shutdown(void)
 
 void desktop_draw(const struct network *net, const struct utsname *system, bool full)
 {
-	if (browser_full_on)
-		full_log("draw-fullon");
 	static struct rect old;
 	static int last_focus;
 	static enum net_mode mode;

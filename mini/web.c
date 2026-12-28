@@ -4674,8 +4674,6 @@ void web_fullscreen(bool on)
 {
 	full = on;
 	clamp_top();
-	{ FILE *lf = fopen("/run/full.log", "a");
-	  if (lf) { fprintf(lf, "web_fullscreen on=%d cur=%dx%d top=%d\n", on, cur_w, cur_h, top); fclose(lf); } }
 }
 
 void web_close(void)
@@ -4742,8 +4740,6 @@ static struct rect down_of(struct rect a)
 
 void web_draw(struct rect area)
 {
-	{ FILE *lf = fopen("/run/full.log", "a");
-	  if (lf) { fprintf(lf, "web_draw> full=%d area=%d,%d %dx%d state=%d used=%d grow=%d\n", full, area.x, area.y, area.w, area.h, state, used, desktop_growing()); fclose(lf); } }
 	struct rect go = go_of(area), up = up_of(area), down = down_of(area);
 	struct rect view = view_of(area);
 	uint32_t fg;
@@ -4921,6 +4917,4 @@ void web_draw(struct rect area)
 		text(SMALL, area.x + 12, area.y + area.h - 15, color, L"%ls", status);
 	else if (!(state == WEB_OK && used))
 		center(SMALL, view, color, status);
-	{ FILE *lf = fopen("/run/full.log", "a");
-	  if (lf) { fprintf(lf, "web_draw<\n"); fclose(lf); } }
 }

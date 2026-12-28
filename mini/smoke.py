@@ -595,27 +595,13 @@ def check_browser(vm, stream, ppm, *, native=False, net=False):
            lambda im: any(face(px) for px in im.crop((684, 103, 756, 127)).getdata()) and
            GRAY in im.crop((146, 489, 560, 506)).getdata())
     click(stream, 649, 66)  # Fullscreen control in the title bar.
-    try:
-        screen('browser fullscreen',
-               lambda im: face(im.getpixel((760, 14))) and
-               not paper(im.getpixel((400, 590))))
-    except Exception:
-        try:
-            trace = console(vm, b'tail -n 6 /run/full.log')
-        except Exception:
-            trace = b'<console dead>'
-        raise RuntimeError(f'browser fullscreen trace={trace!r}')
+    screen('browser fullscreen',
+           lambda im: face(im.getpixel((760, 14))) and
+           not paper(im.getpixel((400, 590))))
     click(stream, 767, 25)  # Only the corner exit button remains.
-    try:
-        screen('browser window restored',
-               lambda im: paper(im.getpixel((144, 544))) and
-               any(face(px) for px in im.crop((684, 103, 756, 127)).getdata()))
-    except Exception:
-        try:
-            trace = console(vm, b'tail -n 6 /run/full.log')
-        except Exception:
-            trace = b'<console dead>'
-        raise RuntimeError(f'browser fullscreen exit trace={trace!r}')
+    screen('browser window restored',
+           lambda im: paper(im.getpixel((144, 544))) and
+           any(face(px) for px in im.crop((684, 103, 756, 127)).getdata()))
     # .invalid never resolves; the fetch must fail into the status line.
     type_keys(stream, 'nonexistent.invalid\n')
     screen('browser load failure',
