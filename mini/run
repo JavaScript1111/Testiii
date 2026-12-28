@@ -189,6 +189,12 @@ else
 	# The downloadable ZIP carries only the bootable ISO.
 	set -- -cdrom "$dir/Corex.iso" -boot order=d "$@"
 fi
+# Sound: an HD Audio controller with a duplex codec. The backend follows
+# the host (PulseAudio, PipeWire, ALSA, SDL); MINI_AUDIO_BACKEND overrides.
+if qemu-system-x86_64 -device intel-hda,help >/dev/null 2>&1; then
+	set -- -audiodev "${MINI_AUDIO_BACKEND:-default},id=snd" \
+		-device intel-hda -device hda-duplex,audiodev=snd "$@"
+fi
 # This single anonymous RAM page lives only until QEMU exits. It has no
 # backing file or peers. Other hypervisors can still use the live restart.
 if [ "${MINI_VM_LOGIN:-1}" = 1 ] &&

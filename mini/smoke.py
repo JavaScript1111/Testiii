@@ -520,6 +520,19 @@ def desktop_controls(vm, stream, ppm, *, native=False):
                     im.getpixel((710, 40)) != im.getpixel((710, 510)))
     key(stream, 'right')  # Wrap back to the first wallpaper.
     key(stream, 'esc')
+    # The tray speaker opens the volume popup; the slider sets the level
+    # and the same button closes it again.
+    click(stream, 690, 570)
+    wait_for_screen(stream, ppm, 'volume popup',
+                    lambda im: card(im.getpixel((560, 440))) and
+                    im.getpixel((700, 481)) == BLUE)
+    click(stream, 700, 481)
+    wait_for_screen(stream, ppm, 'volume lowered',
+                    lambda im: im.getpixel((720, 481)) != BLUE and
+                    im.getpixel((660, 481)) == BLUE)
+    click(stream, 690, 570)
+    wait_for_screen(stream, ppm, 'volume popup closed',
+                    lambda im: im.getpixel((700, 481)) != BLUE)
     desktop(stream, ppm)
 
 

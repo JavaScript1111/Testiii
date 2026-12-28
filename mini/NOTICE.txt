@@ -38,12 +38,12 @@ countries. Указание авторства не передаёт прав н
   Для setuidgid сохранено
   также уведомление Gerrit Pape. Загрузчик GNU GRUB для BIOS — GPL-3.0-or-later
   с учётом условий отдельных файлов. Для UEFI используется EFI stub ядра.
-* Значки программ (mini/icons/) и глифы интерфейса (mini/glyphs/) —
+* Значки computer.png, files.png и importer.png в mini/icons/ —
   тема Papirus (PapirusDevelopmentTeam/papirus-icon-theme), GPL-3.0:
-  полный текст в mini/PAPIRUS-LICENSE и в LICENSES.txt. Растеризация
-  мини/icons.py и сборка масок mini/assets.py (GPL-2.0-only)
-  не меняют условий темы для этих файлов. Логотип Corex и указатель
-  мыши нарисованы программно в mini/assets.py.
+  полный текст в mini/PAPIRUS-LICENSE и в LICENSES.txt; условия темы
+  на эти три файла не меняются. Остальные значки рисует mini/icons.py,
+  глифы интерфейса, логотип Corex и указатель мыши — mini/assets.py
+  (GPL-2.0-only).
 * OpenSSL 3 — самостоятельная программа и её библиотеки, Apache-2.0 с учётом
   отдельных уведомлений. BusyBox запускает программу, а не компонуется с ней.
   Загрузчик ELF и glibc — GNU LGPL 2.1 или более поздняя версия с учётом

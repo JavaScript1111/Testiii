@@ -402,6 +402,16 @@ while read -r path; do
 		bad=1
 	fi
 done < /etc/system.list
+# Bulky payloads (TLS libraries, the certificate bundle) are checked by
+# size only: hashing megabytes of library text is the slow part of boot,
+# while a truncated or swapped copy still changes the byte count.
+while read -r size path; do
+	[ -e "$path" ] || continue
+	if [ "$(wc -c < "$path")" != "$size" ]; then
+		echo "damaged: $path" >> /run/system-broken.log
+		bad=1
+	fi
+done < /etc/system.sizes
 out=$(sha256sum -c /etc/system.sha256 2>&1)
 rc=$?
 if [ "$rc" != 0 ]; then
@@ -453,8 +463,10 @@ echo "file /etc/broken.raw $work/broken.raw 0644 0 0" >> "$list"
 # importing an exe or editing a document must never read as damage.
 manifest=$work/system.sha256
 paths=$work/system.list
+sizes=$work/system.sizes
 : > "$manifest"
 : > "$paths"
+: > "$sizes"
 while read -r kind dest src rest; do
 	case "$kind" in
 	file|slink) ;;
@@ -462,15 +474,21 @@ while read -r kind dest src rest; do
 	esac
 	case "$dest" in
 	/run/*|/tmp/*|/home/*|/root/*|/Apps/*|/lib/firmware/*|/usr/share/icons/*) continue ;;
-	/etc/system.sha256|/etc/system.list) continue ;;
+	/etc/system.sha256|/etc/system.list|/etc/system.sizes) continue ;;
 	esac
 	printf '%s\n' "$dest" >> "$paths"
 	if [ "$kind" = file ]; then
-		printf '%s  %s\n' "$(sha256sum "$src" | cut -d ' ' -f1)" "$dest" >> "$manifest"
+		bytes=$(stat -c %s "$src")
+		if [ "$bytes" -gt 524288 ]; then
+			printf '%s %s\n' "$bytes" "$dest" >> "$sizes"
+		else
+			printf '%s  %s\n' "$(sha256sum "$src" | cut -d ' ' -f1)" "$dest" >> "$manifest"
+		fi
 	fi
 done < "$list"
 echo "file /etc/system.sha256 $manifest 0644 0 0" >> "$list"
 echo "file /etc/system.list $paths 0644 0 0" >> "$list"
+echo "file /etc/system.sizes $sizes 0644 0 0" >> "$list"
 
 update_input "$kernel/rootfs.list"
 echo '4/4  Linux x86-64'

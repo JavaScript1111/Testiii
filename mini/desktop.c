@@ -7,6 +7,7 @@
 #include "auth.h"
 #include "restart.h"
 #include "program.h"
+#include "sound.h"
 #include "web.h"
 #include <stdlib.h>
 #include <string.h>
@@ -51,6 +52,8 @@ _Static_assert(ARRAY_SIZE(themes) == THEME_COUNT, "Appearance.exe theme count");
 
 static const struct rect start = { 10, 546, 122, 48 }, tray = { 535, 540, 137, 60 };
 static const struct rect clock_box = { 674, 540, 126, 60 }, menu_box = { 10, 60, 288, 476 };
+/* Speaker button in the clock strip's left end; its popup sits above the bar. */
+static const struct rect vol_btn = { 676, 552, 28, 36 }, vol_box = { 548, 428, 240, 112 };
 static struct rect window, saved_window;
 static enum item opened = NONE, requested = NONE;
 static bool running[APP_COUNT], russian[APP_COUNT];
@@ -72,6 +75,16 @@ static int grab_x, grab_y;
 #define ANIM_TIME 0.22
 #define ANIM_SLIDE 64
 static int menu_dy, win_dy, anim_kind;
+static int menu_from;
+static bool menu_closing;
+/* Volume popup: slides up from the bar like the Start menu. */
+static bool vol_open, vol_drag, vol_anim;
+static int vol_dy;
+static double vol_at;
+static void volume_click(int x, int y);
+static void volume_close(void);
+static void volume_set_at(int x);
+static void volume_toggle(void);
 static int win_from;
 static double anim_at, anim_time;
 static struct rect grow_from, grow_to;
@@ -102,8 +115,8 @@ static struct rect control(int i)
 	return RECT(window.x + window.w - 54 - 46 * i, window.y + 4, 46, 44);
 }
 
-/* The browser's fourth title-bar control. In fullscreen the window
- * covers the screen and only this button stays, in the same corner. */
+/* In fullscreen the window covers the screen and only the exit
+ * button stays, in the same top-right corner as the title controls. */
 static struct rect full_exit(void)
 {
 	return RECT(window.x + window.w - 54, window.y + 7, 42, 36);
@@ -322,6 +335,7 @@ static enum desktop_action launch(enum item item)
 	anim_at = glfwGetTime();
 	anim_time = ANIM_TIME;
 	win_dy = ANIM_SLIDE;
+	sound_click();
 	return DESK_NONE;
 }
 
@@ -357,22 +371,38 @@ static void change_theme(int kind, int key)
 
 static void toggle_menu(bool keyboard)
 {
-	menu = !menu;
 	turning = false;
 	if (opened == SNAKE)
 		snake_pause();
 	dragging = false;
-	focus = menu && keyboard ? 0 : -1;
-	redraw = true;
-	if (menu) {
+	if (!menu) {
+		menu = true;
+		menu_from = menu_closing ? menu_dy : ANIM_SLIDE;
+		menu_closing = false;
+		menu_dy = menu_from;
+		focus = keyboard ? 0 : -1;
 		anim_kind = ANIM_MENU;
 		anim_at = glfwGetTime();
 		anim_time = ANIM_TIME;
-		menu_dy = ANIM_SLIDE;
-	} else if (anim_kind == ANIM_MENU) {
+	} else if (!menu_closing) {
+		/* Slide back down behind the taskbar before unmapping,
+		 * mirroring the opening instead of vanishing at once. */
+		menu_closing = true;
+		menu_from = menu_dy;
 		anim_kind = ANIM_NONE;
-		menu_dy = 0;
+		anim_at = glfwGetTime();
+		anim_time = ANIM_TIME * 0.8;
+		focus = -1;
+	} else {
+		/* A second press mid-slide reverses into the opening. */
+		menu_closing = false;
+		menu_from = menu_dy;
+		focus = keyboard ? 0 : -1;
+		anim_kind = ANIM_MENU;
+		anim_at = glfwGetTime();
+		anim_time = ANIM_TIME * 0.8;
 	}
+	redraw = true;
 }
 
 /* Grow the window over the desktop and give it back on the second press. */
@@ -419,7 +449,9 @@ void desktop_browser_fullscreen(void)
 		anim_kind = ANIM_NONE;
 		menu_dy = 0;
 	}
+	menu_closing = false;
 	menu = false;
+	menu_dy = 0;
 	dragging = false;
 	if (browser_full) {
 		grow_to = full_saved;
@@ -717,6 +749,10 @@ enum desktop_action desktop_click(int x, int y, bool pressed)
 		if (y < BAR_Y)
 			return DESK_NONE;
 	}
+	if (contains(vol_btn, x, y)) {
+		volume_toggle();
+		return DESK_NONE;
+	}
 	if (contains(tray, x, y))
 		return launch(NETWORK);
 	if (focus != -1) {
@@ -921,6 +957,105 @@ static void draw_bar(void)
 	box(RECT(672, 554, 1, 32), 0, EDGE);
 }
 
+/* A small loudspeaker drawn from boxes: body and horn, then either
+ * the sound arcs or the mute cross. */
+static void draw_speaker(struct rect r, bool muted)
+{
+	box(RECT(r.x, r.y + 7, 5, 6), 1, INK);
+	box(RECT(r.x + 5, r.y + 4, 4, 12), 1, INK);
+	box(RECT(r.x + 9, r.y + 1, 4, 18), 1, INK);
+	box(RECT(r.x + 13, r.y + 4, 3, 12), 1, INK);
+	if (muted) {
+		for (int i = 0; i < 4; i++) {
+			box(RECT(r.x + 14 + i * 3, r.y + 4 + i * 3, 2, 2), 0, RED);
+			box(RECT(r.x + 14 + i * 3, r.y + 16 - i * 3, 2, 2), 0, RED);
+		}
+	} else {
+		box(RECT(r.x + 17, r.y + 5, 2, 10), 1, INK);
+		box(RECT(r.x + 20, r.y + 2, 2, 16), 1, INK);
+	}
+}
+
+static struct rect vol_track(int base_y)
+{
+	return RECT(vol_box.x + 16, base_y + 48, vol_box.w - 32, 10);
+}
+
+static struct rect vol_mute(int base_y)
+{
+	return RECT(vol_box.x + 16, base_y + 72, vol_box.w - 32, 28);
+}
+
+static void volume_set_at(int x)
+{
+	struct rect track = vol_track(vol_box.y);
+	int value = (x - track.x) * 100 / track.w;
+
+	value = value < 0 ? 0 : value > 100 ? 100 : value;
+	sound_set_volume(value);
+	sound_beep(700, 25);
+	redraw = true;
+}
+
+static void volume_close(void)
+{
+	if (!vol_open)
+		return;
+	vol_open = false;
+	vol_drag = false;
+	vol_anim = true;
+	vol_at = glfwGetTime();
+	redraw = true;
+}
+
+static void volume_toggle(void)
+{
+	if (vol_open) {
+		volume_close();
+		return;
+	}
+	vol_open = true;
+	vol_dy = vol_box.h;
+	vol_anim = true;
+	vol_at = glfwGetTime();
+	redraw = true;
+}
+
+/* y arrives in unshifted popup coordinates. */
+static void volume_click(int x, int y)
+{
+	struct rect track = vol_track(vol_box.y);
+
+	if (contains(RECT(track.x, track.y - 8, track.w, track.h + 16), x, y)) {
+		vol_drag = true;
+		volume_set_at(x);
+	} else if (contains(vol_mute(vol_box.y), x, y)) {
+		sound_set_muted(!sound_muted());
+		if (!sound_muted())
+			sound_beep(700, 40);
+		redraw = true;
+	}
+}
+
+static void draw_volume(void)
+{
+	struct rect r = RECT(vol_box.x, vol_box.y + vol_dy, vol_box.w, vol_box.h);
+	struct rect track = vol_track(r.y);
+	int shown = sound_muted() ? 0 : sound_volume();
+	int fill = (track.w * shown + 50) / 100;
+
+	border(r, 12, 1, EDGE, CARD);
+	text(BOLD, r.x + 16, r.y + 24, INK, L"%ls", tr(UI_VOLUME));
+	text(BOLD, r.x + r.w - 52, r.y + 24, INK, L"%d%%", shown);
+	box(track, 5, EDGE);
+	if (fill > 0)
+		box(RECT(track.x, track.y, fill, track.h), 5, BLUE);
+	box(RECT(track.x + fill - 5, track.y - 4, 10, 18), 4, INK);
+	button_box(vol_mute(r.y), 9, NORMAL_BUTTON);
+	center(SMALL, vol_mute(r.y), BUTTON_TEXT,
+	       tr(sound_muted() ? UI_UNMUTE : UI_MUTE));
+}
+
 static void draw_tray(enum net_mode mode, bool leased)
 {
 	const wchar_t *name = mode == NET_OFFLINE ? tr(UI_TRAY_OFFLINE) : tr(UI_DISCONNECTED);
@@ -989,6 +1124,7 @@ double desktop_update(bool visible)
 	for (int i = 0; i < APP_COUNT; i++) {
 		if (i == NETWORK || !client_failed(i))
 			continue;
+		sound_error();
 		if (i == TERMINAL)
 			terminal_close(); /* Also revokes root below. */
 		if (i == IMPORTER)
@@ -1185,9 +1321,10 @@ void desktop_draw(const struct network *net, const struct utsname *system, bool 
 			box(r, 6, DANGER);
 			center(DETAIL, r, WHITE, L"root");
 		}
-		text(admin ? SMALL : BOLD, admin ? 738 : 703, 557, INK,
+		draw_speaker(RECT(679, 561, 24, 20), sound_muted());
+		text(admin ? SMALL : BOLD, admin ? 738 : 731, 557, INK,
 		     L"%02d:%02d", tm.tm_hour, tm.tm_min);
-		text(SMALL, 684, 583, GRAY, L"%02d.%02d.%04d", tm.tm_mday,
+		text(SMALL, 712, 583, GRAY, L"%02d.%02d.%04d", tm.tm_mday,
 		     tm.tm_mon + 1, tm.tm_year + 1900);
 		if (!full)
 			present(clock_box);

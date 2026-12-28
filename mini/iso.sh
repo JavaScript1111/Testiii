@@ -100,10 +100,10 @@ repo=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-JavaScript111
 	printf '\n=== GLFW ===\n'
 	cat "$glfw/LICENSE.md"
 	printf '\n=== Papirus icon theme ===\n'
-	printf 'Application icons and interface glyphs are rasterized from the\n'
-	printf 'Papirus icon theme (PapirusDevelopmentTeam/papirus-icon-theme,\n'
-	printf 'GPL-3.0) by mini/icons.py; the source files are in mini/icons/\n'
-	printf 'and mini/glyphs/. The theme license follows.\n'
+	printf 'The computer.png, files.png and importer.png icons in\n'
+	printf 'mini/icons/ come from the Papirus icon theme\n'
+	printf '(PapirusDevelopmentTeam/papirus-icon-theme, GPL-3.0).\n'
+	printf 'The theme license follows.\n'
 	cat mini/PAPIRUS-LICENSE
 	printf '\n=== Lua ===\n'
 	cat "$cache/Lua-LICENSE" "$cache/Win32-LICENSE"

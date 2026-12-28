@@ -66,6 +66,9 @@ MSG(UNTIL_RESTART, "Applies until the next restart.", "До следующей �
 MSG(START, "Start", "Пуск")
 MSG(OFFLINE, "Offline", "Без интернета")
 MSG(DISCONNECTED, "No network", "Нет сети")
+MSG(VOLUME, "Volume", "Громкость")
+MSG(MUTE, "Mute", "Без звука")
+MSG(UNMUTE, "Unmute", "Со звуком")
 
 /* Restart */
 MSG(CLOSE_APPS, "All apps will close. Save your work first.",
