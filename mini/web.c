@@ -1489,7 +1489,7 @@ static int ndecor;
 static struct widget widgets[WIDGET_CAP];
 static int nwidget;
 static struct widget *focus;
-static uint32_t body_bg = 0x353535;
+static uint32_t body_bg = 0x262626;
 
 /* line being built */
 static wchar_t wt[LINE_W];
@@ -2116,7 +2116,7 @@ static void layout(void)
 	base.weight = 400;
 	base.border_c = 0x7d7d7d;
 	base.width = base.height = -1;
-	body_bg = 0x353535;
+	body_bg = 0x262626;
 	cur_style = &base;
 	walk(doc, NULL, text_w());
 	join_word();

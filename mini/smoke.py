@@ -23,9 +23,9 @@ from PIL import Image
 APPS = ('computer', 'network', 'appearance', 'files', 'terminal', 'snake', 'studio',
         'importer', 'browser')
 BLACK = (0, 0, 0)
-PAPER = (43, 43, 43)
-CARD = (61, 61, 61)
-EDGE = (92, 92, 92)
+PAPER = (30, 30, 30)
+CARD = (44, 44, 44)
+EDGE = (77, 77, 77)
 GRAY = (218, 218, 218)
 INK = (255, 255, 255)
 WHITE = (255, 255, 255)
@@ -64,27 +64,27 @@ def on_face(px):
 # land inside the family band instead of matching one exact stop.
 def paper(px):
     r, g, b = px
-    return r == g == b and 0x26 <= r <= 0x35
+    return r == g == b and 0x1c <= r <= 0x28
 
 
 def panel_blue(px):
     r, g, b = px
-    return 0x25 <= r <= 0x2e and 0x39 <= g <= 0x47 and 0x4f <= b <= 0x63
+    return 0x19 <= r <= 0x23 and 0x28 <= g <= 0x32 and 0x3a <= b <= 0x44
 
 
 def warn_bg(px):
     r, g, b = px
-    return 0x37 <= r <= 0x45 and 0x27 <= g <= 0x31 and 0x12 <= b <= 0x17
+    return 0x28 <= r <= 0x34 and 0x1f <= g <= 0x29 and 0x10 <= b <= 0x18
 
 
 def code_bg(px):
     r, g, b = px
-    return 0x16 <= r <= 0x1b and 0x22 <= g <= 0x2a and 0x35 <= b <= 0x42
+    return 0x12 <= r <= 0x18 and 0x1c <= g <= 0x22 and 0x2a <= b <= 0x34
 
 
 def card(px):
     r, g, b = px
-    return r == g == b and 0x3b <= r <= 0x49
+    return r == g == b and 0x2a <= r <= 0x32
 BLUE = (158, 210, 255)
 RED = (255, 164, 173)
 SUCCESS = (131, 234, 186)
@@ -460,9 +460,9 @@ def desktop(stream, ppm):
     return wait_for_screen(
         stream, ppm, 'desktop, Ocean gradient and taskbar',
         lambda im: paper(im.getpixel((144, 544))) and
-                           im.getpixel((710, 40)) == (30, 99, 128) and
-                           im.getpixel((300, 505)) == (30, 99, 128) and
-                           im.getpixel((510, 245)) == (30, 99, 128) and
+                           im.getpixel((710, 40)) == (21, 69, 90) and
+                           im.getpixel((300, 505)) == (21, 69, 90) and
+                           im.getpixel((510, 245)) == (21, 69, 90) and
                            im.getpixel((294, 400))[2] > im.getpixel((294, 400))[0],
         probes=[('bar', (144, 544)), ('tr', (710, 40)), ('low', (300, 505)),
                 ('mid', (510, 245)), ('hint', (294, 400))])
@@ -546,7 +546,7 @@ def desktop_controls(vm, stream, ppm, *, native=False):
     qmp(stream, 'input-send-event', events=pointer(403, 172))
     wait_for_screen(stream, ppm, 'window moved by dragging its title',
                     lambda im: card(im.getpixel((246, 285))) and
-                    im.getpixel((196, 250)) == (30, 99, 128))
+                    im.getpixel((196, 250)) == (21, 69, 90))
     button['data']['down'] = False
     qmp(stream, 'input-send-event', events=[button])
     sleep(0.1)

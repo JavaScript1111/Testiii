@@ -218,7 +218,7 @@ void border(struct rect r, int radius, int inset, uint32_t edge, uint32_t inside
  * below now serves only the Appearance previews. */
 uint32_t theme_flat(int theme)
 {
-	static const uint32_t flats[] = { 0x1e6380, 0x632f4c, 0x333333 };
+	static const uint32_t flats[] = { 0x15455a, 0x442033, 0x232323 };
 
 	return flats[theme % ARRAY_SIZE(flats)];
 }

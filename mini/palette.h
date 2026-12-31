@@ -7,23 +7,23 @@
  * remain as named darker shades for callers that want them. True
  * black is reserved for the terminal, pointer outline and caret. */
 #define BLACK       0x000000
-#define PAPER       0x2b2b2b
-#define PAPER_DEEP  0x1f1f1f
-#define CARD        0x3d3d3d
-#define CARD_DEEP   0x2f2f2f
-#define MIST        0x4a4a4a
-#define EDGE        0x5c5c5c
+#define PAPER       0x1e1e1e
+#define PAPER_DEEP  0x151515
+#define CARD        0x2c2c2c
+#define CARD_DEEP   0x202020
+#define MIST        0x3a3a3a
+#define EDGE        0x4d4d4d
 #define GRAY        0xdadada
 #define GRAY_DEEP   0xc2c2c2
-#define PAGE_BG     0x16233c
-#define PAGE_BG_DEEP 0x111b2c
+#define PAGE_BG     0x101a2a
+#define PAGE_BG_DEEP 0x0b1220
 /* Larger shell surfaces outside the four families above. */
-#define PANEL_BLUE      0x283e56
-#define PANEL_BLUE_DEEP 0x1e3044
-#define WARN_BG         0x3c2b14
-#define WARN_BG_DEEP    0x2e1f0f
-#define CODE_BG         0x18263a
-#define CODE_BG_DEEP    0x121c29
+#define PANEL_BLUE      0x1d2c3e
+#define PANEL_BLUE_DEEP 0x14202f
+#define WARN_BG         0x2e2110
+#define WARN_BG_DEEP    0x211709
+#define CODE_BG         0x121c2a
+#define CODE_BG_DEEP    0x0d141f
 #define INK         0xffffff
 #define WHITE       0xffffff
 
