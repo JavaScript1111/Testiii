@@ -280,7 +280,7 @@ for name in ('computer', 'network', 'appearance', 'files', 'terminal', 'snake', 
         for width in WIDTHS:
             print('{')
             # The desktop's large glyph sits ~10% smaller in its cell.
-            for logical in (34, 65):
+            for logical in (34, 88):
                 side = round(logical * width / 800)
                 image = source.resize((side, side), Image.Resampling.LANCZOS)
                 data = literal(image.tobytes())

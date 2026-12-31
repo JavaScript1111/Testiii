@@ -533,6 +533,12 @@ def desktop_controls(vm, stream, ppm, *, native=False):
                     paper(im.getpixel((400, 570))))
     key(stream, 'esc')  # Escape leaves fullscreen before closing.
     window()
+    click(stream, 499, 130)  # Leftmost control: true fullscreen.
+    wait_for_screen(stream, ppm, 'true fullscreen',
+                    lambda im: im.getpixel((0, 300)) == EDGE and
+                    not paper(im.getpixel((400, 590))))
+    key(stream, 'esc')
+    window()
     button = {'type': 'btn', 'data': {'button': 'left', 'down': True}}
     qmp(stream, 'input-send-event', events=pointer(353, 132) + [button])
     sleep(0.1)
@@ -610,7 +616,7 @@ def check_browser(vm, stream, ppm, *, native=False, net=False):
     desktop(stream, ppm)
     desktop_client(vm, 'Browser', False)
     # The grid shortcut in the third column opens the same window.
-    click(stream, 350, 305)
+    click(stream, 350, 322)
     desktop_client(vm, 'Browser', native=native)
     key(stream, 'esc')
     desktop(stream, ppm)
@@ -628,7 +634,7 @@ def check_browser(vm, stream, ppm, *, native=False, net=False):
                      b'</style></head><body>'
                      b'<h1>STYLED-HEADING</h1>'
                      b'<p>MINI-LOCAL-PAGE</p></body></html>') as host:
-            click(stream, 350, 305)
+            click(stream, 350, 322)
             desktop_client(vm, 'Browser', native=native)
             type_keys(stream, 'http://' + host.decode() + '/\n')
             screen('browser local page',
@@ -654,7 +660,7 @@ def check_browser(vm, stream, ppm, *, native=False, net=False):
                      b"t.style.color='#ffcc00';"
                      b"t.style.fontSize='28px';"
                      b"</script></body></html>") as host:
-            click(stream, 350, 305)
+            click(stream, 350, 322)
             desktop_client(vm, 'Browser', native=native)
             # By hostname this time: /etc/hosts must resolve the gateway
             # name for the fetch, not only the numeric address above.

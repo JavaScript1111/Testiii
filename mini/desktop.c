@@ -16,7 +16,7 @@
 
 #define BAR_Y 540
 #define TITLE_H 52
-#define PER_COLUMN 3
+#define PER_ROW 3
 
 static const struct {
 	enum message label;
@@ -61,6 +61,10 @@ static int focus = -1;
 static size_t theme;
 static bool menu, redraw, content, dragging, turning, admin, sliding, icons_dirty;
 static bool maximized;
+/* True fullscreen (the leftmost control): the window covers the whole
+ * screen including the taskbar area, keeping its title frame. */
+static bool true_full, true_was_max;
+static struct rect true_saved;
 /* Browser fullscreen: the window covers the whole screen. browser_full
  * is the requested state, browser_full_on the applied one after the grow
  * animation lands. */
@@ -90,12 +94,13 @@ static double anim_at, anim_time;
 static struct rect grow_from, grow_to;
 static bool closing, closing_close;
 
-/* Nine icons fill a3x3 grid; the taskbar keeps room for the tray. */
-_Static_assert(APP_COUNT == PER_COLUMN * PER_COLUMN, "desktop icon grid");
+/* Nine icons fill the grid left to right, row by row; the taskbar
+ * keeps room for the tray. */
+_Static_assert(APP_COUNT == PER_ROW * PER_ROW, "desktop icon grid");
 
 static struct rect shortcut(int i)
 {
-	return RECT(6 + i / PER_COLUMN * 138, 15 + i % PER_COLUMN * 118, 136, 108);
+	return RECT(6 + i % PER_ROW * 138, 15 + i / PER_ROW * 124, 136, 118);
 }
 
 static struct rect pin(int i)
@@ -305,7 +310,7 @@ static void hide_window_now(bool close)
 	}
 	opened = NONE;
 	turning = dragging = false;
-	maximized = false;
+	maximized = true_full = false;
 	browser_full = browser_full_on = false;
 	web_fullscreen(false);
 	closing = false;
@@ -361,7 +366,7 @@ static enum desktop_action launch(enum item item)
 	running[item] = true;
 	opened = item;
 	window = positions[item];
-	maximized = false;
+	maximized = true_full = false;
 	browser_full = browser_full_on = false;
 	web_fullscreen(false);
 	anim_kind = ANIM_WINDOW;
@@ -456,13 +461,57 @@ static void toggle_fullscreen(void)
 		menu = false;
 		menu_dy = 0;
 	}
-	if (maximized) {
+	if (true_full) {
+		/* The maximize control from true fullscreen: back to the
+		 * maximized frame above the taskbar. */
+		true_full = false;
+		grow_to = RECT(0, 0, WIDTH, BAR_Y);
+		maximized = true;
+	} else if (maximized) {
 		grow_to = saved_window;
 		maximized = false;
 	} else {
 		saved_window = window;
 		grow_to = RECT(0, 0, WIDTH, BAR_Y);
 		maximized = true;
+	}
+	grow_from = window;
+	anim_kind = ANIM_GROW;
+	anim_at = glfwGetTime();
+	anim_time = ANIM_TIME;
+	dragging = false;
+	redraw = true;
+	content = true;
+}
+
+/* True fullscreen: the window takes the whole screen, taskbar
+ * included, but keeps its title frame with the controls. */
+static void toggle_true_fullscreen(void)
+{
+	if (opened == NONE || closing || browser_full_on)
+		return;
+	if (anim_kind == ANIM_WINDOW) {
+		anim_kind = ANIM_NONE;
+		win_dy = 0;
+	}
+	if (anim_kind == ANIM_MENU) {
+		anim_kind = ANIM_NONE;
+		menu_dy = 0;
+	}
+	if (menu_closing) {
+		menu_closing = false;
+		menu = false;
+		menu_dy = 0;
+	}
+	if (true_full) {
+		grow_to = true_saved;
+		maximized = true_was_max;
+		true_full = false;
+	} else {
+		true_saved = window;
+		true_was_max = maximized;
+		grow_to = RECT(0, 0, WIDTH, HEIGHT);
+		true_full = true;
 	}
 	grow_from = window;
 	anim_kind = ANIM_GROW;
@@ -551,6 +600,8 @@ enum desktop_action desktop_key(int key, int mods)
 			desktop_browser_fullscreen();
 		else if (menu)
 			toggle_menu(false);
+		else if (true_full)
+			toggle_true_fullscreen();
 		else if (maximized)
 			toggle_fullscreen();
 		else if (opened == FILES && client_active(FILES) && files_key(key, mods))
@@ -568,7 +619,7 @@ enum desktop_action desktop_key(int key, int mods)
 			if (opened == BROWSER)
 				desktop_browser_fullscreen();
 			else
-				toggle_fullscreen();
+				toggle_true_fullscreen();
 		} else if (key == GLFW_KEY_F8 && is_files_or_terminal()) {
 			russian[opened] = !russian[opened];
 		} else if (opened == SNAKE) {
@@ -590,15 +641,20 @@ enum desktop_action desktop_key(int key, int mods)
 	} else if (key == GLFW_KEY_ENTER && focus >= 0) {
 		return launch(focus);
 	} else {
-		if (!menu && (key == GLFW_KEY_LEFT || key == GLFW_KEY_RIGHT)) {
+		if (!menu && (key == GLFW_KEY_LEFT || key == GLFW_KEY_RIGHT ||
+			      key == GLFW_KEY_UP || key == GLFW_KEY_DOWN)) {
 			if (focus < 0)
 				focus = COMPUTER;
 			else {
-				int col = focus / PER_COLUMN, row = focus % PER_COLUMN;
+				int col = focus % PER_ROW, row = focus / PER_ROW;
 
-				col = (col + (key == GLFW_KEY_RIGHT ? 1 : PER_COLUMN - 1)) %
-				      PER_COLUMN;
-				focus = col * PER_COLUMN + row;
+				if (key == GLFW_KEY_LEFT || key == GLFW_KEY_RIGHT)
+					col = (col + (key == GLFW_KEY_RIGHT ? 1 : PER_ROW - 1)) %
+					      PER_ROW;
+				else
+					row = (row + (key == GLFW_KEY_DOWN ? 1 : PER_ROW - 1)) %
+					      PER_ROW;
+				focus = row * PER_ROW + col;
 			}
 		} else if (key == GLFW_KEY_UP || key == GLFW_KEY_LEFT)
 			focus = focus <= 0 ? count - 1 : focus - 1;
@@ -694,10 +750,18 @@ static void click_window(int x, int y)
 		}
 		return;
 	}
-	if (contains(control(2), x, y)) {
-		/* The leftmost control: fullscreen on every window. The
-		 * browser takes the whole screen, others maximize over
-		 * the desktop and keep the taskbar. */
+	if (contains(control(3), x, y)) {
+		/* The leftmost control: true fullscreen on every window.
+		 * The browser already takes the whole screen there; other
+		 * windows cover the taskbar too but keep their frame. */
+		if (opened == BROWSER)
+			desktop_browser_fullscreen();
+		else
+			toggle_true_fullscreen();
+	} else if (contains(control(2), x, y)) {
+		/* Fullscreen on every window. The browser takes the whole
+		 * screen, others maximize over the desktop and keep the
+		 * taskbar. */
 		if (opened == BROWSER)
 			desktop_browser_fullscreen();
 		else
@@ -711,7 +775,7 @@ static void click_window(int x, int y)
 			launch(opened);
 		return;
 	} else if (y < window.y + TITLE_H) {
-		if (!maximized) {
+		if (!maximized && !true_full) {
 			dragging = true;
 			grab_x = x - window.x;
 			grab_y = y - window.y;
@@ -837,8 +901,8 @@ static void draw_shortcut(int i, bool active)
 
 	if (active)
 		box(r, 12, PRIMARY);
-	artwork(items[i].image, r.x + r.w / 2, r.y + 39, LARGE_ICON);
-	center(CAPTION, RECT(r.x, r.y + 74, r.w, 30), WHITE, tr(items[i].label));
+	artwork(items[i].image, r.x + r.w / 2, r.y + 44, LARGE_ICON);
+	center(CAPTION, RECT(r.x, r.y + 90, r.w, 26), WHITE, tr(items[i].label));
 }
 
 static void draw_shortcuts(void)
@@ -935,16 +999,19 @@ static void draw_window(const struct utsname *system)
 	border(window, 14, 1, EDGE, CARD);
 	artwork(items[opened].image, x + 30, y + 26, SMALL_ICON);
 	text(BOLD, x + 56, y + 26, INK, L"%ls", tr(items[opened].label));
-	/* Three controls on every window, left to right: fullscreen,
-	 * minimize, close. control(2) is the leftmost slot. */
-	for (int i = 0; i < 3; i++) {
+	/* Four controls on every window, left to right: true fullscreen,
+	 * maximize, minimize, close. control(3) is the leftmost slot. */
+	for (int i = 0; i < 4; i++) {
 		int cx = control(i).x + 23;
+		struct rect r = RECT(cx - 18, y + 8, 36, 36);
+		bool active = (i == 3 && true_full) ||
+			      (i == 2 && (maximized || browser_full));
+		uint32_t fg = button_box(r, 9, active ? CHOSEN_BUTTON : NORMAL_BUTTON);
 
-		button_box(RECT(cx - 18, y + 8, 36, 36), 9, NORMAL_BUTTON);
-		if (i == 2)
-			fullscreen_glyph(RECT(cx - 18, y + 8, 36, 36), BUTTON_TEXT, false);
+		if (i >= 2)
+			fullscreen_glyph(r, fg, active);
 		else
-			icon(i ? MINIMIZE : CLOSE, cx, y + 26, BUTTON_TEXT);
+			icon(i ? MINIMIZE : CLOSE, cx, y + 26, fg);
 	}
 	box(RECT(x + 1, y + TITLE_H, w - 2, 1), 0, EDGE);
 	if (!client_active(opened)) {
@@ -1361,7 +1428,7 @@ void desktop_draw(const struct network *net, const struct utsname *system, bool 
 			draw_menu();
 		if (vol_open || vol_anim)
 			draw_volume();
-		if (full && !browser_full_on) {
+		if (full && !browser_full_on && !true_full) {
 			draw_bar();
 		} else {
 			/* Send the overlap only once when moving a window. */
@@ -1392,14 +1459,14 @@ void desktop_draw(const struct network *net, const struct utsname *system, bool 
 		present(entry(focus));
 	}
 	last_focus = focus;
-	if (!browser_full_on && (full || leased != net->leased || mode != net->mode)) {
+	if (!browser_full_on && !true_full && (full || leased != net->leased || mode != net->mode)) {
 		leased = net->leased;
 		mode = net->mode;
 		draw_tray(mode, leased);
 		if (!full)
 			present(tray);
 	}
-	if (!browser_full_on && (full || minute != now / 60)) {
+	if (!browser_full_on && !true_full && (full || minute != now / 60)) {
 		struct tm tm;
 
 		minute = now / 60;
