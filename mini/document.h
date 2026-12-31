@@ -11,7 +11,7 @@
 #include <sys/stat.h>
 
 #define TEXT_LIMIT 16384
-#define LUA_BIN "/bin/lua"
+#define JS_BIN "/bin/js"
 
 struct revision {
 	uint64_t device, inode;
@@ -82,8 +82,8 @@ static inline const char *interpreter(const char *name)
 
 	if (suffix && suffix != name && !strcmp(suffix, ".c"))
 		return WIN_APP;
-	if (suffix && !strcmp(suffix, ".lua"))
-		return LUA_BIN;
+	if (suffix && !strcmp(suffix, ".js"))
+		return JS_BIN;
 	if (suffix && !strcmp(suffix, ".sh"))
 		return "/bin/sh";
 	return NULL;

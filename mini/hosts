@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
+127.0.0.1 localhost
+# QEMU user networking reaches the host machine at this address.
+10.0.2.2 host.containers.internal

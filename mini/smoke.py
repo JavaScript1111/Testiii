@@ -8,7 +8,6 @@ from contextlib import contextmanager
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from secrets import token_hex
 from select import select
 from shutil import copyfile
 from socket import AF_INET, AF_UNIX, SO_REUSEADDR, SOL_SOCKET, SOCK_STREAM, socket
@@ -24,23 +23,23 @@ from PIL import Image
 APPS = ('computer', 'network', 'appearance', 'files', 'terminal', 'snake', 'studio',
         'importer', 'browser')
 BLACK = (0, 0, 0)
-PAPER = (45, 45, 45)
-CARD = (65, 65, 65)
-EDGE = (117, 117, 117)
+PAPER = (30, 30, 30)
+CARD = (44, 44, 44)
+EDGE = (77, 77, 77)
 GRAY = (218, 218, 218)
 INK = (255, 255, 255)
 WHITE = (255, 255, 255)
-BUTTON = (84, 84, 84)
+BUTTON = (64, 64, 64)
 BUTTON_TEXT = (255, 255, 255)
-BUTTON_OFF = (168, 168, 168)
-BUTTON_RISK = (156, 58, 76)
+BUTTON_OFF = (148, 148, 148)
+BUTTON_RISK = (140, 52, 68)
 BUTTON_RED = (148, 21, 42)
-BUTTON_ON = (63, 116, 162)
+BUTTON_ON = (51, 95, 133)
 BUTTON_MARK = (79, 195, 232)
 
 
-# Every face is a vertical ramp between two exact stops, so a button
-# pixel must land inside its band instead of matching one colour.
+# Button faces are flat single colours now; the bands below simply
+# tolerate scanout rounding instead of matching one exact stop.
 def face(px):
     r, g, b = px
     return r == g == b and 0x3a <= r <= 0x54
@@ -61,16 +60,31 @@ def on_face(px):
     return 0x2f <= r <= 0x3f and 0x5a <= g <= 0x74 and 0x80 <= b <= 0xa2
 
 
-# Window, menu and dialog surfaces are vertical ramps now: a pixel must
+# Window, menu and dialog surfaces are flat colours: a pixel must
 # land inside the family band instead of matching one exact stop.
 def paper(px):
     r, g, b = px
-    return r == g == b and 0x1e <= r <= 0x2d
+    return r == g == b and 0x1c <= r <= 0x28
+
+
+def panel_blue(px):
+    r, g, b = px
+    return 0x19 <= r <= 0x23 and 0x28 <= g <= 0x32 and 0x3a <= b <= 0x44
+
+
+def warn_bg(px):
+    r, g, b = px
+    return 0x28 <= r <= 0x34 and 0x1f <= g <= 0x29 and 0x10 <= b <= 0x18
+
+
+def code_bg(px):
+    r, g, b = px
+    return 0x12 <= r <= 0x18 and 0x1c <= g <= 0x22 and 0x2a <= b <= 0x34
 
 
 def card(px):
     r, g, b = px
-    return r == g == b and 0x33 <= r <= 0x41
+    return r == g == b and 0x2a <= r <= 0x32
 BLUE = (158, 210, 255)
 RED = (255, 164, 173)
 SUCCESS = (131, 234, 186)
@@ -112,10 +126,10 @@ def guest_console(vm, args):
     global boot_log
     banner = read_until(vm, b'Please press Enter to activate this console.', 75)
     boot_log = banner
-    if args.secure_boot and b'Mini Linux | UEFI Secure Boot enabled' not in banner:
+    if args.secure_boot and b'Corex | UEFI Secure Boot enabled' not in banner:
         raise RuntimeError('Kernel did not confirm Secure Boot')
     if args.virtio:
-        renderer = b'Mini Linux | renderer: VirtIO / KMS 2D'
+        renderer = b'Corex | renderer: VirtIO / KMS 2D'
         boot_log += read_until(vm, renderer, 20, banner)[len(banner):]
         print('OK: VirtIO / KMS 2D scanout')
     console(vm, b'')
@@ -130,6 +144,16 @@ def guest_console(vm, args):
         output = console(vm, b'[ -d /run/wpa ] && [ ! -x /run/wpa ]; echo rc=$?')
         if b'\nrc=0\n' not in output:
             raise RuntimeError('Guest can access the private supplicant directory')
+    # The boot integrity check must pass on a pristine image; a failure
+    # names the exact files in the annotation instead of a red screen.
+    # The patterns come only from the log itself, never from the echoed
+    # command line above the prompt.
+    output = console(vm, b'if [ -s /run/system-broken.log ]; then '
+                         b'cat /run/system-broken.log; fi; echo CHECKED')
+    if any(s in output for s in (b': FAILED', b'missing: ', b'did NOT match',
+                                 b'unrecognized option')):
+        raise RuntimeError('Boot integrity: ' +
+                           output.decode(errors='replace')[:520])
 
 
 @contextmanager
@@ -174,9 +198,14 @@ def check_tls(vm):
     with TemporaryDirectory() as tmp:
         cert, keyfile = Path(tmp) / 'crt', Path(tmp) / 'key'
         for address in ('10.0.2.2', '192.0.2.1'):
+            # The QEMU gateway is also named in the guest /etc/hosts, so
+            # its certificate carries the name as well as the address.
+            san = 'IP:' + address
+            if address == '10.0.2.2':
+                san += ',DNS:host.containers.internal'
             run(['openssl', 'req', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256',
                  '-nodes', '-x509', '-days', '1', '-subj', '/CN=Mini test only',
-                 '-addext', 'subjectAltName=IP:' + address, '-keyout', keyfile, '-out', cert],
+                 '-addext', 'subjectAltName=' + san, '-keyout', keyfile, '-out', cert],
                 check=True, stderr=DEVNULL)
             issued = int(time())
             with gateway(cert.read_bytes()) as host:
@@ -198,6 +227,25 @@ def check_tls(vm):
                 if address == '10.0.2.2':
                     if b'verified peer\nrc=0\n' not in output:
                         raise RuntimeError(output.decode(errors='replace'))
+                    # The same fetch by hostname. Resolution comes from
+                    # the shipped /etc/hosts; the certificate must match
+                    # the name, not just the gateway address.
+                    port = host.split(b':')[1]
+                    named = (b'SSL_CERT_FILE=$HOME/cert.pem wget -T 5 -qO - '
+                             b'https://host.containers.internal:' + port + b'/')
+                    output = console(vm, named + result)
+                    if b'verified peer\nrc=0\n' not in output:
+                        raise RuntimeError('wget by hostname failed: ' +
+                                           output.decode(errors='replace'))
+                    # Direct glibc client: resolving the name here needs
+                    # the shipped NSS modules, unlike the wget fetch above.
+                    direct = (b'openssl s_client -connect host.containers.internal:' + port +
+                              b' -verify_hostname host.containers.internal' +
+                              b' -verify_return_error -CAfile $HOME/cert.pem </dev/null')
+                    output = console(vm, direct + result)
+                    if b'Verify return code: 0 (ok)' not in output:
+                        raise RuntimeError('openssl s_client by hostname failed: ' +
+                                           output.decode(errors='replace'))
                     output = console(vm, trusted + b'redirect' + result)
                     if b'refusing HTTPS downgrade' not in output or b'\nrc=0\n' in output:
                         raise RuntimeError('wget did not reject a TLS downgrade')
@@ -226,9 +274,11 @@ def key(stream, *codes):
 def type_keys(stream, text):
     keys = {'>': ('shift', 'dot'), ';': ('semicolon',), ' ': ('spc',), '\n': ('ret',),
             '&': ('shift', '7'), '/': ('slash',), '!': ('shift', '1'), '$': ('shift', '4'),
+            '?': ('shift', 'slash'), '|': ('shift', 'backslash'),
             '.': ('dot',), '(': ('shift', '9'), ')': ('shift', '0'), '*': ('shift', '8'),
             '"': ('shift', 'apostrophe'), '=': ('equal',), '-': ('minus',),
-            '{': ('shift', 'bracket_left'), '}': ('shift', 'bracket_right')}
+            '{': ('shift', 'bracket_left'), '}': ('shift', 'bracket_right'),
+            ':': ('shift', 'semicolon')}
     for ch in text:
         if ch.isupper():
             key(stream, 'shift', ch.lower())
@@ -273,6 +323,10 @@ def desktop_client(vm, name, running=True, *, native=False):
 
 def taskbar(stream, app):
     click(stream, 171 + 42 * APPS.index(app), 570)
+    # A freshly launched window slides for 220ms; screen predicates can
+    # match its content mid-flight, and keys sent before the client is
+    # up are dropped. Let the open settle before the caller looks.
+    sleep(0.3)
 
 
 def wait_for_screen(stream, ppm, state, matches, probes=()):
@@ -336,8 +390,8 @@ def pixels(ppm, rect):
 
 def home(stream, ppm):
     return wait_for_screen(stream, ppm, 'connection choices',
-                           lambda im: im.getpixel((40, 258)) == (38, 63, 91) and
-                           im.getpixel((58, 212)) == (38, 63, 91) and
+                           lambda im: panel_blue(im.getpixel((40, 258))) and
+                           panel_blue(im.getpixel((58, 212))) and
                            face(im.getpixel((608, 87))) or on_face(im.getpixel((608, 87))))
 
 
@@ -406,9 +460,9 @@ def desktop(stream, ppm):
     return wait_for_screen(
         stream, ppm, 'desktop, Ocean gradient and taskbar',
         lambda im: paper(im.getpixel((144, 544))) and
-                           im.getpixel((710, 40)) == (38, 121, 150) and
-                           110 < im.getpixel((300, 505))[2] < 120 and
-                           140 < im.getpixel((510, 245))[2] < 150 and
+                           im.getpixel((710, 40)) == (21, 69, 90) and
+                           im.getpixel((300, 505)) == (21, 69, 90) and
+                           im.getpixel((510, 245)) == (21, 69, 90) and
                            im.getpixel((294, 400))[2] > im.getpixel((294, 400))[0],
         probes=[('bar', (144, 544)), ('tr', (710, 40)), ('low', (300, 505)),
                 ('mid', (510, 245)), ('hint', (294, 400))])
@@ -420,6 +474,36 @@ def desktop_controls(vm, stream, ppm, *, native=False):
     for code in ('f1', 'f2', 'f3', 'f9'):
         key(stream, code)
         desktop(stream, ppm)
+    # The tray speaker opens the volume popup; the slider sets the level
+    # and the same button closes it again.
+    click(stream, 690, 570)
+    # Manual poll: on timeout the annotation must carry the actual
+    # pixels, not just a coarse grid.
+    for attempt in range(80):
+        qmp(stream, 'screendump', filename=ppm)
+        with Image.open(ppm) as shot:
+            w, h = (1024, 768) if shot.width >= 1024 and shot.height >= 768 \
+                else (800, 600)
+            frame = shot.crop(((shot.width - w) // 2, (shot.height - h) // 2,
+                               (shot.width + w) // 2, (shot.height + h) // 2)) \
+                .resize((800, 600), Image.Resampling.NEAREST)
+            if card(frame.getpixel((600, 470))) and \
+                    frame.getpixel((700, 481)) == BLUE:
+                break
+        sleep(0.15)
+    else:
+        probes = {xy: frame.getpixel(xy) for xy in
+                  ((690, 570), (600, 470), (700, 481), (560, 440),
+                   (155, 107), (523, 487), (400, 300), (144, 544))}
+        raise RuntimeError(
+            f'Volume popup missing after click ({shot.width}x{shot.height}): {probes}')
+    click(stream, 700, 481)
+    wait_for_screen(stream, ppm, 'volume lowered',
+                    lambda im: im.getpixel((720, 481)) != BLUE and
+                    im.getpixel((660, 481)) == BLUE)
+    click(stream, 690, 570)
+    wait_for_screen(stream, ppm, 'volume popup closed',
+                    lambda im: im.getpixel((700, 481)) != BLUE)
     click(stream, 56, 570)
     wait_for_screen(stream, ppm, 'Start menu', lambda im: card(im.getpixel((20, 268))))
     qmp(stream, 'input-send-event', events=pointer(212, 343))
@@ -427,7 +511,7 @@ def desktop_controls(vm, stream, ppm, *, native=False):
                     lambda im: BLACK in im.crop((208, 340, 238, 374)).getdata() and
                     card(im.getpixel((270, 348))) and
                     card(im.getpixel((270, 154))))
-    click(stream, 114, 153)
+    click(stream, 114, 138)
 
     def window():
         wait_for_screen(stream, ppm, 'system window',
@@ -436,12 +520,25 @@ def desktop_controls(vm, stream, ppm, *, native=False):
 
     window()
     computer = desktop_client(vm, 'Computer', native=native)
-    click(stream, 593, 130)  # Minimize and restore from the taskbar.
+    click(stream, 578, 130)  # Minimize and restore from the taskbar.
     desktop(stream, ppm)
     taskbar(stream, 'computer')
     window()
     if desktop_client(vm, 'Computer', native=native) != computer:
         raise RuntimeError('Minimizing replaced the client')
+    click(stream, 522, 130)  # Maximize control (window frame glyph).
+    wait_for_screen(stream, ppm, 'window maximized',
+                    lambda im: im.getpixel((0, 270)) == EDGE and
+                    card(im.getpixel((400, 300))) and
+                    paper(im.getpixel((400, 570))))
+    key(stream, 'esc')  # Escape leaves fullscreen before closing.
+    window()
+    click(stream, 466, 130)  # Leftmost control: true fullscreen.
+    wait_for_screen(stream, ppm, 'true fullscreen',
+                    lambda im: im.getpixel((0, 300)) == EDGE and
+                    not paper(im.getpixel((400, 590))))
+    key(stream, 'esc')
+    window()
     button = {'type': 'btn', 'data': {'button': 'left', 'down': True}}
     qmp(stream, 'input-send-event', events=pointer(353, 132) + [button])
     sleep(0.1)
@@ -449,12 +546,12 @@ def desktop_controls(vm, stream, ppm, *, native=False):
     qmp(stream, 'input-send-event', events=pointer(403, 172))
     wait_for_screen(stream, ppm, 'window moved by dragging its title',
                     lambda im: card(im.getpixel((246, 285))) and
-                    im.getpixel((196, 250)) == (33, 66, 116))
+                    im.getpixel((196, 250)) == (21, 69, 90))
     button['data']['down'] = False
     qmp(stream, 'input-send-event', events=[button])
     sleep(0.1)
     key(stream, 'esc')
-    click(stream, 78, 280)
+    click(stream, 350, 74)  # Appearance shortcut, top row third cell.
     wait_for_screen(stream, ppm, 'gradient choices',
                     lambda im: im.getpixel((205, 240)) == BLUE)
     desktop_client(vm, 'Computer', False)
@@ -463,9 +560,10 @@ def desktop_controls(vm, stream, ppm, *, native=False):
     wait_for_screen(stream, ppm, 'graphite gradient',
                     lambda im: im.getpixel((505, 240)) == BLUE and
                     len(set(im.getpixel((710, 40)))) == len(set(im.getpixel((710, 510)))) == 1 and
-                    im.getpixel((710, 40)) != im.getpixel((710, 510)))
+                    im.getpixel((710, 40)) == im.getpixel((710, 510)))
     key(stream, 'right')  # Wrap back to the first wallpaper.
     key(stream, 'esc')
+    desktop(stream, ppm)
     desktop(stream, ppm)
 
 
@@ -478,16 +576,20 @@ def check_artwork(vm, stream, ppm):
         if expected.encode() not in output:
             raise RuntimeError(f'Missing or changed icon: {path.name}')
 
-    # Each application needs its own full-color icon on the neutral taskbar.
+    # Each application needs its own icon on the neutral taskbar.
+    # Papirus includes near-monochrome dark icons (computer, terminal,
+    # gamepad), so "present" means chromatic pixels or any pixel
+    # outside the button face's neutral ramp.
     def colorful(image, center):
         tile = image.crop((center - 16, 553, center + 16, 585))
-        return sum(max(rgb) - min(rgb) > 50 for rgb in tile.getdata()) > 35
+        return sum(max(rgb) - min(rgb) > 50 or not face(rgb)
+                   for rgb in tile.getdata()) > 35
 
     wait_for_screen(stream, ppm, 'color application icons',
                     lambda im: all(colorful(im, 171 + 42 * i) for i in range(len(APPS))))
 
 
-def check_browser(vm, stream, ppm, *, native=False):
+def check_browser(vm, stream, ppm, *, native=False, net=False):
     def screen(state, matches):
         wait_for_screen(stream, ppm, state, matches)
 
@@ -498,6 +600,14 @@ def check_browser(vm, stream, ppm, *, native=False):
     screen('browser with address bar',
            lambda im: any(face(px) for px in im.crop((684, 103, 756, 127)).getdata()) and
            GRAY in im.crop((146, 489, 560, 506)).getdata())
+    click(stream, 649, 66)  # Fullscreen control in the title bar.
+    screen('browser fullscreen',
+           lambda im: face(im.getpixel((760, 14))) and
+           not paper(im.getpixel((400, 590))))
+    click(stream, 767, 25)  # Only the corner exit button remains.
+    screen('browser window restored',
+           lambda im: paper(im.getpixel((144, 544))) and
+           any(face(px) for px in im.crop((684, 103, 756, 127)).getdata()))
     # .invalid never resolves; the fetch must fail into the status line.
     type_keys(stream, 'nonexistent.invalid\n')
     screen('browser load failure',
@@ -506,12 +616,237 @@ def check_browser(vm, stream, ppm, *, native=False):
     desktop(stream, ppm)
     desktop_client(vm, 'Browser', False)
     # The grid shortcut in the third column opens the same window.
-    click(stream, 350, 305)
+    click(stream, 350, 322)
     desktop_client(vm, 'Browser', native=native)
     key(stream, 'esc')
     desktop(stream, ppm)
     desktop_client(vm, 'Browser', False)
+    if net:
+        # One real page over the real network path: the gateway serves it.
+        # The page carries real CSS: body background, per-element colours
+        # and a sized centred heading must all reach the framebuffer.
+        # Colours are chromatic so glyph antialiasing stays far from the
+        # near-neutral band that wait_for_screen rejects.
+        with gateway(b'<html><head><style>'
+                     b'body{background:#123456;color:#ff0000}'
+                     b'h1{color:#00ff00;font-size:28px;text-align:center}'
+                     b'p{color:#ffcc00}'
+                     b'</style></head><body>'
+                     b'<h1>STYLED-HEADING</h1>'
+                     b'<p>MINI-LOCAL-PAGE</p></body></html>') as host:
+            click(stream, 350, 322)
+            desktop_client(vm, 'Browser', native=native)
+            type_keys(stream, 'http://' + host.decode() + '/\n')
+            screen('browser local page',
+                   lambda im: RED not in im.crop((146, 489, 640, 506)).getdata() and
+                   sum(1 for px in im.crop((146, 149, 640, 489)).getdata()
+                       if px == (0x12, 0x34, 0x56)) > 500 and
+                   any(px == (0, 255, 0)
+                       for px in im.crop((146, 149, 640, 300)).getdata()) and
+                   any(px == (255, 204, 0)
+                       for px in im.crop((146, 149, 640, 489)).getdata()))
+            click(stream, 741, 66)
+            desktop(stream, ppm)
+            desktop_client(vm, 'Browser', False)
+        # Stage 2: an inline <script> drives the DOM. The background, the
+        # paragraph text and its colour must all come from JavaScript; a
+        # script that never runs leaves the page white and uncoloured.
+        with gateway(b'<html><body style="background:#ffffff">'
+                     b'<p id="t">placeholder</p>'
+                     b"<script>"
+                     b"document.body.style.background='#123456';"
+                     b"var t=document.getElementById('t');"
+                     b"t.textContent='scripted';"
+                     b"t.style.color='#ffcc00';"
+                     b"t.style.fontSize='28px';"
+                     b"</script></body></html>") as host:
+            click(stream, 350, 322)
+            desktop_client(vm, 'Browser', native=native)
+            # By hostname this time: /etc/hosts must resolve the gateway
+            # name for the fetch, not only the numeric address above.
+            type_keys(stream, 'http://host.containers.internal:' +
+                      host.decode().split(':')[1] + '/\n')
+            screen('browser scripted page',
+                   lambda im: RED not in im.crop((146, 489, 640, 506)).getdata() and
+                   sum(1 for px in im.crop((146, 149, 640, 489)).getdata()
+                       if px == (0x12, 0x34, 0x56)) > 500 and
+                   sum(1 for px in im.crop((146, 149, 640, 489)).getdata()
+                       if px == (255, 204, 0)) > 200)
+            click(stream, 741, 66)
+            desktop(stream, ppm)
+            desktop_client(vm, 'Browser', False)
     print('OK: Browser window, address entry, failed load, grid shortcut')
+
+
+def red_grid(ppm):
+    """Cell map of the panel crop: R red, W white, K black, . other."""
+    cells = ''
+    with Image.open(ppm) as image:
+        w, h = (1024, 768) if image.width >= 1024 and image.height >= 768 \
+            else (800, 600)
+        x, y = (image.width - w) // 2, (image.height - h) // 2
+        grid = image.crop((x, y, x + w, y + h))
+        grid = grid.resize((800, 600), Image.Resampling.NEAREST)
+        for row in range(18):
+            line = ''
+            for col in range(16):
+                px = grid.getpixel(((col + .5) * 50, (row + .5) * 33))
+                r, g, b = px[0], px[1], px[2]
+                if r > g + 40 and r > b + 40:
+                    line += 'R'
+                elif r > 240 and g > 240 and b > 240:
+                    line += 'W'
+                elif r < 25 and g < 25 and b < 25:
+                    line += 'K'
+                else:
+                    line += '.'
+            cells += line + '|'
+    return cells
+
+
+def check_broken(vm, stream, ppm):
+    # A damaged system file must fail into the full red screen, not a
+    # desktop that only looks alive; repairing it brings the panel back.
+    # The root command grants the role, so a fresh Terminal reopens the
+    # root shell (the role lives with the panel process, which has not
+    # restarted yet).
+    def diagnosed(text, polls='', mid=''):
+        out = console(vm, b'grep -cE "^[0-9]+ 0 " /tmp/panel-hb; '
+                          b'grep -E "^[0-9]+ 0 " /tmp/panel-hb|head -n 2; '
+                          b'tail -n 3 /tmp/panel-hb; '
+                          b'cat /tmp/gs 2>/dev/null; '
+                          b'head -n 2 /tmp/panel-saw /tmp/panel-drew '
+                          b'2>/dev/null; '
+                          b"for p in /proc/[0-9]*;do grep -qx panel "
+                          b"$p/comm 2>/dev/null&&{ echo P=$p; grep -E "
+                          b"'^(State|PPid)' $p/status; };done; "
+                          b'ls -d /run/system-broken* 2>/dev/null; '
+                          b'echo DUMPED')
+        # The serial echo of this long command would swallow the whole
+        # annotation budget; the outputs start after it.
+        mark = out.find(b'echo DUMPED')
+        extra = out[mark + 11:] if mark >= 0 else out
+        with Image.open(ppm) as image:
+            w, h = (1024, 768) if image.width >= 1024 and image.height >= 768 \
+                else (800, 600)
+            x, y = (image.width - w) // 2, (image.height - h) // 2
+            panel = image.crop((x, y, x + w, y + h))
+            panel = panel.resize((800, 600), Image.Resampling.NEAREST)
+            spots = [panel.getpixel(p) for p in
+                     ((15, 15), (785, 15), (15, 585), (785, 585), (400, 300))]
+        return RuntimeError(
+            'dump=' + extra.decode(errors='replace')[:600] +
+            ' | ' + text.split(' grid=')[0] +
+            ' | log=' + boot_log[-150:].decode(errors='replace') +
+            f' | mid={mid} pixels={spots} polls={polls[-80:]}')
+
+    # The root command grants the role, Files follows it, and the next
+    # Terminal opens straight into the root shell with no second prompt.
+    taskbar(stream, 'files')
+    files_home(stream, ppm, False)
+    taskbar(stream, 'terminal')
+    prompt(stream, ppm)
+    type_keys(stream, 'on\ny\n')
+    prompt(stream, ppm, root=True)
+    taskbar(stream, 'files')
+    files_home(stream, ppm, True)
+    taskbar(stream, 'terminal')
+    prompt(stream, ppm, root=True)
+    # Prove the shell really is root before trusting the damage to land.
+    # chmod: the root shell's umask hides the file from the serial guest.
+    type_keys(stream, 'id -u > /tmp/idg; chmod 644 /tmp/idg\n')
+    sleep(1)
+    output = console(vm, b'cat /tmp/idg')
+    if b'\n0\n' not in output:
+        raise RuntimeError('The elevated shell is not root: ' +
+                           output.decode(errors='replace')[:160])
+    # js, not fileops: the worker process makes fileops ETXTBSY for
+    # any write-open (the captured error was "Text file busy").
+    console(vm, b'cp /bin/js /tmp/js.good')
+    # The whole scenario runs from a script written over the serial
+    # console: typed GUI lines lose their tails under load (a truncated
+    # printf silently exited 0 without touching the file), so the root
+    # shell only has to start one short command.
+    script = [
+        'printf X > /bin/js',
+        '/etc/integrity',
+        'test -e /run/system-broken',
+        'echo $? > /tmp/gs; chmod 644 /tmp/gs',
+        'ls -la /run > /tmp/runls; chmod 644 /tmp/runls',
+        'sleep 25',
+        'cp /tmp/js.good /bin/js',
+        'chmod 755 /bin/js',
+        '/etc/integrity',
+        'echo ok > /tmp/ir; chmod 644 /tmp/ir',
+    ]
+    console(vm, ('printf "%s\\n" ' +
+                 ' '.join("'%s'" % line for line in script) +
+                 ' > /tmp/dmg.sh').encode())
+    type_keys(stream, 'sh /tmp/dmg.sh\n')
+    corners = ((15, 15), (785, 15), (15, 585), (785, 585))
+    deadline = time() + 60  # sha256 over the whole manifest is slow on TCG.
+    flag_seen = False
+    polls = ''
+    mid = ''
+    ticks = 0
+    while True:
+        qmp(stream, 'screendump', filename=ppm)
+        with Image.open(ppm) as image:
+            w, h = (1024, 768) if image.width >= 1024 and image.height >= 768 \
+                else (800, 600)
+            x, y = (image.width - w) // 2, (image.height - h) // 2
+            panel = image.crop((x, y, x + w, y + h))
+            panel = panel.resize((800, 600), Image.Resampling.NEAREST)
+            if all(panel.getpixel(xy) == BUTTON_RED for xy in corners):
+                break
+        if time() > deadline:
+            raise diagnosed('no red screen within 60s; flag on serial=' +
+                            str(flag_seen) + ' grid=' + red_grid(ppm),
+                            polls, mid)
+        ticks += 1
+        if ticks % 7 == 0:
+            # test -e output, not the echoed command, decides: YES\n only
+            # appears when the flag really exists right now.
+            out = console(vm, b'test -e /run/system-broken && echo YES '
+                              b'|| echo NO')
+            if b'YES\n' in out and not flag_seen:
+                # First sighting: give the panel a beat to paint, then
+                # snapshot screen and processes while the flag is up.
+                sleep(1.5)
+                qmp(stream, 'screendump', filename=ppm)
+                psnap = console(vm, b"for p in /proc/[0-9]*;do "
+                                    b"grep -qx panel $p/comm 2>/dev/null&&"
+                                    b"{ echo P=$p; grep -E '^(State|PPid)' "
+                                    b"$p/status; };done")
+                mark = psnap.rfind(b'done')
+                psnap = psnap[mark + 4:] if mark >= 0 else psnap
+                mid = (f't{ticks} ' +
+                       psnap.decode(errors='replace')
+                       .replace('\n', ' ')[:160] + ' ' +
+                       red_grid(ppm))
+            flag_seen = flag_seen or b'YES\n' in out
+            polls += out.decode(errors='replace')[:120]
+        sleep(0.3)
+    # Wait for the repair to clear the flag, then leave the terminal the
+    # way the following checks expect to find the desktop.
+    output = console(vm, b'while [ ! -f /tmp/ir ]; do sleep 1; done; '
+                         b'while [ -f /run/system-broken ]; do sleep 1; done; '
+                         b'echo cleared')
+    if b'cleared' not in output:
+        raise diagnosed(output.decode(errors='replace')[:180])
+    key(stream, 'esc')
+    key(stream, 'esc')
+    desktop(stream, ppm)
+    # The script's /tmp/ir belongs to the root shell and /tmp is
+    # sticky: the unprivileged serial console cannot remove it, and
+    # nothing after this check reads it.
+    output = console(vm, b'test ! -f /run/system-broken && '
+                         b'[ "$(sha256sum < /bin/js)" = '
+                         b'"$(sha256sum < /tmp/js.good)" ] && '
+                         b'rm -f /tmp/js.good; echo rc=$?')
+    if b'\nrc=0\n' not in output:
+        raise diagnosed(output.decode(errors='replace')[:180])
+    print('OK: damaged system fails into the red screen and recovers')
 
 
 def check_gpu_policy(tmp, folder):
@@ -617,13 +952,11 @@ def check_studio(vm, stream, ppm, *, native=False):
 
 
 def prompt(stream, ppm, y=131, root=False):
-    access = risk_face if root else face
     badge = DANGER if root else PAPER
     cursor = 245 if root else 255
     wait_for_screen(stream, ppm, ('root' if root else 'guest') + ' PTY prompt',
                     lambda im: (im.getpixel((688, 550)) == badge if root
                                 else paper(im.getpixel((688, 550)))) and
-                    access(im.getpixel((663, 33))) and
                     im.getpixel((760, 105)) == BLACK and im.getpixel((cursor, y)) == WHITE)
 
 
@@ -713,14 +1046,14 @@ def check_apps(vm, stream, ppm, lang):
     check_file(b'Downloads/w')  # No deletion before confirmation.
     key(stream, 'ret')
     screen('empty folder', lambda im: im.getpixel((161, 242)) == BUTTON_MARK and
-           card(im.getpixel((580, 177))))
+           paper(im.getpixel((580, 177))))
     require(vm, b'[ ! -e Documents/u ] && [ ! -e Downloads/v ] && [ ! -e Downloads/w ]')
     key(stream, 'ctrl', 'n')
     type_keys(stream, 'd\n')
     row()
     key(stream, 'ret')
     screen('new folder', lambda im: face(im.getpixel((301, 242))) and
-           card(im.getpixel((580, 177))))
+           paper(im.getpixel((580, 177))))
     key(stream, 'insert')
     type_keys(stream, 'a\n')
     row()
@@ -754,7 +1087,7 @@ def check_apps(vm, stream, ppm, lang):
     screen('recursive delete', lambda im: risk_face(im.getpixel((498, 343))))
     click(stream, 572, 356)
     screen('tree removed', lambda im: im.getpixel((161, 242)) == BUTTON_MARK and
-           card(im.getpixel((580, 177))))
+           paper(im.getpixel((580, 177))))
     require(vm, b'[ ! -e Downloads/d ] && [ -f Documents/keep ] && [ -f Documents/moved/new ]')
     place(328)  # The file worker must not be able to create files in /etc.
     key(stream, 'insert')
@@ -959,7 +1292,7 @@ def check_workspace(vm, stream, ppm):
                and any(face(px) for px in im.crop((710, 432, 767, 438)).getdata()))
 
     def source():
-        screen('editable document', lambda im: im.getpixel((158, 391)) == (27, 42, 66))
+        screen('editable document', lambda im: code_bg(im.getpixel((158, 391))))
 
     def program_button(im, match):
         return match(im.getpixel((675, 104)))
@@ -982,8 +1315,8 @@ def check_workspace(vm, stream, ppm):
     # promotes it over the desktop gradient, and pressing it again gives
     # the background back to the theme.
     if b'rc=0' in console(vm, b'[ -f /home/guest/Documents/'
-                             b'minilinux-background-test.png ]; echo rc=$?'):
-        address('/home/guest/Documents/minilinux-background-test.png')
+                             b'corex-background-test.png ]; echo rc=$?'):
+        address('/home/guest/Documents/corex-background-test.png')
         screen('wallpaper staged', lambda im:
                im.getpixel((468, 260))[1] > im.getpixel((468, 260))[0] + 30 and
                BUTTON_TEXT in im.crop((666, 84, 756, 116)).getdata())
@@ -994,7 +1327,7 @@ def check_workspace(vm, stream, ppm):
                         lambda im: im.getpixel((144, 544)) == (22, 35, 63))
         taskbar(stream, 'files')
         listing()
-        address('/home/guest/Documents/minilinux-background-test.png')
+        address('/home/guest/Documents/corex-background-test.png')
         click(stream, 722, 101)  # Same entry again: restore the theme.
         key(stream, 'esc')
         key(stream, 'esc')
@@ -1034,36 +1367,36 @@ def check_workspace(vm, stream, ppm):
     listing()
     require(vm, b'[ "$(cat many/z)" = external ]')
 
-    # Launch is always explicit. Test actual canvas input and a real Lua
+    # Launch is always explicit. Test actual canvas input and a real JS
     # process on its own PTY, not just a pre-rendered sample window.
     address('/home/guest/Apps')
     listing()
     click(stream, 398, 446)  # + App
     type_keys(stream, 'demo\n')
     source()
-    require(vm, b'[ -x Apps/demo.lua ] && [ ! -e Apps/out ] && '
+    require(vm, b'[ -x Apps/demo.js ] && [ ! -e Apps/out ] && '
             b'[ ! -w /sys/fs/cgroup/apps/cgroup.kill ]')
     key(stream, 'ctrl', 'ret')
     label = (390, 195, 535, 235)
-    screen('Lua canvas', lambda im: face(im.getpixel((315, 281))) and
+    screen('JS canvas', lambda im: face(im.getpixel((315, 281))) and
            program_button(im, risk_face) and INK in im.crop(label).getdata())
     initial = pixels(ppm, label)
     click(stream, 372, 298)
-    screen('Lua counter click', lambda im: im.crop(label).tobytes() != initial)
+    screen('JS counter click', lambda im: im.crop(label).tobytes() != initial)
     rows = [line.split() for line in console(vm, b'ps').splitlines()]
-    if not any(row[1:2] == [b'guest'] and row[4:5] == [b'/bin/lua'] for row in rows):
-        raise RuntimeError('No guest Lua process')
+    if not any(row[1:2] == [b'guest'] and row[4:5] == [b'/bin/js'] for row in rows):
+        raise RuntimeError('No guest JS process')
     key(stream, 'esc')
     source()
     key(stream, 'ctrl', 'a')
-    type_keys(stream, 'print(6*7)\nos.execute("id>out")\n')
+    type_keys(stream, 'print(6*7)\nsh("id>out")\n')
     # The tablet and PS/2 keyboard are separate devices. Don't let a click
     # overtake the final Enter on an emulated, heavily loaded display.
     screen('third line caret', lambda im: im.getpixel((224, 192)) == WHITE and
-           im.getpixel((158, 391)) == (27, 42, 66))
+           code_bg(im.getpixel((158, 391))))
     click(stream, 604, 101)  # Save
-    screen('Lua source saved', lambda im: BLUE in im.crop((391, 439, 540, 465)).getdata())
-    require(vm, b'[ "$(head -n 1 Apps/demo.lua)" = "print(6*7)" ] && [ ! -e Apps/out ]')
+    screen('JS source saved', lambda im: BLUE in im.crop((391, 439, 540, 465)).getdata())
+    require(vm, b'[ "$(head -n 1 Apps/demo.js)" = "print(6*7)" ] && [ ! -e Apps/out ]')
     click(stream, 722, 101)  # Run
     result()
     require(vm, b'grep -q "uid=1000(guest) gid=1000(guest)" Apps/out')
@@ -1073,7 +1406,7 @@ def check_workspace(vm, stream, ppm):
     type_keys(stream, 'print(')
     key(stream, 'ctrl', 'ret')  # Save, then surface the interpreter's real error.
     result(error=True)
-    screen('Lua syntax error on PTY', lambda im: WHITE in im.crop((166, 139, 540, 165)).getdata())
+    screen('JS syntax error on PTY', lambda im: WHITE in im.crop((166, 139, 540, 165)).getdata())
     key(stream, 'esc')
     key(stream, 'esc')
     listing()
@@ -1166,13 +1499,7 @@ def check_workspace(vm, stream, ppm):
     print('OK: PE preview and replacement, C build, no clobber, Win32 PTY, exit and stop')
     key(stream, 'esc')
     desktop(stream, ppm)
-    print('OK: system mounts, binary, large folder, UTF-8 edits, conflict, Lua GUI, PTY and exit')
-
-
-def password_dialog(stream, ppm, error=False):
-    wait_for_screen(stream, ppm, 'root password' + (' rejected' if error else ''),
-                    lambda im: im.getpixel((151, 342)) == (RED if error else BLUE) and
-                    im.getpixel((170, 337)) == BLUE and face(im.getpixel((518, 430))))
+    print('OK: system mounts, binary, large folder, UTF-8 edits, conflict, JS GUI, PTY and exit')
 
 
 def ptys(vm):
@@ -1219,12 +1546,10 @@ def processes(vm, root, background=False, terminal=True, app=False, *, native=Fa
 
 
 def files_home(stream, ppm, root):
-    access = risk_face if root else face
     badge = DANGER if root else PAPER
     wait_for_screen(stream, ppm, 'fresh home and empty clipboard',
-                    lambda im: access(im.getpixel((663, 33))) and
-                    (im.getpixel((688, 550)) == badge if root
-                     else paper(im.getpixel((688, 550)))) and
+                    lambda im: (im.getpixel((688, 550)) == badge if root
+                                else paper(im.getpixel((688, 550)))) and
                     off_face(im.getpixel((694, 105))) and im.getpixel((161, 156)) == BUTTON_MARK and
                     im.getpixel((580, 177)) == HIGHLIGHT)
 
@@ -1236,7 +1561,7 @@ def check_root_app(vm, stream, ppm):
         wait_for_screen(stream, ppm, state, matches, probes=probes)
 
     def source():
-        screen('root script editor', lambda im: im.getpixel((158, 391)) == (27, 42, 66))
+        screen('root script editor', lambda im: code_bg(im.getpixel((158, 391))))
 
     def confirm():
         key(stream, 'ctrl', 'ret')
@@ -1256,7 +1581,7 @@ def check_root_app(vm, stream, ppm):
     screen('home of root', lambda im: im.getpixel((161, 156)) == BUTTON_MARK)
     key(stream, 'ret')  # /root/Apps
     screen('empty Apps', lambda im: face(im.getpixel((301, 156))) and
-           card(im.getpixel((580, 177))))
+           paper(im.getpixel((580, 177))))
     key(stream, 'ctrl', 'p')
     type_keys(stream, 'proof.sh\n')
     source()
@@ -1288,31 +1613,34 @@ def check_access(vm, stream, ppm):
         key(stream, 'ctrl', 'x')
         screen('file clipboard', lambda im: face(im.getpixel((694, 105))))
 
-    # The operator selects a new, disposable password at runtime, never via
-    # argv, a preinstalled account or a privileged test backdoor.
-    password = 'T!' + token_hex(4)
+    # The terminal asks for consent before granting: su declines first,
+    # then on accepts. Rows: banner 0-1, prompt 2 (command echo),
+    # marker 3, prompt 4 (probe and su echo), question 5 (cy 191),
+    # Cancelled 6, prompt 7 (on echo), question 8 (cy 251).
+    # A probe key and a marker line prove keystrokes and rendering before
+    # the consent predicate is allowed to blame the su/on scripts.
     taskbar(stream, 'terminal')
     prompt(stream, ppm)
     files(False)
     taskbar(stream, 'terminal')
-    key(stream, 'f6')
-    password_dialog(stream, ppm)
-    key(stream, 'meta_l')  # No Start menu or shell input through the modal.
-    key(stream, 'ret')
-    password_dialog(stream, ppm, error=True)
-    key(stream, 'esc')
     prompt(stream, ppm)
+    type_keys(stream, 'echo ZZZZZZZZZZ\n')
+    screen('row below prompt prints',
+           lambda im: WHITE in im.crop((175, 146, 500, 168)).getdata())
+    type_keys(stream, 'x')
+    screen('key echo before su',
+           lambda im: WHITE in im.crop((265, 164, 300, 180)).getdata())
+    key(stream, 'backspace')
     type_keys(stream, 'su\n')
-    password_dialog(stream, ppm)
-    type_keys(stream, password)
-    screen('masked root password',
-           lambda im: all(im.getpixel((171 + 7 * i, 342)) == INK for i in range(len(password))))
-    key(stream, 'ret')
-    password_dialog(stream, ppm)
-    type_keys(stream, password + 'z\n')  # Confirmation does not match.
-    password_dialog(stream, ppm, error=True)
-    processes(vm, False)
-    type_keys(stream, password + '\n' + password + '\n')
+    screen('root consent question',
+           lambda im: WHITE in im.crop((175, 187, 782, 447)).getdata() and
+           paper(im.getpixel((688, 550))))
+    type_keys(stream, 'n\n')
+    type_keys(stream, 'on\n')
+    screen('root consent question again',
+           lambda im: WHITE in im.crop((300, 246, 782, 447)).getdata() and
+           paper(im.getpixel((688, 550))))
+    type_keys(stream, 'y\n')
     prompt(stream, ppm, root=True)
     files(True)
     click(stream, 194, 328)  # /etc was not writable with the old worker.
@@ -1333,24 +1661,11 @@ def check_access(vm, stream, ppm):
     prompt(stream, ppm)
     files(False)  # Neither the root worker, app, clipboard nor either job may survive.
     taskbar(stream, 'terminal')
-    key(stream, 'f8')  # Root passwords must still use US keys.
-    click(stream, 594, 40)
-    password_dialog(stream, ppm)
-    type_keys(stream, password + 'z\n')
-    password_dialog(stream, ppm, error=True)
-    processes(vm, False)
-    rejection = pixels(ppm, (150, 376, 660, 411))
-    console(vm, b'sleep 2')  # Failed authentication has a guest-side cooldown.
-    type_keys(stream, 'x\n')
-    password_dialog(stream, ppm, error=True)
-    if pixels(ppm, (150, 376, 660, 411)) != rejection:
-        raise RuntimeError('Short root login produced a different password error')
-    processes(vm, False)
-    console(vm, b'sleep 2')
-    type_keys(stream, password + '\n')
+    prompt(stream, ppm)
+    type_keys(stream, 'on\ny\n')
     prompt(stream, ppm, root=True)
     processes(vm, True)
-    key(stream, 'f6')
+    type_keys(stream, 'off\n')
     prompt(stream, ppm)
     processes(vm, False)
     key(stream, 'esc')
@@ -1359,11 +1674,10 @@ def check_access(vm, stream, ppm):
     desktop(stream, ppm)
     no_ptys(vm)
     require(vm, b'[ ! -w /etc ]')
-    print('OK: su/F6, cancellation, mismatch, wrong password, root Files and PTY, guest logout')
-    return password
+    print('OK: root consent (su/on), on and off commands, root Files and PTY, guest logout')
 
 
-def check_restarts(vm, stream, ppm, args, password):
+def check_restarts(vm, stream, ppm, args):
     # Run both like a stand-alone ISO (no dedicated memory) and through
     # the shipped BIOS launcher. Do not infer privilege from a badge alone.
     retained = not args.offline
@@ -1375,7 +1689,9 @@ def check_restarts(vm, stream, ppm, args, password):
 
     def menu():
         click(stream, 56, 570)
-        click(stream, 136, 456)
+        # The tablet rounds the position down by a pixel, so aim at the
+        # middle of the row rather than its top edge.
+        click(stream, 136, 471)
         wait_for_screen(stream, ppm, 'Quick restart selected',
                         lambda im: im.getpixel((159, 205)) == BUTTON_MARK and
                         face(im.getpixel((408, 470))))
@@ -1412,14 +1728,17 @@ def check_restarts(vm, stream, ppm, args, password):
         files_home(stream, ppm, root)
         processes(vm, root, terminal=False)
 
-    # Enter root directly from Files, with no shell open. Cancel once.
+    # Enter root from the terminal command; the role reaches Files while
+    # the shell stays open. Cancel once.
     taskbar(stream, 'files')
     files_home(stream, ppm, False)
-    click(stream, 594, 40)
-    password_dialog(stream, ppm)
-    type_keys(stream, password + '\n')
+    taskbar(stream, 'terminal')
+    prompt(stream, ppm)
+    type_keys(stream, 'on\ny\n')
+    prompt(stream, ppm, root=True)
+    taskbar(stream, 'files')
     files_home(stream, ppm, True)
-    processes(vm, True, terminal=False)
+    processes(vm, True)
     menu()
     click(stream, 210, 318)
     key(stream, 'esc')
@@ -1435,17 +1754,14 @@ def check_restarts(vm, stream, ppm, args, password):
     require(vm, b'[ -f /etc/again ] && [ ! -w /etc/again ]')
 
     # Closing Files as the only privileged app must revoke the saved role.
-    # The verifier must still reject a wrong password and accept the old one.
     click(stream, 765, 45)
     desktop(stream, ppm)
     restart(full=retained, root=False)
-    key(stream, 'f6')
-    password_dialog(stream, ppm)
-    key(stream, 'ret')  # An empty login is a failed attempt too.
-    password_dialog(stream, ppm, error=True)
-    processes(vm, False, terminal=False)
-    console(vm, b'sleep 2')
-    type_keys(stream, password + '\n')
+    taskbar(stream, 'terminal')
+    prompt(stream, ppm)
+    type_keys(stream, 'on\ny\n')
+    prompt(stream, ppm, root=True)
+    taskbar(stream, 'files')
     files_home(stream, ppm, True)
     taskbar(stream, 'terminal')
     prompt(stream, ppm, root=True)
@@ -1504,24 +1820,22 @@ def check_restarts(vm, stream, ppm, args, password):
     require(vm, b'[ -x /bin/fileops ] && [ ! -e /bin/worker ]')
     require(vm, b'[ ! -e /etc/admin ] && [ ! -e /etc/again ]')
     if not retained:
-        # On a fresh, diskless boot root must still be usable by setting a
-        # new password. A preconfigured password would fail this sequence.
-        new = 'P!' + token_hex(4)
-        key(stream, 'f6')
-        password_dialog(stream, ppm)
-        type_keys(stream, new + '\n' + new + '\n')
+        # On a fresh, diskless boot the root switch works immediately.
+        taskbar(stream, 'terminal')
+        prompt(stream, ppm)
+        type_keys(stream, 'on\ny\n')
+        prompt(stream, ppm, root=True)
+        taskbar(stream, 'files')
         files_home(stream, ppm, True)
     taskbar(stream, 'terminal')
     prompt(stream, ppm, root=True)
     processes(vm, True)
-    key(stream, 'f6')
+    type_keys(stream, 'off\n')
     prompt(stream, ppm)
     processes(vm, False)
-    print('OK: Files login, live restart, guest logout, password, full reboot, VM RAM:', retained)
+    print('OK: Files login, live restart, guest logout, full reboot, VM RAM:', retained)
     if not retained:
-        key(stream, 'f6')
-        password_dialog(stream, ppm)
-        type_keys(stream, new + '\n')
+        type_keys(stream, 'on\ny\n')
         prompt(stream, ppm, root=True)
         processes(vm, True)
         check_recovery(vm, stream, ppm)
@@ -1538,7 +1852,7 @@ def check_recovery(vm, stream, ppm):
     key(stream, 'f7')
     wait_for_screen(stream, ppm, 'back from offline mode',
                     lambda im: im.getpixel((760, 105)) == BLACK and
-                    risk_face(im.getpixel((663, 33))))
+                    im.getpixel((688, 550)) == DANGER)
     desktop_client(vm, 'Network', False)
     # The PE exists and is valid but belongs to a different application.
     taskbar(stream, 'computer')
@@ -1550,7 +1864,7 @@ def check_recovery(vm, stream, ppm):
     require(vm, b'[ -s /Apps/Computer.exe ] && [ ! -e /Apps/c ]')
     # Switching users must close both old PE controllers and recreate the
     # PTY and file worker without relying on wibo, even for the next login.
-    key(stream, 'f6')
+    type_keys(stream, 'off\n')
     prompt(stream, ppm)
     processes(vm, False, native=True)
     type_keys(stream, 'echo alive >ok\n')
@@ -1726,7 +2040,7 @@ def online(vm, stream, ppm, folder, args):
         manual_form(stream, ppm, False)
         key(stream, 'f9')
         wait_for_screen(stream, ppm, 'open network warning',
-                        lambda im: im.getpixel((122, 323)) == (69, 49, 23))
+                        lambda im: warn_bg(im.getpixel((122, 323))))
         key(stream, 'f9')
         key(stream, 'tab')
         key(stream, 'a')
@@ -1754,15 +2068,15 @@ def online(vm, stream, ppm, folder, args):
 def check_bios_cd(iso):
     # Cold-start a plain IDE CD at 2 GiB as well as testing the 96 MiB launcher.
     # A 32-bit-only emulator must explain the requirement before switching to VBE.
-    for cpu, expected in [('qemu64', b'Mini Linux | guest console:'),
-                          ('qemu32', b'Mini Linux requires an x86-64 CPU (long mode).')]:
+    for cpu, expected in [('qemu64', b'Corex | guest console:'),
+                          ('qemu32', b'Corex requires an x86-64 CPU (long mode).')]:
         cmd = ['qemu-system-x86_64', '-nodefaults', '-machine', 'pc', '-m', '2048M',
                '-cpu', cpu, '-device', 'VGA', '-display', 'none', '-serial', 'stdio',
                '-cdrom', iso, '-boot', 'order=d', '-no-reboot']
         with Popen(cmd, stdin=DEVNULL, stdout=PIPE, stderr=STDOUT) as vm:
             try:
                 banner = read_until(vm, expected, 75)
-                loading = b'Mini Linux | BIOS: loading x86-64 kernel' in banner
+                loading = b'Corex | BIOS: loading x86-64 kernel' in banner
                 if loading != (cpu == 'qemu64'):
                     raise RuntimeError(f'Wrong BIOS kernel selection for {cpu}')
             finally:
@@ -1770,10 +2084,38 @@ def check_bios_cd(iso):
         print('OK: BIOS CD, 2048 MiB,', cpu, expected.decode())
 
 
+def check_no_acpi(iso):
+    # The browser emulator runs this image with acpi: false on a virtio NIC,
+    # so firmware tables alone must still route interrupts to a DHCP lease.
+    # rtl8139 is interrupt-pin only, the class v86's virtio uses (no MSI-X).
+    for model in ('virtio-net-pci', 'rtl8139'):
+        cmd = ['qemu-system-x86_64', '-nodefaults', '-machine', 'pc,acpi=off',
+               '-m', '2048M', '-cpu', 'qemu64', '-device', 'VGA', '-display',
+               'none', '-nic', f'user,model={model},ipv6=off', '-serial',
+               'stdio', '-cdrom', iso, '-boot', 'order=d', '-no-reboot']
+        with Popen(cmd, stdin=PIPE, stdout=PIPE, stderr=STDOUT) as vm:
+            try:
+                read_until(vm, b'Please press Enter to activate this console.', 75)
+                console(vm, b'')
+                output = console(vm, b'for i in a b c d e f g h i j k l m n o p q r s t; '
+                                 b'do [ -s /run/lease ] && break; sleep 1; done; '
+                                 b'ip -4 addr; ip route; cat /etc/resolv.conf')
+                for expected in (b'inet 10.0.2.15/24', b'default via 10.0.2.2 dev eth0',
+                                 b'nameserver 10.0.2.3'):
+                    if expected not in output:
+                        raise RuntimeError(output.decode(errors='replace'))
+                with gateway(b'gateway OK\n') as host:
+                    if b'gateway OK' not in console(vm, b'wget -T 5 -qO - http://' + host + b'/'):
+                        raise RuntimeError('No TCP route to the gateway')
+            finally:
+                vm.terminate()
+        print('OK: no-ACPI boot with', model, 'reaches DHCP and the gateway')
+
+
 def media_command(tmp, package, uefi, usb, secure_boot):
-    iso = package / 'MiniLinux.iso'
+    iso = package / 'Corex.iso'
     if not iso.is_file() or (package / 'bzImage').exists():
-        raise RuntimeError('Expected the extracted ZIP with a standalone MiniLinux.iso')
+        raise RuntimeError('Expected the extracted ZIP with a standalone Corex.iso')
     if not uefi and not usb:
         # The shipped launcher must boot the optical disc without -kernel.
         return [package / 'run']
@@ -1789,7 +2131,7 @@ def media_command(tmp, package, uefi, usb, secure_boot):
             # goes into db. Never touch EFI variables on the build machine.
             code = firmware / 'OVMF_CODE_4M.secboot.fd'
             run(['virt-fw-vars', '--input', template, '--output', f'{tmp}/vars.fd',
-                 '--enroll-generate', 'Mini Linux OVMF test', '--microsoft-db', 'none',
+                 '--enroll-generate', 'Corex OVMF test', '--microsoft-db', 'none',
                  '--microsoft-kek', 'none', '--add-db', '0e367ca7-0027-492c-a988-d07a33bcdb18',
                  package / 'SECURE-BOOT.pem', '--secure-boot'], check=True)
             cmd += ['-machine', 'smm=on', '-global', 'driver=cfi.pflash01,property=secure,value=on']
@@ -1828,7 +2170,8 @@ def smoke(tmp, args):
     if args.package:
         cmd = media_command(tmp, args.package, args.uefi, args.usb, args.secure_boot)
         if not args.uefi and not args.usb:
-            check_bios_cd(args.package / 'MiniLinux.iso')
+            check_bios_cd(args.package / 'Corex.iso')
+            check_no_acpi(args.package / 'Corex.iso')
         if args.virtio:
             cmd.append('--virtio')
     monitor = f'{tmp}/qmp'
@@ -1913,8 +2256,9 @@ def smoke(tmp, args):
                     check_win32(vm)
                     key(stream, 'esc')
                     desktop(stream, ppm)
-                    password = check_access(vm, stream, ppm)
-                    check_restarts(vm, stream, ppm, args, password)
+                    check_access(vm, stream, ppm)
+                    check_broken(vm, stream, ppm)
+                    check_restarts(vm, stream, ppm, args)
                 if not args.package:
                     if args.offline:
                         click(stream, 617, 127)
@@ -1927,15 +2271,18 @@ def smoke(tmp, args):
                         check_artwork(vm, stream, ppm)
                         desktop_controls(vm, stream, ppm)
                         check_studio(vm, stream, ppm)
-                        check_browser(vm, stream, ppm)
+                        check_browser(vm, stream, ppm,
+                                      net=not args.offline and
+                                      (args.dual or not args.wifi))
                         check_win32(vm)
                         check_import(vm, stream, ppm, host)
                         check_apps(vm, stream, ppm, lang)
                         check_workspace(vm, stream, ppm)
-                        password = check_access(vm, stream, ppm)
+                        check_access(vm, stream, ppm)
+                        check_broken(vm, stream, ppm)
                         check_snake(vm, stream, ppm)
                         if args.offline:
-                            check_restarts(vm, stream, ppm, args, password)
+                            check_restarts(vm, stream, ppm, args)
                     elif not wifi:
                         # Re-open settings. Only an explicit request can restart DHCP.
                         click(stream, 567, 571)
@@ -1989,7 +2336,7 @@ if __name__ == '__main__':
                 tb = extract_tb(exc.__traceback__)
                 frames = [f for f in tb if f.filename == tb[0].filename]
                 trace = ' -> '.join(f'{f.name}:{f.lineno}' for f in frames)
-                detail = str(exc).replace('\n', '|')[:400]
+                detail = str(exc).replace('\n', '|')[:1600]
                 print(f'::error file={__file__},line={frames[-1].lineno}::'
                       f'QEMU ({case}): {type(exc).__name__} in {trace} | {detail}')
             raise

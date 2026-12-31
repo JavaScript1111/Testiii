@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Standalone Win32 console counterpart to the graphical Lua example.
+// Standalone Win32 console counterpart to the graphical JavaScript example.
 #include <stdio.h>
 
 int main(void)

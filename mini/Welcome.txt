@@ -1,4 +1,4 @@
-Welcome to Mini Linux!
+Welcome to Corex!
 
 Click an icon or select it with arrows and press Enter.
 Super opens Start. F8 changes the keyboard layout.
@@ -13,7 +13,7 @@ VirGL · 3D alone means the host driver is unknown.
 
 Files > EXE opens /Apps. Select Terminal.exe and press
 Enter, then Ctrl+Enter. If wibo cannot start a desktop
-app, Mini Linux automatically tries a native version.
+app, Corex automatically tries a native version.
 Only the nine original files in /Apps qualify.
 
 To import a trusted .exe, start with ./run --import
@@ -54,10 +54,10 @@ Delete removes a folder and all its contents.
 Enter confirms, Esc cancels. There is no trash folder.
 The left arrow goes back. Space pauses Snake.
 
-For root, click the lock in Files or Terminal, press F6
-or type su in Terminal. Enter a password twice on first
-use (8–64 characters on the US keyboard). Keep it private.
-Save before switching users. F6 returns to guest.
+For root, run on in Terminal: it asks "y/n" first,
+off ends root; su is an old spelling of on. There is
+no other switch: no lock button, no F6 key.
+Save before switching users. off returns to guest.
 Open Computer to check which display backend is active.
 
 Be careful with root: changing system files can stop
@@ -66,5 +66,5 @@ A full reboot restores the files from the boot image.
 
 Start > Restart: Quick keeps your files and root access.
 Full reloads the kernel and discards files. Check the
-lock message before confirming: it tells you whether
+role message before confirming: it tells you whether
 root will stay active. Powering off clears everything.

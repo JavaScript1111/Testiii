@@ -1,10 +1,10 @@
-Mini Linux (x86-64) — загрузочный ISO
+Corex (x86-64) — загрузочный ISO
 ======================================
 
 Quick start (English)
 ---------------------
 
-Extract MiniLinux-WiFi-x86_64.zip once. Boot MiniLinux.iso in an x86-64 VM
+Extract Corex-WiFi-x86_64.zip once. Boot Corex.iso in an x86-64 VM
 or run ./run with QEMU. Choose English (Enter or 1) or Русский (2). Use F7
 to work offline or press Enter after DHCP. Click a desktop icon, use the
 arrows and Enter, or open Start with Super. F8 changes the keyboard layout,
@@ -30,8 +30,8 @@ the built-in software rasterizer.
 
 The nine desktop apps, including Terminal, have separate PE32 clients
 in /Apps. In Files click EXE, pick Terminal.exe and press Enter, then
-Ctrl+Enter. They use the Mini Linux window service, not the Windows GUI.
-If wibo cannot start a desktop client, Mini Linux automatically tries a
+Ctrl+Enter. They use the Corex window service, not the Windows GUI.
+If wibo cannot start a desktop client, Corex automatically tries a
 native x86-64 build of the same controller. This works only for the exact
 bundled files in /Apps. Other Windows programs still require working Win32
 support in the VM.
@@ -62,29 +62,28 @@ software GL and fallback. ./run --virtio selects KMS without 3D. ./run --vga
 uses the CPU and firmware framebuffer.
 Order: video option, --import <file or folder>, then --offline or --wifi.
 
-You start as guest. For full access inside Mini Linux, click the lock or
-press F6 in Files or Terminal. You can also type su in Terminal. Wait for
-the separate Root access screen. Set a password twice on first use (8–64
-printable US keyboard characters). There is no preset password. Both apps
-share the new role. F6 in either app returns to guest. Closing Terminal,
-typing exit in its root shell or closing Files when Terminal is not open
-also ends root access. Switching roles stops terminal jobs. Minimizing
-is not logout. The serial console stays guest. When signing in, an
-incorrect password gets the same message regardless of length.
+You start as guest. For full access inside Corex, run the command
+on in Terminal (its legacy spelling is su): it prints
+"Enable root? (y/n): " and grants root only after y; off ends root at
+once. There is no other switch: no lock button and no F6 key. Both apps
+share the role, and off returns to guest. Closing Terminal, typing exit
+in its root shell or closing Files when Terminal is not open also ends
+root access. Switching roles stops terminal jobs. Minimizing is not
+logout. The serial console stays guest.
 
 In Files, Delete removes a folder and all its contents after confirmation,
 including hidden files. Esc cancels. Links are removed, not followed. There
 is no trash or rollback. Changing system files as root can prevent real
-programs from starting. Read the path and Linux error in the affected app.
+programs from starting. Read the path and error code in the affected app.
 Restore the file and retry, or use Full reboot to reload the original image.
 
 Start > Restart > Quick restart restarts all services and apps, not the
-kernel. It keeps files, your role and your root password in RAM. Full
-reboot reloads the kernel and discards files. Only the bundled ./run with
-compatible QEMU can retain the login across a full reboot. Read the lock
-message before confirming. Log out before handing the VM to anyone else.
-To reset everything, power off and start a new VM process. Use only on a
-trusted local console: the first operator sets the password.
+kernel. It keeps files and your role in RAM. Full reboot reloads the
+kernel and discards files. Only the bundled ./run with compatible QEMU
+can retain the role across a full reboot. Read the role message before
+confirming. Log out before handing the VM to anyone else. To reset
+everything, power off and start a new VM process. Use only on a trusted
+local console.
 The CI Secure Boot certificate is for a disposable test VM, not a real PC.
 
 Готовый образ из GitHub Actions
@@ -92,13 +91,12 @@ The CI Secure Boot certificate is for a disposable test VM, not a real PC.
 
 https://github.com/JavaScript1111/Testiii/actions/workflows/build.yml
 
-Войдите в GitHub, откройте успешный запуск Mini Linux и скачайте
-MiniLinux-WiFi-x86_64.zip в разделе Artifacts. Распакуйте ZIP один раз:
-в корне лежит MiniLinux.iso. Программа run нужна только для запуска QEMU.
-Рядом с ZIP в том же запуске находится MiniLinux-Sources.tar.gz. Для загрузки
-ВМ второй архив не нужен. Если вы распространяете систему, см. «Публикация».
+Войдите в GitHub, откройте успешный запуск Corex и скачайте
+Corex-WiFi-x86_64.zip в разделе Artifacts. Распакуйте ZIP один раз:
+в корне лежит Corex.iso. Программа run нужна только для запуска QEMU.
+Если вы распространяете систему, см. «Публикация».
 
-* В виртуальной машине x86-64 подключите MiniLinux.iso как CD/DVD и
+* В виртуальной машине x86-64 подключите Corex.iso как CD/DVD и
   загрузитесь с него. Подойдут BIOS или UEFI x64, 256 МиБ ОЗУ, видео
   1024×768×32 (запасной режим 800×600×32) и сеть NAT. Для Secure Boot нужна
   своя запись доверия в db (см. ниже); ZIP из Actions подписан для теста
@@ -112,19 +110,19 @@ MiniLinux-WiFi-x86_64.zip в разделе Artifacts. Распакуйте ZIP 
   минимальный; совместимость со всеми физическими ПК не гарантируется.
 
 Если после смены CD появились «no module name found» или «invalid
-arch-independent ELF magic», это ошибка GRUB до запуска Linux. Выключите
+arch-independent ELF magic», это ошибка GRUB до запуска Corex. Выключите
 ВМ, проверьте ISO по SHA256SUMS из того же ZIP и подключите новый образ
 до включения ВМ. Не восстанавливайте снимок с предыдущим диском. В режиме
-BIOS на экране и на COM1 (115200) должна появиться строка «Mini Linux |
-BIOS: loading x86-64 kernel». Если вместо неё видно «Mini Linux requires
+BIOS на экране и на COM1 (115200) должна появиться строка «Corex |
+BIOS: loading x86-64 kernel». Если вместо неё видно «Corex requires
 an x86-64 CPU (long mode)», выберите эмулятор с поддержкой x86-64.
 Увеличение ОЗУ не добавляет процессору этот режим.
 
 Запуск распакованного образа на Debian/Ubuntu:
 
     sudo apt install qemu-system-x86 qemu-system-gui usbutils unzip
-    unzip MiniLinux-WiFi-x86_64.zip -d MiniLinux
-    cd MiniLinux
+    unzip Corex-WiFi-x86_64.zip -d Corex
+    cd Corex
     sha256sum -c SHA256SUMS
     ./run
 
@@ -136,12 +134,12 @@ Wi-Fi — ./run --wifi (или VID:PID). Если доступны /dev/kvm и K
 Как посмотреть содержимое ISO без загрузки
 ------------------------------------------
 
-Откройте MiniLinux.iso в файловом менеджере или архиваторе. Содержимое
+Откройте Corex.iso в файловом менеджере или архиваторе. Содержимое
 системы доступно прямо на диске, без распаковки ядра и efi.img:
 
 * System/ — дерево файлов из встроенного initramfs. Например, в System/Apps
   находятся девять .exe рабочего стола, в System/home/guest/Apps — готовые
-  примеры, в System/bin — системные программы Linux, в System/etc — настройки.
+  примеры, в System/bin — системные программы Corex, в System/etc — настройки.
   Памятка Welcome.txt создаётся при выборе языка из System/run/start/.
 * System.tsv — пути, исходные права, UID/GID, SHA-256 обычных файлов, цели
   ссылок и номер устройства /dev/console. Вместо ссылок на BusyBox на диске
@@ -165,7 +163,7 @@ Wi-Fi — ./run --wifi (или VID:PID). Если доступны /dev/kvm и K
 ./run используйте ./build/run. Видеорежим указывайте первым, перед --import,
 --offline или --wifi. Откройте «Компьютер»: в строке «Рендеринг» виден
 текущий режим. Если драйвер передал своё имя, оно показано ниже и в COM1
-в строке «Mini Linux | host OpenGL». В «3D-студии» смотрите под сценой:
+в строке «Corex | host OpenGL». В «3D-студии» смотрите под сценой:
 
 * VirGL · GPU — OpenGL хоста сообщил имя распознанной видеокарты.
 * VirGL · CPU — используется программный OpenGL, например llvmpipe или
@@ -263,7 +261,7 @@ python3 с соответствующим python3-clang. Вместо пути �
 
     ./build.sh --iso
 
-Результат: build/MiniLinux.iso и build/MiniLinux-WiFi-x86_64.zip.
+Результат: build/Corex.iso и build/Corex-WiFi-x86_64.zip.
 Для запуска через QEMU без создания ISO по-прежнему достаточно ./build.sh
 и ./build/run. Этот вариант загружает build/bzImage напрямую. Оба варианта
 run дают ВМ 96 МиБ ОЗУ по умолчанию. Для программ можно добавить -m 256M.
@@ -360,14 +358,14 @@ Browser.exe загружает страницы по http и https и показ
 и прокрутку, Snake.exe ведёт игру, Studio.exe задаёт модель и движение камеры.
 В терминале команда ps покажет wibo /Apps/… с параметром --desktop.
 Чтобы не вызвать недопустимую инструкцию, wibo использует FSGSBASE, только
-если ядро Linux разрешило эти инструкции для приложений (AT_HWCAP2).
+если ядро Corex разрешило эти инструкции для приложений (AT_HWCAP2).
 
 Иногда эмулятор загружает ядро x86-64, но не выполняет 32-битный код .exe.
 Если при открытии окна wibo не ответит или завершится с ошибкой, система
 повторит запуск в отдельном процессе deskapp. В нём работает тот же код
-приложения, собранный для Linux x86-64. После первого успешного перехода
+приложения, собранный для Corex x86-64. После первого успешного перехода
 новые окна откроются сразу через deskapp до перезапуска рабочего стола.
-В COM1 появится строка «Mini Linux | desktop: native controllers active».
+В COM1 появится строка «Corex | desktop: native controllers active».
 Уже отправленные команды работающим приложениям не повторяются.
 
 Резервный запуск требует точного совпадения имени и содержимого файла
@@ -377,11 +375,11 @@ Browser.exe загружает страницы по http и https и показ
 восстановите файл и нажмите Enter для повтора. На странице сети остаётся
 выход на рабочий стол по F7.
 
-Эти .exe работают с оконной службой Mini Linux по отдельным каналам. Они не
+Эти .exe работают с оконной службой Corex по отдельным каналам. Они не
 открывают окна Windows сами по себе. Запускать их нужно через рабочий стол
-или из /Apps в «Файлах». Панель рисует окна и хранит пароли отдельно от
+или из /Apps в «Файлах». Панель рисует окна и хранит права отдельно от
 приложений. Ядро, драйверы, системные службы и командная оболочка BusyBox —
-нативные программы Linux. Переименования ELF в .exe нет. Даже в сеансе root
+нативные программы Corex. Переименования ELF в .exe нет. Даже в сеансе root
 и wibo, и deskapp запускают системные клиенты от desktop (UID/GID 1001).
 Права пользователя получают оболочка и обработчик файловых операций.
 
@@ -401,7 +399,7 @@ Browser.exe загружает страницы по http и https и показ
 * Стрелки или колесо мыши — прокрутка. Enter или синяя стрелка справа —
   открыть. Кнопка со стрелкой слева — назад. Backspace — на уровень выше.
   Esc — закрыть просмотр или диалог.
-* «Система /» открывает корень настоящей файловой системы Mini Linux, не
+* «Система /» открывает корень настоящей файловой системы Corex, не
   диск хоста. Щёлкните путь вверху или нажмите Ctrl+L. Например, введите
   /bin, /etc/passwd, /proc/version, /sys или /dev. Видны и скрытые имена.
   Работают Home, End, PgUp и PgDn. Слева — отдельные кнопки папок.
@@ -528,7 +526,7 @@ ui.show рисует один кадр на поле 600×280 и ждёт вво
 
        cp Apps/Calc.exe Downloads/demo.exe
 
-2. Выйдите из root (F6 в «Файлах» или терминале). Откройте «Импорт EXE».
+2. Выйдите из root (команда off в «Терминале»). Откройте «Импорт EXE».
    Вкладки «С компьютера» и «Загрузки» переключаются мышью или Tab. F5
    перечитывает список. Выберите файл мышью, стрелками или PgUp/PgDn.
    Для неподдерживаемого формата выводится причина, импорт недоступен.
@@ -590,53 +588,45 @@ TinyCC и запускает получившийся PE32. Справа от Wi
   или tcc от root. Импортированный файл даже с именем Terminal.exe не заменит
   системный /Apps/Terminal.exe и не получит его канал связи с панелью.
 
-Права root в Mini Linux
+Права root в Corex
 -----------------------
 
-1. Откройте «Файлы» и нажмите кнопку с замком «Root» в заголовке или F6.
-   Открывать терминал для этого не нужно. В «Терминале» работают тот же
-   замок, F6 и команда su. На экране настройки сети F6 обновляет DHCP.
-2. Дождитесь отдельного экрана «Права root» / Root access. Не вводите пароль
-   в строку команд. При первом входе придумайте пароль и повторите его:
-   8–64 печатных символа ASCII в раскладке EN-US, не одни пробелы. Клавиша F8
-   на этом экране не меняет раскладку. Esc отменяет запрос. При следующих
-   входах нужен тот же пароль. При входе даже для пустого, короткого или
-   слишком длинного пароля сообщение одно: «Неправильный пароль». Подождите
-   две секунды перед повтором. Требования к длине и проверка совпадения
-   относятся только к созданию пароля.
-3. Права общие для «Файлов» и «Терминала». Открытые сеансы перезапускаются
+1. Переключение прав — только командой в «Терминале»: on (и старое имя
+   su) печатает «Включить root? (да/нет): » и включает root только после
+   да; команда off выключает root сразу. Кнопки-замка и F6 для прав нет;
+   F6 на экране настройки сети по-прежнему обновляет DHCP.
+2. Права общие для «Файлов» и «Терминала». Открытые сеансы перезапускаются
    с оболочкой и файловым обработчиком от root (UID и GID 0). Это относится
    и к новым сеансам. Проверьте в терминале командами id, whoami и pwd.
    Домашняя папка теперь /root. Красная метка root возле часов остаётся и
-   при свёрнутом окне. Это полные права внутри Mini Linux, не на хосте.
+   при свёрнутом окне. Это полные права внутри Corex, не на хосте.
    Системные файлы можно повредить. Ограничения «Файлов» на ссылки,
    служебные тома и размер копий остаются в силе.
-4. Для возврата к guest нажмите «Выйти из root» или F6 в любом из двух
-   приложений. Выход из основной оболочки (exit) или закрытие «Терминала»
-   тоже отключает root. Если «Терминал» не запущен, достаточно закрыть
-   «Файлы». Сворачивание и переход в другую программу не отключают root.
+3. Для возврата к guest выполните off в «Терминале». Выход из основной
+   оболочки (exit) или закрытие «Терминала» тоже отключает root. Если
+   «Терминал» не запущен, достаточно закрыть «Файлы». Сворачивание и
+   переход в другую программу не отключают root.
    Смена прав в обе стороны завершает запущенную программу, прежнюю оболочку
    и их фоновые задачи, очищает историю терминала и буфер «Файлов». Сохраните
    правки заранее: выход из оболочки root сбрасывает и редактор, даже если
    он свёрнут. Сохранённые файлы не откатываются.
 
-В образе нет общего пароля. Первый человек за графической консолью может
-сам задать пароль root. Не оставляйте её доступной посторонним. Это локальная
+В образе нет пароля root: доступ включается командой on без ввода.
+Не оставляйте графическую консоль доступной посторонним. Это локальная
 Live-система, не защита от владельца ВМ или от изменений, сделанных root.
-Панель хранит в ОЗУ хеш bcrypt со случайной солью. Ввод скрыт, не передаётся
-оболочке и не пишется в файл.
+Права хранятся в ОЗУ и не записываются на диски образа.
 
 Если повреждены файлы
 ---------------------
 
-Файловый менеджер и терминал работают с одной файловой системой Linux в ОЗУ.
+Файловый менеджер и терминал работают с одной файловой системой Corex в ОЗУ.
 Удаление не завершает уже запущенный процесс: ядро держит его исполняемый
 файл открытым. Сбой проявится, когда программа снова понадобится. Так,
 «Файлы» запрашивают операции у /bin/fileops, а «Терминал» запускает
 /etc/console через /bin/sh. Удаление значка не удаляет саму программу.
 Отсутствие необязательного файла не останавливает ядро.
 
-* При сбое запуска смотрите путь и номер ошибки Linux. Например, errno 2 —
+* При сбое запуска смотрите путь и номер ошибки Corex. Например, errno 2 —
   файл или интерпретатор не найден, 8 — неверный формат программы, 13 —
   отказ в доступе. Если процесс успел запуститься, причиной сбоя может быть
   его код выхода или сигнал. Команды внутри оболочки выводят свои сообщения.
@@ -659,18 +649,18 @@ Live-система, не защита от владельца ВМ или от 
 и сеть. Пароль Wi-Fi нужно ввести заново.
 
 * Быстрая (по умолчанию) — перезапускает все программы и службы, включая
-  init, но не ядро. Сохраняет файлы, текущие права и пароль root. Если
-  работали как root, после перезапуска «Файлы» и «Терминал» снова будут
-  работать как root. Если вышли в guest, для входа нужен прежний пароль.
+  init, но не ядро. Сохраняет файлы и текущие права. Если работали как
+  root, после перезапуска «Файлы» и «Терминал» снова будут работать
+  как root. Если вышли в guest, останетесь guest.
   Существующий Welcome.txt не перезаписывается при смене языка. Если недоступны
   /bin/init или /etc/inittab, панель не завершит сеансы и покажет ошибку:
   без inittab BusyBox по умолчанию открыл бы привилегированную консоль.
 * Полная — заново загружает ядро с носителя. Изменения файлов пропадают.
-  При обычной загрузке ISO без ./run система возвращается к guest, пароль
-  root задаётся заново. В комплектном ./run с поддержкой ivshmem-plain
-  сохраняются права и пароль root до завершения процесса QEMU. Это касается
+  При обычной загрузке ISO без ./run система возвращается к guest.
+  В комплектном ./run с поддержкой ivshmem-plain сохраняются текущие
+  права до завершения процесса QEMU. Это касается
   и команды reboot в терминале root. Для отключения: MINI_VM_LOGIN=0 ./run.
-* Для сброса всего, включая забытый пароль, выключите систему (F10)
+* Для сброса всего выключите систему (F10)
   и запустите ВМ заново, не восстанавливая снимок памяти. Перезагрузка
   не заменяет выход из root: перед передачей ВМ другому человеку выйдите
   из root или выключите ВМ.
@@ -831,8 +821,8 @@ DRM именно этого ядра. Панель хранит фон с ярл
 к точному R = G = B, в том числе на сглаженных краях. Цветные акценты
 сохраняются. Градиент строится в памяти, файлы обоев не нужны. Указатель мыши —
 белая стрелка с чёрным контуром. При движении обновляются только старое и новое
-места указателя. Поиск Wi-Fi, DHCP, проверка интернета и вычисление хеша пароля
-root выполняются вне цикла обработки нажатий.
+места указателя. Поиск Wi-Fi, DHCP и проверка интернета выполняются вне
+цикла обработки нажатий.
 
 При первой сборке с GitHub загружаются исходники GLFW, BusyBox 1.38.0,
 Lua 5.4.8, wpa_supplicant 2.12.2, libnl-tiny, TinyCC, wibo, mimalloc, winedll,
@@ -847,13 +837,12 @@ SHA-256 зафиксированы в build.sh. Кэш находится в .ca
 и список файлов не изменились, их генерация не вызывает повторную упаковку
 initramfs и компоновку ядра. Ограничить параллелизм: JOBS=2 ./build.sh.
 Обычная сборка через make не изменена. Для дополнительного ускорения на
-Debian/Ubuntu можно установить ccache и pigz. Например:
+Debian/Ubuntu можно установить ccache. Например:
 
     PATH=/usr/lib/ccache:$PATH CCACHE_DIR="$HOME/.cache/ccache" ./build.sh --iso
 
 В CI кэшируются результаты компиляции, не готовые ядра или каталоги сборки.
-pigz ускоряет сжатие комплекта при --release. Проверка сборки из комплекта
-и тесты QEMU выполняются параллельно с отдельными рабочими каталогами.
+Тесты QEMU выполняются параллельно с отдельными рабочими каталогами.
 
 GitHub Actions выполняет ./build.sh --release для каждого push в master и PR
 в master, а также по кнопке Run workflow. До публикации ZIP распаковывается,
@@ -868,7 +857,7 @@ BIOS, UEFI, UEFI Secure Boot. Дополнительно с CD через BIOS �
 для ZIP, ISO и исходников. Для PR она отключена. После слияния проверьте
 аттестацию сборки master актуальной версией GitHub CLI:
 
-    gh attestation verify MiniLinux-WiFi-x86_64.zip --repo JavaScript1111/Testiii \
+    gh attestation verify Corex-WiFi-x86_64.zip --repo JavaScript1111/Testiii \
         --source-ref refs/heads/master --signer-workflow JavaScript1111/Testiii/.github/workflows/build.yml
 
 Для повторения тестов с UEFI установите ovmf. Для Secure Boot нужны подписанный
@@ -876,7 +865,7 @@ ISO и virt-fw-vars из virt-firmware 25.12 в PATH (например, в от�
 Python с Pillow). Полная проверка после подписанной --release: ./mini/check-release.sh.
 Отдельные проверки после распаковки в новый каталог:
 
-    unzip build/MiniLinux-WiFi-x86_64.zip -d build/check
+    unzip build/Corex-WiFi-x86_64.zip -d build/check
     python3 mini/smoke.py --package build/check
     python3 mini/smoke.py --package build/check --uefi
     python3 mini/smoke.py --package build/check --usb
@@ -935,18 +924,19 @@ PTY и очистку задач при выходе.
 наложение указателя, кэш на паузе и отсутствие повторной передачи вершин.
 Это проверка корректности, а не тест скорости физической видеокарты.
 
-Для su и F6 проверяются отмена, несовпадение паролей, отказ при ошибке,
-реальные UID/GID, запись в /etc из обоих приложений, изоляция последовательной
-консоли, очистка буфера и завершение фоновой задачи при возврате к guest.
+Для on/su проверяется вопрос-согласие и отказ, для off — мгновенный
+выход, реальные UID/GID, запись в /etc из обоих приложений, изоляция
+последовательной консоли, очистка буфера и завершение фоновой задачи
+при возврате к guest.
 Также проверяются вход из «Файлов» без терминала, быстрая перезагрузка
-с записью в /etc, сохранение гостевой роли и повторный вход по паролю.
+с записью в /etc, сохранение гостевой роли и повторное переключение в root.
 В одноразовой ВМ тест переименовывает /bin/fileops и проверяет, что старый
 процесс продолжает работать. Новый запуск выдаёт разные ошибки для отсутствующего
 и повреждённого файла. После полной перезагрузки «Файлы» снова работают.
-Для root и WPA2 сравниваются сообщения при неверных паролях разной длины.
-После полной перезагрузки без выделенной памяти пароль задаётся заново.
+Для WPA2 сравниваются сообщения при неверных паролях разной длины.
+После полной перезагрузки без выделенной памяти права возвращаются к guest.
 При загрузке ISO с CD-ROM через BIOS проверяется и вариант ./run: после
-полной перезагрузки файлы сброшены, а текущие права и пароль сохранены.
+полной перезагрузки файлы сброшены, а текущие права сохранены.
 
 Третья команда собирает отдельный образ в .cache/mini/wifi-test/ с двумя
 радиоинтерфейсами mac80211_hwsim. Точка доступа hostapd на wlan1 соединена
@@ -971,7 +961,7 @@ Linux. Оригинальные уведомления об авторстве �
 в целом поставляется по GPL версии 2 с оговоркой Linux-syscall-note. Это
 не даёт оснований приписывать авторам ядра независимые части дистрибутива.
 
-Mini Linux — независимая сборка. К исходному дереву добавлены mini/, build.sh,
+Corex — независимая сборка. К исходному дереву добавлены mini/, build.sh,
 процесс сборки GitHub Actions, эта часть инструкции и правила в .gitignore.
 Ревизия и дата коммита для --release указаны в BUILD.txt. Собственный код
 сборки имеет метки GPL-2.0-only. У прошивок, загрузчика, шрифтов и
@@ -982,30 +972,26 @@ Mini Linux — независимая сборка. К исходному дер
 ----------
 
 Для сборки пары файлов возьмите чистую копию Git без .cache/mini/. Установите
-зависимости для ISO и git, включите deb-src для тех же источников и версий
-Debian/Ubuntu, что и для двоичных пакетов. Для deb-src укажите прямой адрес
-зеркала: при использовании mirror+file: команда apt-get source может зависнуть.
-Затем выполните:
+зависимости для сборки ISO и git. Затем выполните:
 
     sudo apt update
     ./build.sh --release
     cd build
-    unzip -p MiniLinux-WiFi-x86_64.zip SOURCES.sha256 | sha256sum -c -
+    unzip -o Corex-WiFi-x86_64.zip
+    sha256sum -c SHA256SUMS
 
-Режим --release дополнительно загружает исходники open-ath9k-htc-firmware
-1.4.0 и исходные пакеты GRUB, musl, DejaVu, OpenSSL, glibc и ca-certificates
-установленных версий. Если APT не находит точную версию, используйте зеркало или снимок
-репозитория. Не подменяйте её последней доступной. В MiniLinux-Sources.tar.gz
-есть инструкции по сборке и повторной компоновке (mini/SOURCES.txt в Git).
-Обычный --iso предназначен для локальной сборки, а не для подготовки пары.
+Режим --release требует чистого Git и собирает публикуемый набор; обычный
+--iso предназначен для локальной сборки и правок. Исходники этой версии —
+тег ревизии из BUILD.txt в репозитории проекта, исходники прошивки ath9k_htc
+1.4.0 — https://github.com/qca/open-ath9k-htc-firmware (дерево 1.4.0).
 
 Перед распространением пройдите список mini/RELEASE.txt. Там описаны проверка
 прав на название, графику, код и прошивки, выбор юрисдикций, указание издателя
 и контакта по исходникам. Для выпуска со своими ключами используйте подписанную
 --release и mini/publish.sh: sign создаёт проверяемую подпись набора файлов,
 draft готовит черновик GitHub Release для конкретного коммита. Публикация
-требует отдельного решения издателя. Разместите оба архива вместе без доплаты
-за исходники; сохраняйте версии и резервные копии. Артефакты Actions истекают.
+требует отдельного решения издателя. Разместите файлы версии вместе;
+сохраняйте версии и резервные копии. Артефакты Actions истекают.
 Памятка и автоматические проверки не заменяют юридической оценки поставки.
 
 

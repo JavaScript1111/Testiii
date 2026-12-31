@@ -67,7 +67,7 @@ static void efi_bli_populate_loader_part_uuid(const efi_loaded_image_t *image)
 
 void efi_bli_set_variables(const efi_loaded_image_t *image)
 {
-	static efi_char16_t loader_info[] = L"Linux EFI stub " UTS_RELEASE;
+	static efi_char16_t loader_info[] = L"Corex EFI stub " UTS_RELEASE;
 	unsigned long size = 0;
 
 	if (!image)

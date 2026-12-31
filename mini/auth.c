@@ -119,13 +119,13 @@ bool auth_resume(void)
 	static const struct login empty;
 	struct login record = { 0 };
 
-	/* Only a fresh, zeroed record permits first-time password creation.
-	 * A corrupt handoff must never silently grant root or reset the login.
+	/* Only a fresh, zeroed record permits first-time setup. A corrupt
+	 * handoff must never silently grant root or reset the login.
 	 */
 	if (restore(&record)) {
 		if (!memcmp(&record, &empty, sizeof(empty)))
 			return false;
-		if (record.root <= 1 && valid_hash(record.hash)) {
+		if (record.root <= 1 && (!record.hash[0] || valid_hash(record.hash))) {
 			memcpy(verifier, record.hash, sizeof(verifier));
 			return record.root;
 		}
@@ -145,13 +145,12 @@ bool auth_save(bool root)
 	int fd, error;
 	ssize_t n;
 
-	if (invalid || (root && !verifier[0])) {
+	if (invalid) {
 		errno = EINVAL;
 		return false;
 	}
-	if (!verifier[0])
-		return true;
-	memcpy(record.hash, verifier, sizeof(verifier));
+	if (verifier[0])
+		memcpy(record.hash, verifier, sizeof(verifier));
 	if (retained) {
 		*retained = record;
 		return true;

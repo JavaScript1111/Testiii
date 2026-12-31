@@ -25,14 +25,13 @@ grep -Fxq "Git base: https://github.com/$repo/tree/$revision" "$tmp/package/BUIL
 grep -Fq 'UEFI: operator-signed EFI stub.' "$tmp/package/BUILD.txt"
 
 cd build
-sources=MiniLinux-Sources.tar.gz
-zip=MiniLinux-WiFi-x86_64.zip
-notes=MiniLinux-Release.txt
-public=MiniLinux-Publisher.pem
-sums=MiniLinux-SHA256SUMS
+zip=Corex-WiFi-x86_64.zip
+notes=Corex-Release.txt
+public=Corex-Publisher.pem
+sums=Corex-SHA256SUMS
 
 checksums() {
-	sha256sum "$sources" "$zip" MiniLinux.iso "$notes" "$public"
+	sha256sum "$zip" Corex.iso "$notes" "$public"
 }
 
 if [[ $mode == sign ]]; then
@@ -46,14 +45,11 @@ if [[ $mode == sign ]]; then
 		exit 1
 	fi
 	cat > "$notes" <<EOF
-Mini Linux x86-64 — $tag
+Corex x86-64 — $tag
 
 Издатель: $MINI_PUBLISHER
 Контакт по исходникам: $MINI_CONTACT
-Исходники этой версии без доплаты:
-https://github.com/$repo/releases/download/$tag/$sources
 
-При проблемах с доступом укажите версию $tag и имя файла.
 См. NOTICE.txt, LICENSES.txt, README.txt и RELEASE.txt в ZIP.
 Сверьте ключ издателя по независимому каналу,
 затем подпись $sums.sig и суммы $sums.
@@ -66,13 +62,13 @@ else
 	openssl dgst -sha256 -verify "$key" -signature "$sums.sig" "$sums"
 	checksums | cmp - "$sums"
 	openssl pkey -pubin -in "$key" -pubout | cmp - "$public"
-	# Never attach new binaries to an existing tag or overwrite prior sources.
+	# Never attach new binaries to an existing tag.
 	tags=$(gh api "repos/$repo/git/matching-refs/tags/$tag" --jq length)
 	if [[ $tags != 0 ]]; then
 		echo "Тег $tag уже существует." >&2
 		exit 1
 	fi
 	gh release create "$tag" --repo "$repo" --draft --target "$revision" \
-		--title "Mini Linux x86-64 ${revision:0:12}" --notes-file "$notes" \
-		"$sources" "$zip" "$notes" "$public" "$sums" "$sums.sig"
+		--title "Corex x86-64 ${revision:0:12}" --notes-file "$notes" \
+		"$zip" "$notes" "$public" "$sums" "$sums.sig"
 fi

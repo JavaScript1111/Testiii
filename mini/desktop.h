@@ -15,6 +15,11 @@ int desktop_icon(enum item app);
 enum desktop_action desktop_key(int key, int mods);
 bool desktop_russian(void);
 bool desktop_root(void);
+/* Browser fullscreen: the whole screen, exit button in the corner. */
+void desktop_browser_fullscreen(void);
+/* True while a window grow animation runs: clients defer re-layout
+ * to the final size instead of wrapping at every intermediate width. */
+bool desktop_growing(void);
 void desktop_init(void);
 void desktop_background(void);
 void desktop_char(wchar_t code);

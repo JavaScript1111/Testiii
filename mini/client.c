@@ -71,7 +71,7 @@ static int stop(enum item item, int error)
 	status = session_stop(&app->child);
 	app->failed = false;
 	if (error) {
-		fprintf(stderr, "Mini Linux | %s (%s): %s", client_path(item),
+		fprintf(stderr, "Corex | %s (%s): %s", client_path(item),
 			app->native ? "deskapp" : "wibo", strerror(error));
 		if (WIFSIGNALED(status))
 			fprintf(stderr, ", signal %d", WTERMSIG(status));
@@ -234,7 +234,7 @@ const struct app_reply *client_send(enum item item, struct app_event event)
 		error = exchange(item, &event, r);
 		if (!error) {
 			if (native && !prefer_native) {
-				fprintf(stderr, "Mini Linux | desktop: native controllers active\n");
+				fprintf(stderr, "Corex | desktop: native controllers active\n");
 				prefer_native = true;
 			}
 			return r;

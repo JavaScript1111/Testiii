@@ -11,7 +11,6 @@
 
 #define ROWS 14
 #define COLS 54
-#define CODE_BG 0x1b2a42
 #define GUTTER 0x24364d
 #define ACTIVE_LINE 0x2e4561
 #define NUMBER 0x9eb3cd
@@ -33,7 +32,7 @@ static struct {
 	wchar_t buf[TEXT_LIMIT + 1];
 	int length, pos, top, left, row, col, lines;
 	size_t bytes;
-	bool runnable, lua, c, exe, dirty, all, run_after_save;
+	bool runnable, js, c, exe, dirty, all, run_after_save;
 	bool painted, was_dirty, was_all, was_russian;
 	int first, last;
 	struct code_cell active[COLS];
@@ -132,7 +131,7 @@ bool editor_open(const char *path, const char *name, const struct document *doc)
 	edit.length = len;
 	edit.bytes = strlen(doc->text);
 	edit.runnable = runtime != NULL;
-	edit.lua = runtime && !strcmp(runtime, LUA_BIN);
+	edit.js = runtime && !strcmp(runtime, JS_BIN);
 	edit.c = runtime && !strcmp(runtime, WIN_APP);
 	if (edit.c && desktop_root())
 		edit.runnable = false;
@@ -363,10 +362,10 @@ static bool starts_comment(int pos)
 {
 	if (edit.c)
 		return edit.buf[pos] == '/' && edit.buf[pos + 1] == '/';
-	if (!edit.lua)
+	if (!edit.js)
 		return edit.buf[pos] == '#';
 	return (!pos && edit.buf[0] == '#' && edit.buf[1] == '!') ||
-	       (edit.buf[pos] == '-' && edit.buf[pos + 1] == '-');
+	       (edit.buf[pos] == '/' && edit.buf[pos + 1] == '/');
 }
 
 /* Even a one-character edit can recolor an entire string or comment.

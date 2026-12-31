@@ -1,6 +1,6 @@
 SPDX-License-Identifier: MIT
 
-Mini Linux, 2026-12-12: check Linux user-mode FSGSBASE support, not just CPUID.
+Corex, 2026-12-12: check Linux user-mode FSGSBASE support, not just CPUID.
 --- a/src/setup_linux.cpp
 +++ b/src/setup_linux.cpp
 @@ -210 +210,2 @@

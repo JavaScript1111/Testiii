@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Original Mini Linux artwork. Run with Pillow to regenerate icons/*.png.
+"""Original Corex artwork. Run with Pillow to regenerate icons/*.png.
 
 Draw in a 128-unit square with room for each silhouette's shadow. The PNGs,
 not this designer tool, are the inputs to the regular build.
@@ -80,15 +80,15 @@ def computer():
 
 
 def files():
-    paint(rect(9, 16, 62, 67, 10), 'ffdd63', 'ff8400')
-    paint(rect(9, 27, 119, 110, 10), 'ffad19', 'df620d')
+    paint(rect(9, 16, 62, 67, 10), '7db4ff', '2f6fe4')
+    paint(rect(9, 27, 119, 110, 10), '5b9bff', '2b5fc7')
     paint(rect(18, 34, 103, 96, 6), 'bde2ff', '649deb')
     paint(rect(24, 40, 110, 93, 5), 'ffffff', 'cee6ff')
-    paint(rect(9, 52, 119, 109, 10), 'd06810', 'eb890a')
+    paint(rect(9, 52, 119, 109, 10), '3565c0', '4a90e2')
     flap = rect(6, 48, 122, 111, 10)
-    paint(flap, 'fff6bd', 'ffdc4e')
-    paint(rect(6, 51, 122, 111, 10), 'ffdf56', 'ff9817')
-    paint(rect(78, 94, 107, 99, 2.5), 'fff6c4')
+    paint(flap, 'd7e9ff', '8fc0ff')
+    paint(rect(6, 51, 122, 111, 10), '5b9bff', '2b7de9')
+    paint(rect(78, 94, 107, 99, 2.5), 'cfe6ff')
 
 
 def network():
@@ -217,10 +217,17 @@ def browser():
         paint(stroke(pts, 2.0), 'd7efff')
 
 
+# Computer, Files and Importer keep their Papirus PNGs (GPL-3.0, see
+# mini/PAPIRUS-LICENSE); the painters below would draw different art.
+PAPIRUS = {'computer', 'files', 'importer'}
+
+
 if __name__ == '__main__':
     OUT.mkdir(exist_ok=True)
     for painter in (computer, files, network, appearance, terminal, snake,
                     document, studio, importer, browser):
+        if painter.__name__ in PAPIRUS:
+            continue
         canvas = Image.new('RGBA', SIZE)
         painter()
         image = Image.new('RGBA', SIZE)

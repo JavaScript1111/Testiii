@@ -52,19 +52,22 @@ void terminal_watch(void)
 	fb_watch(WATCH_REQUEST, shell.request);
 }
 
-bool terminal_requested(void)
+char terminal_requested(void)
 {
 	char buf[64];
 	ssize_t n;
 
 	if (shell.request < 0)
-		return false;
+		return 0;
 	n = read(shell.request, buf, sizeof(buf));
 	if (!n) {
 		close(shell.request);
 		shell.request = -1;
 	}
-	return n > 0 && memchr(buf, 's', n);
+	for (ssize_t i = 0; i < n; i++)
+		if (buf[i] == 'o' || buf[i] == 'f')
+			return buf[i];
+	return 0;
 }
 
 bool terminal_read(void)

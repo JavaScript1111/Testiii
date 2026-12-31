@@ -93,8 +93,33 @@ static int corner(int radius, int edge, unsigned int *alpha)
 	return inset;
 }
 
+/* Sliding surfaces legitimately pass the bottom edge (the volume
+ * popup and opening windows rise from behind the taskbar), and the
+ * fill helpers write straight into the frame allocation. Intersect
+ * every painted rectangle with that allocation so a slide can never
+ * paint over whatever static storage follows the frame. */
+static struct rect frame_clip(struct rect r)
+{
+	if (r.x < 0) {
+		r.w += r.x;
+		r.x = 0;
+	}
+	if (r.y < 0) {
+		r.h += r.y;
+		r.y = 0;
+	}
+	if (r.w <= 0 || r.h <= 0 || r.x >= MAX_WIDTH || r.y >= MAX_HEIGHT)
+		return RECT(0, 0, 0, 0);
+	if (r.x + r.w > MAX_WIDTH)
+		r.w = MAX_WIDTH - r.x;
+	if (r.y + r.h > MAX_HEIGHT)
+		r.h = MAX_HEIGHT - r.y;
+	return r;
+}
+
 static void fill(struct rect r, int radius, uint32_t color)
 {
+	r = frame_clip(r);
 	/* Solid rows dominate large windows. Use the libc bulk fill for
 	 * black, and copy the first row for other flat rectangles.
 	 */
@@ -131,94 +156,37 @@ static void fill(struct rect r, int radius, uint32_t color)
 	}
 }
 
-/* The four large background families and their deeper stops; box() and
- * border() turn them into vertical gradients automatically. */
-static bool bg_stops(uint32_t color, uint32_t *top, uint32_t *deep)
-{
-	switch (color) {
-	case CARD:     *top = CARD;     *deep = CARD_DEEP;     return true;
-	case PAPER:    *top = PAPER;    *deep = PAPER_DEEP;    return true;
-	case GRAY:     *top = GRAY;     *deep = GRAY_DEEP;     return true;
-	case PAGE_BG:  *top = PAGE_BG;  *deep = PAGE_BG_DEEP;  return true;
-	default:       return false;
-	}
-}
-
-/* Vertical ramp across [base_y, base_h] in layout units, clipped to r:
- * a partial repaint of a strip keeps the phase of the whole surface. */
-static void shade_at(struct rect r, int radius, uint32_t top, uint32_t bottom,
-		     int base_y, int base_h)
-{
-	int first = px(base_y), span = px(base_h) - 1;
-
-	r = pixels(r);
-	if (span < 1)
-		span = 1;
-	for (int i = 0; i < r.h; i++) {
-		uint32_t *row = &frame[r.y + i][r.x];
-		int t = (r.y + i - first) * 255 / span;
-		uint32_t color;
-		int edge, start = 0;
-
-		if (t < 0)
-			t = 0;
-		if (t > 255)
-			t = 255;
-		color = blend(top, bottom, (unsigned int)t);
-		edge = i < r.h / 2 ? i : r.h - 1 - i;
-		if (edge < radius) {
-			unsigned int a;
-			int l = corner(radius, edge, &a), right = r.w - 1 - l;
-
-			row[l] = blend(row[l], color, a);
-			row[right] = blend(row[right], color, a);
-			start = l + 1;
-		}
-		for (int j = start; j < r.w - start; j++)
-			row[j] = color;
-	}
-}
-
-/* A background repaint that must match an already drawn surface. */
+/* Surfaces are flat colours now: no gradient ramps on backgrounds
+ * or button faces. paint_bg keeps its phase parameters for callers
+ * that repaint strips of a larger surface; flat fills need none. */
 void paint_bg(struct rect r, int radius, uint32_t color, int base_y, int base_h)
 {
-	uint32_t top, deep;
-
-	if (bg_stops(color, &top, &deep))
-		shade_at(r, radius, top, deep, base_y, base_h);
-	else
-		fill(pixels(r), px(radius), neutral(color));
+	(void)base_y;
+	(void)base_h;
+	fill(pixels(r), px(radius), neutral(color));
 }
 
 void box(struct rect r, int radius, uint32_t color)
 {
-	uint32_t top, deep;
-
-	if (bg_stops(color, &top, &deep))
-		shade_at(r, radius, top, deep, r.y, r.h);
-	else
-		fill(pixels(r), px(radius), neutral(color));
+	fill(pixels(r), px(radius), neutral(color));
 }
 
 uint32_t button_box(struct rect r, int radius, enum button_style style)
 {
 	struct rect face = r;
 
-	/* On hover grow only the painted face by two layout units; labels,
-	 * the chosen mark and hit tests keep the layout rectangle. */
-	if (style != DISABLED_BUTTON && contains(r, hot_x, hot_y))
-		r = RECT(r.x - 2, r.y - 2, r.w + 4, r.h + 4);
+	/* The painted face stays exactly at the layout rectangle: pressing a
+	 * button must not resize it under the pointer. */
 	if (style == DISABLED_BUTTON) {
-		shade_at(r, radius, BUTTON_OFF, BUTTON_OFF_DEEP, r.y, r.h);
+		fill(pixels(r), px(radius), neutral(BUTTON_OFF));
 		return BUTTON_DIM;
 	}
 	if (style == DANGER_BUTTON) {
-		shade_at(r, radius, BUTTON_RISK, BUTTON_RISK_DEEP, r.y, r.h);
+		fill(pixels(r), px(radius), neutral(BUTTON_RISK));
 		return WHITE;
 	}
-	shade_at(r, radius, style == CHOSEN_BUTTON ? BUTTON_ON : BUTTON_BG,
-		  style == CHOSEN_BUTTON ? BUTTON_ON_DEEP : BUTTON_BG_DEEP,
-		  r.y, r.h);
+	fill(pixels(r), px(radius),
+	     neutral(style == CHOSEN_BUTTON ? BUTTON_ON : BUTTON_BG));
 	if (style == CHOSEN_BUTTON)
 		box(RECT(face.x + 5, face.y + 8, 4, face.h - 16), 2, BUTTON_MARK);
 	return BUTTON_TEXT;
@@ -238,21 +206,21 @@ void button_label(struct rect r, int radius, enum button_style style, enum face 
 void border(struct rect r, int radius, int inset, uint32_t edge, uint32_t inside)
 {
 	int n = px(inset);
-	int base_y = r.y, base_h = r.h;
-	uint32_t top, deep;
-	/* shade_at scales layout units itself; the inner rectangle must
-	 * stay in layout units or a 1024-wide scanout scales it twice. */
-	struct rect inner = RECT(r.x + inset, r.y + inset,
-				 r.w - 2 * inset, r.h - 2 * inset);
 	struct rect fill_rect;
 
 	r = pixels(r);
 	fill(r, px(radius), neutral(edge));
 	fill_rect = RECT(r.x + n, r.y + n, r.w - 2 * n, r.h - 2 * n);
-	if (bg_stops(inside, &top, &deep))
-		shade_at(inner, px(radius) - n, top, deep, base_y, base_h);
-	else
-		fill(fill_rect, px(radius) - n, neutral(inside));
+	fill(fill_rect, px(radius) - n, neutral(inside));
+}
+
+/* Flat desktop backdrop colours, one per theme. The gradient ramp
+ * below now serves only the Appearance previews. */
+uint32_t theme_flat(int theme)
+{
+	static const uint32_t flats[] = { 0x15455a, 0x442033, 0x232323 };
+
+	return flats[theme % ARRAY_SIZE(flats)];
 }
 
 /* One diagonal colour ramp supplies every scan line, including previews. */
@@ -262,7 +230,7 @@ void gradient(struct rect r, int theme)
 	uint32_t ramp[MAX_WIDTH + MAX_HEIGHT];
 	int span;
 
-	r = pixels(r);
+	r = frame_clip(pixels(r));
 	span = r.w - 1 + (r.h - 1) / 2;
 	for (int i = 0; i <= span; i++) {
 		int t = span ? i * 510 / span : 0;
@@ -424,6 +392,32 @@ int text_width(enum face face, const wchar_t *s)
 	return (measure(face, s) * WIDTH + fb_width / 2) / fb_width;
 }
 
+/* Tallest glyph of the face: the browser layout sizes its lines from this. */
+int face_height(enum face face)
+{
+	int h = 0;
+
+	for (wchar_t c = 32; c < 127; c++) {
+		const struct glyph *g = letter(face, c);
+
+		if (g->height > h)
+			h = g->height;
+	}
+	for (wchar_t c = L'А'; c <= L'я'; c++) {
+		const struct glyph *g = letter(face, c);
+
+		if (g->height > h)
+			h = g->height;
+	}
+	for (const wchar_t *e = extras; *e; e++) {
+		const struct glyph *g = letter(face, *e);
+
+		if (g->height > h)
+			h = g->height;
+	}
+	return h;
+}
+
 static int line(enum face face, int x, int cy, uint32_t color, const wchar_t *s)
 {
 	for (; *s; s++) {
@@ -482,6 +476,24 @@ void value(enum face face, int x, int cy, int width, uint32_t color, const char 
 
 static void commit(struct rect r)
 {
+	/* Present rects are unions of layout rects (old and new window
+	 * rects while a grow lands); they can spill past the screen
+	 * edge. Clip to the frame: the spill is off-screen anyway, and
+	 * presenting it writes past the surface allocation. */
+	if (r.x < 0) {
+		r.w += r.x;
+		r.x = 0;
+	}
+	if (r.y < 0) {
+		r.h += r.y;
+		r.y = 0;
+	}
+	if (r.w <= 0 || r.h <= 0 || r.x >= fb_width || r.y >= fb_height)
+		return;
+	if (r.x + r.w > fb_width)
+		r.w = fb_width - r.x;
+	if (r.y + r.h > fb_height)
+		r.h = fb_height - r.y;
 	fb_present(&frame[r.y][r.x], r.x, r.y, r.w, r.h, FB_PAINT, 0, 0);
 	if (r.x < pointer.x + pointer.w && r.x + r.w > pointer.x &&
 	    r.y < pointer.y + pointer.h && r.y + r.h > pointer.y)
@@ -599,7 +611,7 @@ void wall_apply(void)
 
 static void paint_rows(uint32_t *img, int w, int h, int stride, struct rect r)
 {
-	struct rect p = pixels(r);
+	struct rect p = frame_clip(pixels(r));
 	int ox = (w - p.w) / 2, oy = (h - p.h) / 2;
 
 	if (ox < 0)

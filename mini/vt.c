@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Terminal and user programs have independent PTYs, parsers and scrollback. */
 #include "vt.h"
+#include "sound.h"
 #include <string.h>
 
 static int clamp(int n, int max)
@@ -143,6 +144,9 @@ static void consume(struct vt *v, unsigned char c)
 	if (c < 32 || c == 127) {
 		v->utf8 = (mbstate_t){ 0 };
 		switch (c) {
+		case '\a':
+			sound_bell();
+			break;
 		case 27:
 			v->parser = ESCAPE;
 			break;

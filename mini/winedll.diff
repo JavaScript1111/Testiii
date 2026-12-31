@@ -1,11 +1,11 @@
 SPDX-License-Identifier: LGPL-2.1-or-later
 
-Mini Linux, 2026-12-12: wibo also represents an empty x86 SEH chain as NULL.
+Corex, 2026-12-12: wibo also represents an empty x86 SEH chain as NULL.
 --- a/dlls/msvcrt/except_i386.c
 +++ b/dlls/msvcrt/except_i386.c
 @@ -2,3 +2,4 @@
   * msvcrt C++ exception handling
-+ * Mini Linux, 2026-12-12: also accept an empty wibo SEH chain in setjmp.
++ * Corex, 2026-12-12: also accept an empty wibo SEH chain in setjmp.
   *
   * Copyright 2000 Jon Griffiths
 @@ -758,7 +759,7 @@

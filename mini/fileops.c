@@ -421,8 +421,8 @@ static int new_app(int dir, const char *name)
 		return -EINVAL;
 	if (!strcmp(program, WIN_APP))
 		sample = "/usr/share/mini/Calc.c";
-	else if (!strcmp(program, LUA_BIN))
-		sample = "/usr/share/mini/Counter.lua";
+	else if (!strcmp(program, JS_BIN))
+		sample = "/usr/share/mini/Counter.js";
 	else
 		sample = "/usr/share/mini/Hello.sh";
 	fd = live_open(AT_FDCWD, sample, 0);
