@@ -40,7 +40,7 @@
 #define BUTTON_DIM      0x3a3a3a
 #define BUTTON_RISK     0x8c3444
 #define BUTTON_RISK_DEEP 0x6d2a35
-#define BUTTON_RED      0x821224
+#define BUTTON_RED      0x94152a
 #define BUTTON_ON       0x335f85
 #define BUTTON_ON_DEEP  0x27496a
 #define BUTTON_MARK     0x4fc3e8
