@@ -551,7 +551,7 @@ def desktop_controls(vm, stream, ppm, *, native=False):
     qmp(stream, 'input-send-event', events=[button])
     sleep(0.1)
     key(stream, 'esc')
-    click(stream, 78, 280)
+    click(stream, 350, 74)  # Appearance shortcut, top row third cell.
     wait_for_screen(stream, ppm, 'gradient choices',
                     lambda im: im.getpixel((205, 240)) == BLUE)
     desktop_client(vm, 'Computer', False)
