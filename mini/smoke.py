@@ -23,23 +23,23 @@ from PIL import Image
 APPS = ('computer', 'network', 'appearance', 'files', 'terminal', 'snake', 'studio',
         'importer', 'browser')
 BLACK = (0, 0, 0)
-PAPER = (53, 53, 53)
-CARD = (73, 73, 73)
-EDGE = (125, 125, 125)
+PAPER = (43, 43, 43)
+CARD = (61, 61, 61)
+EDGE = (92, 92, 92)
 GRAY = (218, 218, 218)
 INK = (255, 255, 255)
 WHITE = (255, 255, 255)
-BUTTON = (84, 84, 84)
+BUTTON = (64, 64, 64)
 BUTTON_TEXT = (255, 255, 255)
-BUTTON_OFF = (168, 168, 168)
-BUTTON_RISK = (156, 58, 76)
+BUTTON_OFF = (148, 148, 148)
+BUTTON_RISK = (140, 52, 68)
 BUTTON_RED = (148, 21, 42)
-BUTTON_ON = (63, 116, 162)
+BUTTON_ON = (51, 95, 133)
 BUTTON_MARK = (79, 195, 232)
 
 
-# Every face is a vertical ramp between two exact stops, so a button
-# pixel must land inside its band instead of matching one colour.
+# Button faces are flat single colours now; the bands below simply
+# tolerate scanout rounding instead of matching one exact stop.
 def face(px):
     r, g, b = px
     return r == g == b and 0x3a <= r <= 0x54
@@ -60,7 +60,7 @@ def on_face(px):
     return 0x2f <= r <= 0x3f and 0x5a <= g <= 0x74 and 0x80 <= b <= 0xa2
 
 
-# Window, menu and dialog surfaces are vertical ramps now: a pixel must
+# Window, menu and dialog surfaces are flat colours: a pixel must
 # land inside the family band instead of matching one exact stop.
 def paper(px):
     r, g, b = px
@@ -460,9 +460,9 @@ def desktop(stream, ppm):
     return wait_for_screen(
         stream, ppm, 'desktop, Ocean gradient and taskbar',
         lambda im: paper(im.getpixel((144, 544))) and
-                           im.getpixel((710, 40)) == (38, 121, 150) and
-                           110 < im.getpixel((300, 505))[2] < 120 and
-                           140 < im.getpixel((510, 245))[2] < 150 and
+                           im.getpixel((710, 40)) == (30, 99, 128) and
+                           im.getpixel((300, 505)) == (30, 99, 128) and
+                           im.getpixel((510, 245)) == (30, 99, 128) and
                            im.getpixel((294, 400))[2] > im.getpixel((294, 400))[0],
         probes=[('bar', (144, 544)), ('tr', (710, 40)), ('low', (300, 505)),
                 ('mid', (510, 245)), ('hint', (294, 400))])
@@ -520,20 +520,20 @@ def desktop_controls(vm, stream, ppm, *, native=False):
 
     window()
     computer = desktop_client(vm, 'Computer', native=native)
-    click(stream, 593, 130)  # Minimize and restore from the taskbar.
+    click(stream, 578, 130)  # Minimize and restore from the taskbar.
     desktop(stream, ppm)
     taskbar(stream, 'computer')
     window()
     if desktop_client(vm, 'Computer', native=native) != computer:
         raise RuntimeError('Minimizing replaced the client')
-    click(stream, 545, 130)  # Fullscreen control maximizes the window.
+    click(stream, 522, 130)  # Maximize control (window frame glyph).
     wait_for_screen(stream, ppm, 'window maximized',
                     lambda im: im.getpixel((0, 270)) == EDGE and
                     card(im.getpixel((400, 300))) and
                     paper(im.getpixel((400, 570))))
     key(stream, 'esc')  # Escape leaves fullscreen before closing.
     window()
-    click(stream, 499, 130)  # Leftmost control: true fullscreen.
+    click(stream, 466, 130)  # Leftmost control: true fullscreen.
     wait_for_screen(stream, ppm, 'true fullscreen',
                     lambda im: im.getpixel((0, 300)) == EDGE and
                     not paper(im.getpixel((400, 590))))
@@ -546,7 +546,7 @@ def desktop_controls(vm, stream, ppm, *, native=False):
     qmp(stream, 'input-send-event', events=pointer(403, 172))
     wait_for_screen(stream, ppm, 'window moved by dragging its title',
                     lambda im: card(im.getpixel((246, 285))) and
-                    im.getpixel((196, 250)) == (33, 66, 116))
+                    im.getpixel((196, 250)) == (30, 99, 128))
     button['data']['down'] = False
     qmp(stream, 'input-send-event', events=[button])
     sleep(0.1)
@@ -560,7 +560,7 @@ def desktop_controls(vm, stream, ppm, *, native=False):
     wait_for_screen(stream, ppm, 'graphite gradient',
                     lambda im: im.getpixel((505, 240)) == BLUE and
                     len(set(im.getpixel((710, 40)))) == len(set(im.getpixel((710, 510)))) == 1 and
-                    im.getpixel((710, 40)) != im.getpixel((710, 510)))
+                    im.getpixel((710, 40)) == im.getpixel((710, 510)))
     key(stream, 'right')  # Wrap back to the first wallpaper.
     key(stream, 'esc')
     desktop(stream, ppm)

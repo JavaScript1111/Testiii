@@ -117,22 +117,40 @@ static struct rect entry(int i)
 
 static struct rect control(int i)
 {
-	return RECT(window.x + window.w - 54 - 46 * i, window.y + 4, 46, 44);
+	return RECT(window.x + window.w - 62 - 56 * i, window.y + 4, 56, 44);
 }
 
 /* In fullscreen the window covers the screen and only the exit
  * button stays, in the same top-right corner as the title controls. */
 static struct rect full_exit(void)
 {
-	return RECT(window.x + window.w - 54, window.y + 7, 42, 36);
+	return RECT(window.x + window.w - 62, window.y + 6, 50, 38);
 }
 
-/* Four corner brackets. Outward spreads them toward the edges to
- * enter fullscreen, inward pulls them together to leave it. */
-static void fullscreen_glyph(struct rect r, uint32_t color, bool inward)
+/* Two different fullscreen glyphs, one per mode, and each keeps the
+ * SAME shape whether the mode is active or not — activating a mode
+ * must never redesign its button under the pointer.
+ *
+ * Maximize (control 2): a window frame — a hollow square — that fills
+ * the button when maximized and shrinks to its centre when restored.
+ *
+ * True fullscreen (control 3): four corner brackets pointing OUTWARD
+ * toward the screen edges; while active they collapse inward. */
+static void maximize_glyph(struct rect r, uint32_t color, bool active)
 {
 	int cx = r.x + r.w / 2, cy = r.y + r.h / 2;
-	int o = inward ? 4 : 7;
+	int o = active ? 9 : 5;
+
+	box(RECT(cx - o, cy - o, 2 * o, 2), 0, color);
+	box(RECT(cx - o, cy + o - 2, 2 * o, 2), 0, color);
+	box(RECT(cx - o, cy - o, 2, 2 * o), 0, color);
+	box(RECT(cx + o - 2, cy - o, 2, 2 * o), 0, color);
+}
+
+static void truefull_glyph(struct rect r, uint32_t color, bool active)
+{
+	int cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+	int o = active ? 4 : 8;
 
 	box(RECT(cx - o, cy - o, 6, 2), 0, color);
 	box(RECT(cx - o, cy - o, 2, 6), 0, color);
@@ -200,7 +218,7 @@ void desktop_init(void)
 void desktop_background(void)
 {
 	if (!wall_desktop(RECT(0, 0, WIDTH, HEIGHT)))
-		gradient(RECT(0, 0, WIDTH, HEIGHT), theme);
+		box(RECT(0, 0, WIDTH, HEIGHT), 0, theme_flat(theme));
 }
 
 bool desktop_root(void)
@@ -908,7 +926,7 @@ static void draw_shortcut(int i, bool active)
 static void draw_shortcuts(void)
 {
 	if (!wall_desktop(RECT(0, 0, WIDTH, BAR_Y)))
-		gradient(RECT(0, 0, WIDTH, BAR_Y), theme);
+		box(RECT(0, 0, WIDTH, BAR_Y), 0, theme_flat(theme));
 	for (int i = 0; i < APP_COUNT; i++)
 		draw_shortcut(i, false);
 }
@@ -993,23 +1011,28 @@ static void draw_window(const struct utsname *system)
 		else
 			center(BOLD, RECT(0, 200, WIDTH, 42), RED, tr(UI_CLIENT_FAILED));
 		fg = button_box(full_exit(), 9, NORMAL_BUTTON);
-		fullscreen_glyph(full_exit(), fg, true);
+		truefull_glyph(full_exit(), fg, true);
 		return;
 	}
-	border(window, 14, 1, EDGE, CARD);
+	/* A window flush with the screen edge has square corners: the
+	 * rounded radius would let the desktop wallpaper bleed through
+	 * the four corners. Floating windows keep their rounding. */
+	border(window, maximized || true_full ? 0 : 14, 1, EDGE, CARD);
 	artwork(items[opened].image, x + 30, y + 26, SMALL_ICON);
 	text(BOLD, x + 56, y + 26, INK, L"%ls", tr(items[opened].label));
 	/* Four controls on every window, left to right: true fullscreen,
 	 * maximize, minimize, close. control(3) is the leftmost slot. */
 	for (int i = 0; i < 4; i++) {
-		int cx = control(i).x + 23;
-		struct rect r = RECT(cx - 18, y + 8, 36, 36);
+		int cx = control(i).x + 28;
+		struct rect r = RECT(cx - 20, y + 7, 40, 38);
 		bool active = (i == 3 && true_full) ||
 			      (i == 2 && (maximized || browser_full));
 		uint32_t fg = button_box(r, 9, active ? CHOSEN_BUTTON : NORMAL_BUTTON);
 
-		if (i >= 2)
-			fullscreen_glyph(r, fg, active);
+		if (i == 3)
+			truefull_glyph(r, fg, active);
+		else if (i == 2)
+			maximize_glyph(r, fg, active);
 		else
 			icon(i ? MINIMIZE : CLOSE, cx, y + 26, fg);
 	}

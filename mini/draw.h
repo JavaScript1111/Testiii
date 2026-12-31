@@ -46,6 +46,7 @@ void box(struct rect r, int radius, uint32_t color);
 void paint_bg(struct rect r, int radius, uint32_t color, int base_y, int base_h);
 void border(struct rect r, int radius, int inset, uint32_t edge, uint32_t inside);
 void gradient(struct rect r, int theme);
+uint32_t theme_flat(int theme);
 void icon(enum icon id, int cx, int cy, uint32_t color);
 bool reload_artwork(void);
 int match_png(const char *data, size_t bytes);

@@ -156,76 +156,19 @@ static void fill(struct rect r, int radius, uint32_t color)
 	}
 }
 
-/* The large background families and their deeper stops; box() and
- * border() turn them into vertical gradients automatically. */
-static bool bg_stops(uint32_t color, uint32_t *top, uint32_t *deep)
-{
-	switch (color) {
-	case CARD:       *top = CARD;       *deep = CARD_DEEP;       return true;
-	case PAPER:      *top = PAPER;      *deep = PAPER_DEEP;      return true;
-	case GRAY:       *top = GRAY;       *deep = GRAY_DEEP;       return true;
-	case PAGE_BG:    *top = PAGE_BG;    *deep = PAGE_BG_DEEP;    return true;
-	case PANEL_BLUE: *top = PANEL_BLUE; *deep = PANEL_BLUE_DEEP; return true;
-	case WARN_BG:    *top = WARN_BG;    *deep = WARN_BG_DEEP;    return true;
-	case CODE_BG:    *top = CODE_BG;    *deep = CODE_BG_DEEP;    return true;
-	default:         return false;
-	}
-}
-
-/* Vertical ramp across [base_y, base_h] in layout units, clipped to r:
- * a partial repaint of a strip keeps the phase of the whole surface. */
-static void shade_at(struct rect r, int radius, uint32_t top, uint32_t bottom,
-		     int base_y, int base_h)
-{
-	int first = px(base_y), span = px(base_h) - 1;
-
-	r = frame_clip(pixels(r));
-	if (span < 1)
-		span = 1;
-	for (int i = 0; i < r.h; i++) {
-		uint32_t *row = &frame[r.y + i][r.x];
-		int t = (r.y + i - first) * 255 / span;
-		uint32_t color;
-		int edge, start = 0;
-
-		if (t < 0)
-			t = 0;
-		if (t > 255)
-			t = 255;
-		color = blend(top, bottom, (unsigned int)t);
-		edge = i < r.h / 2 ? i : r.h - 1 - i;
-		if (edge < radius) {
-			unsigned int a;
-			int l = corner(radius, edge, &a), right = r.w - 1 - l;
-
-			row[l] = blend(row[l], color, a);
-			row[right] = blend(row[right], color, a);
-			start = l + 1;
-		}
-		for (int j = start; j < r.w - start; j++)
-			row[j] = color;
-	}
-}
-
-/* A background repaint that must match an already drawn surface. */
+/* Surfaces are flat colours now: no gradient ramps on backgrounds
+ * or button faces. paint_bg keeps its phase parameters for callers
+ * that repaint strips of a larger surface; flat fills need none. */
 void paint_bg(struct rect r, int radius, uint32_t color, int base_y, int base_h)
 {
-	uint32_t top, deep;
-
-	if (bg_stops(color, &top, &deep))
-		shade_at(r, radius, top, deep, base_y, base_h);
-	else
-		fill(pixels(r), px(radius), neutral(color));
+	(void)base_y;
+	(void)base_h;
+	fill(pixels(r), px(radius), neutral(color));
 }
 
 void box(struct rect r, int radius, uint32_t color)
 {
-	uint32_t top, deep;
-
-	if (bg_stops(color, &top, &deep))
-		shade_at(r, radius, top, deep, r.y, r.h);
-	else
-		fill(pixels(r), px(radius), neutral(color));
+	fill(pixels(r), px(radius), neutral(color));
 }
 
 uint32_t button_box(struct rect r, int radius, enum button_style style)
@@ -235,16 +178,15 @@ uint32_t button_box(struct rect r, int radius, enum button_style style)
 	/* The painted face stays exactly at the layout rectangle: pressing a
 	 * button must not resize it under the pointer. */
 	if (style == DISABLED_BUTTON) {
-		shade_at(r, radius, BUTTON_OFF, BUTTON_OFF_DEEP, r.y, r.h);
+		fill(pixels(r), px(radius), neutral(BUTTON_OFF));
 		return BUTTON_DIM;
 	}
 	if (style == DANGER_BUTTON) {
-		shade_at(r, radius, BUTTON_RISK, BUTTON_RISK_DEEP, r.y, r.h);
+		fill(pixels(r), px(radius), neutral(BUTTON_RISK));
 		return WHITE;
 	}
-	shade_at(r, radius, style == CHOSEN_BUTTON ? BUTTON_ON : BUTTON_BG,
-		  style == CHOSEN_BUTTON ? BUTTON_ON_DEEP : BUTTON_BG_DEEP,
-		  r.y, r.h);
+	fill(pixels(r), px(radius),
+	     neutral(style == CHOSEN_BUTTON ? BUTTON_ON : BUTTON_BG));
 	if (style == CHOSEN_BUTTON)
 		box(RECT(face.x + 5, face.y + 8, 4, face.h - 16), 2, BUTTON_MARK);
 	return BUTTON_TEXT;
@@ -264,21 +206,21 @@ void button_label(struct rect r, int radius, enum button_style style, enum face 
 void border(struct rect r, int radius, int inset, uint32_t edge, uint32_t inside)
 {
 	int n = px(inset);
-	int base_y = r.y, base_h = r.h;
-	uint32_t top, deep;
-	/* shade_at scales layout units itself; the inner rectangle must
-	 * stay in layout units or a 1024-wide scanout scales it twice. */
-	struct rect inner = RECT(r.x + inset, r.y + inset,
-				 r.w - 2 * inset, r.h - 2 * inset);
 	struct rect fill_rect;
 
 	r = pixels(r);
 	fill(r, px(radius), neutral(edge));
 	fill_rect = RECT(r.x + n, r.y + n, r.w - 2 * n, r.h - 2 * n);
-	if (bg_stops(inside, &top, &deep))
-		shade_at(inner, px(radius) - n, top, deep, base_y, base_h);
-	else
-		fill(fill_rect, px(radius) - n, neutral(inside));
+	fill(fill_rect, px(radius) - n, neutral(inside));
+}
+
+/* Flat desktop backdrop colours, one per theme. The gradient ramp
+ * below now serves only the Appearance previews. */
+uint32_t theme_flat(int theme)
+{
+	static const uint32_t flats[] = { 0x1e6380, 0x632f4c, 0x333333 };
+
+	return flats[theme % ARRAY_SIZE(flats)];
 }
 
 /* One diagonal colour ramp supplies every scan line, including previews. */

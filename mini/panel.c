@@ -723,7 +723,8 @@ static void draw_home(void)
 		}
 	}
 	if (dirty & (PAGE | COUNTERS)) {
-		box(counters, 0, PAPER);
+		/* The counters sit directly on the page background: no card,
+		 * no own background colour behind the numbers. */
 		transfer(24, DOWN, tr(UI_RECEIVED), net.rx);
 		transfer(258, UP, tr(UI_SENT), net.tx);
 		if (!(dirty & PAGE))
